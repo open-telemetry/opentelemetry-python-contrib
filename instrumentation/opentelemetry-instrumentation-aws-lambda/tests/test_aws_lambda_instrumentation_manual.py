@@ -13,7 +13,6 @@ from typing import Any
 from unittest import mock
 
 from opentelemetry import propagate
-from opentelemetry._logs import NoOpLoggerProvider
 from opentelemetry.baggage.propagation import W3CBaggagePropagator
 from opentelemetry.environment_variables import OTEL_PROPAGATORS
 from opentelemetry.instrumentation.aws_lambda import (
@@ -23,6 +22,7 @@ from opentelemetry.instrumentation.aws_lambda import (
     AwsLambdaInstrumentor,
     _default_event_context_extractor,
 )
+from opentelemetry.logs import NoOpLoggerProvider
 from opentelemetry.propagate import get_global_textmap
 from opentelemetry.propagators.aws.aws_xray_propagator import (
     TRACE_ID_FIRST_PART_LENGTH,
