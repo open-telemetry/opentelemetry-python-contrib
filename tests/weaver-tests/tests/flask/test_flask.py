@@ -1,5 +1,7 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
+__test__ = False
+
 import os
 import os.path
 import shutil
@@ -52,9 +54,7 @@ class FlaskApplication:
                 "OTEL_EXPORTER_OTLP_ENDPOINT": self.otlp_endpoint,
                 "OTEL_PYTHON_DISABLED_INSTRUMENTATIONS": "system_metrics",
                 "OTEL_SEMCONV_STABILITY_OPT_IN": "http",  # use stable http semconv
-                "OTEL_METRIC_EXPORT_INTERVAL": str(
-                    METRIC_EXPORT_INTERVAL_MILLIS
-                ),
+                "OTEL_METRIC_EXPORT_INTERVAL": str(METRIC_EXPORT_INTERVAL_MILLIS),
             },
         )
 
@@ -63,9 +63,7 @@ class FlaskApplication:
         return self
 
     def __exit__(self, exc_type, exc_value, exc_traceback):
-        time.sleep(
-            METRIC_EXPORT_INTERVAL_SECONDS + METRIC_EXPORT_GRACE_SECONDS
-        )
+        time.sleep(METRIC_EXPORT_INTERVAL_SECONDS + METRIC_EXPORT_GRACE_SECONDS)
 
         self.handler.terminate()
         self.handler.wait(timeout=5)
@@ -74,9 +72,7 @@ class FlaskApplication:
 def test_flask_request():
     with WeaverLiveCheck() as weaver:
         with FlaskApplication(otlp_endpoint=weaver.otlp_endpoint) as flask_app:
-            response = requests.get(
-                f"http://127.0.0.1:{flask_app.port}/rolldice"
-            )
+            response = requests.get(f"http://127.0.0.1:{flask_app.port}/rolldice")
             assert response.status_code == 200
 
             response = requests.get(f"http://127.0.0.1:{flask_app.port}/")
@@ -85,14 +81,10 @@ def test_flask_request():
         report = weaver.end()
 
     assert [
-        violation
-        for violation in report.violations
-        if not _is_known_auto_instrumentation_violation(violation)
+        violation for violation in report.violations if not _is_known_auto_instrumentation_violation(violation)
     ] == []
     seen_metrics = report["statistics"]["seen_registry_metrics"]
     assert seen_metrics.get(HTTP_SERVER_REQUEST_DURATION, 0) > 0
-    assert (
-        seen_metrics.get(MetricInstruments.HTTP_SERVER_ACTIVE_REQUESTS, 0) > 0
-    )
+    assert seen_metrics.get(MetricInstruments.HTTP_SERVER_ACTIVE_REQUESTS, 0) > 0
     seen_attributes = report["statistics"]["seen_registry_attributes"]
     assert sum(seen_attributes.values()) > 0

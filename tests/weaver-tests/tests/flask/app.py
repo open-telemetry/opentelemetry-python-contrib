@@ -1,26 +1,26 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
-import logging
-from random import randint
+from __future__ import annotations
 
-from flask import Flask, request
-
-app = Flask(__name__)
-logging.basicConfig(level=logging.INFO)
-
-logger = logging.getLogger(__name__)
+from flask import Flask, Response, request
+from http_contract import CONTENT_TYPE, respond
 
 
-@app.route("/rolldice")
-def roll_dice():
-    player = request.args.get("player", default=None, type=str)
-    result = str(roll())
-    if player:
-        logger.warning("%s is rolling the dice: %s", player, result)
-    else:
-        logger.warning("Anonymous player is rolling the dice: %s", result)
-    return result
+def create_app() -> Flask:
+    application = Flask(__name__)
+
+    application.add_url_rule("/health", view_func=_answer, endpoint="health")
+    application.add_url_rule("/users/<user_id>", view_func=_answer, endpoint="user")
+    application.add_url_rule("/items", view_func=_answer, endpoint="items", methods=["POST"])
+    application.add_url_rule("/status/<code>", view_func=_answer, endpoint="status")
+    return application
 
 
-def roll():
-    return randint(1, 6)
+def _answer(**parameters: str) -> Response:
+    del parameters
+    body = request.get_data(as_text=True) or None
+    status, payload = respond(request.method, request.path, body)
+    return Response(payload, status=status, content_type=CONTENT_TYPE)
+
+
+app = create_app()
