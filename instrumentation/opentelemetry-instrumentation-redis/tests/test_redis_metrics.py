@@ -8,6 +8,7 @@ import redis
 from fakeredis.aioredis import FakeRedis
 
 from opentelemetry.instrumentation._semconv import (
+    HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
     OTEL_SEMCONV_STABILITY_OPT_IN,
     _OpenTelemetrySemanticConventionStability,
 )
@@ -72,18 +73,20 @@ class _RedisMetricsTestBase(TestBase):
         self._env_patch.stop()
         _OpenTelemetrySemanticConventionStability._initialized = False
 
-    def points(self, name):
+    def metrics(self, name):
         metrics_data = self.memory_metrics_reader.get_metrics_data()
         if metrics_data is None:
             return []
         return [
-            point
+            metric
             for resource_metrics in metrics_data.resource_metrics
             for scope_metrics in resource_metrics.scope_metrics
             for metric in scope_metrics.metrics
             if metric.name == name
-            for point in metric.data.data_points
         ]
+
+    def points(self, name):
+        return [point for metric in self.metrics(name) for point in metric.data.data_points]
 
     def assert_duration(self, client, operation_name, count=1, error_type=None):
         attributes = {**_connection_attributes(client), DB_OPERATION_NAME: operation_name}
@@ -93,8 +96,11 @@ class _RedisMetricsTestBase(TestBase):
         self.assertEqual(len(points), 1, self.points(DB_CLIENT_OPERATION_DURATION))
         self.assertIsInstance(points[0], HistogramDataPoint)
         self.assertEqual(points[0].count, count)
-        self.assertIsInstance(points[0].attributes[SERVER_PORT], int)
-        self.assertIsInstance(points[0].attributes[DB_NAMESPACE], str)
+        self.assertGreaterEqual(points[0].sum, 0)
+        self.assertEqual(tuple(points[0].explicit_bounds), HTTP_DURATION_HISTOGRAM_BUCKETS_NEW)
+        self.assertEqual(self.metrics(DB_CLIENT_OPERATION_DURATION)[0].unit, "s")
+        for key, value in points[0].attributes.items():
+            self.assertIsInstance(value, int if key == SERVER_PORT else str)
 
 
 class TestRedisMetrics(_RedisMetricsTestBase):

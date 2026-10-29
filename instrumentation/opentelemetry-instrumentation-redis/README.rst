@@ -15,6 +15,24 @@ Installation
 
     pip install opentelemetry-instrumentation-redis
 
+
+redis metric types
+------------------
+
+With the `database` or `database/dup` semconv opt-in the following metrics are reported:
+
+* `db.client.operation.duration` (seconds) - Duration of commands and pipelines
+* `db.client.connection.count` ({connection}) - Number of connections in the `idle` or `used` state
+* `db.client.connection.max` ({connection}) - Maximum number of open connections allowed (bounded pools only)
+
+`db.client.operation.duration` has the `db.system.name` (`redis`), `db.namespace`,
+`db.operation.name` (the command name, `BATCH <command>` for a pipeline of identical
+commands, `BATCH` otherwise), `server.address`, `server.port` and, on failures,
+`error.type` attributes. The connection metrics have the `db.client.connection.pool.name`
+(`host:port/db`) attribute and `db.client.connection.count` the `db.client.connection.state`
+attribute.
+
+
 References
 ----------
 

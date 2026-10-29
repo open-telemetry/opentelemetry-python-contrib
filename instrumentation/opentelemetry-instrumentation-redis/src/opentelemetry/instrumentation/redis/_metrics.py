@@ -10,6 +10,9 @@ from collections.abc import Iterable
 from timeit import default_timer
 from typing import Any
 
+from opentelemetry.instrumentation._semconv import (
+    HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
+)
 from opentelemetry.metrics import CallbackOptions, Meter, Observation
 from opentelemetry.semconv._incubating.attributes.db_attributes import (
     DB_CLIENT_CONNECTION_POOL_NAME,
@@ -20,7 +23,7 @@ from opentelemetry.semconv._incubating.attributes.db_attributes import (
 from opentelemetry.semconv._incubating.metrics.db_metrics import (
     DB_CLIENT_CONNECTION_COUNT,
     DB_CLIENT_CONNECTION_MAX,
-    create_db_client_operation_duration,
+    DB_CLIENT_OPERATION_DURATION,
 )
 from opentelemetry.semconv.attributes.db_attributes import (
     DB_NAMESPACE,
@@ -91,7 +94,12 @@ def _pool_connection_counts(pool: Any) -> tuple[int, int] | None:
 
 class _RedisMetrics:
     def __init__(self, meter: Meter) -> None:
-        self._operation_duration = create_db_client_operation_duration(meter)
+        self._operation_duration = meter.create_histogram(
+            name=DB_CLIENT_OPERATION_DURATION,
+            description="Duration of database client operations.",
+            unit="s",
+            explicit_bucket_boundaries_advisory=HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
+        )
         self._pools: weakref.WeakKeyDictionary[Any, str] = weakref.WeakKeyDictionary()
         meter.create_observable_up_down_counter(
             name=DB_CLIENT_CONNECTION_COUNT,
