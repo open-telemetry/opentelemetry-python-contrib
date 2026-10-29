@@ -111,6 +111,8 @@ the ``messaging.system``, ``messaging.operation.name``,
 ``messaging.process.duration`` is not reported because the records are
 processed by the application after ``getone``/``getmany`` returned.
 
+A custom meter provider can be passed with ``instrument(meter_provider=...)``.
+
 API
 ---
 """
