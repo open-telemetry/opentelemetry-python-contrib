@@ -6,6 +6,7 @@ from unittest import mock
 from aio_pika import Exchange, Queue
 
 from opentelemetry.instrumentation._semconv import (
+    HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
     OTEL_SEMCONV_STABILITY_OPT_IN,
     _OpenTelemetrySemanticConventionStability,
 )
@@ -91,18 +92,20 @@ class TestAioPikaMetrics(TestBase):
         self.loop.close()
         super().tearDown()
 
-    def _points(self, name):
+    def _metrics(self, name):
         metrics_data = self.memory_metrics_reader.get_metrics_data()
         if metrics_data is None:
             return []
         return [
-            point
+            metric
             for resource_metrics in metrics_data.resource_metrics
             for scope_metrics in resource_metrics.scope_metrics
             for metric in scope_metrics.metrics
             if metric.name == name
-            for point in metric.data.data_points
         ]
+
+    def _points(self, name):
+        return [point for metric in self._metrics(name) for point in metric.data.data_points]
 
     def _assert_point(self, name, attributes, point_type, value):
         points = self._points(name)
@@ -110,8 +113,11 @@ class TestAioPikaMetrics(TestBase):
         point = points[0]
         self.assertIsInstance(point, point_type)
         self.assertEqual(dict(point.attributes), attributes)
-        self.assertIsInstance(point.attributes[SERVER_PORT], int)
+        for key, attribute in point.attributes.items():
+            self.assertIsInstance(attribute, int if key == SERVER_PORT else str)
         if point_type is HistogramDataPoint:
+            self.assertEqual(self._metrics(name)[0].unit, "s")
+            self.assertEqual(tuple(point.explicit_bounds), HTTP_DURATION_HISTOGRAM_BUCKETS_NEW)
             self.assertEqual(point.count, value)
         else:
             self.assertEqual(point.value, value)
