@@ -5,6 +5,9 @@ import threading
 from concurrent import futures
 from unittest import mock
 
+from opentelemetry.instrumentation._semconv import (
+    HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
+)
 from opentelemetry.instrumentation.threading import (
     OTEL_PYTHON_THREADING_EXECUTOR_METRICS_ENABLED,
     ThreadingInstrumentor,
@@ -45,6 +48,8 @@ class TestExecutorMetrics(TestBase):
     def point(self, name, attributes):
         points = [point for point in self.metrics()[name].data.data_points if dict(point.attributes) == attributes]
         self.assertEqual(len(points), 1, self.metrics()[name].data.data_points)
+        for value in points[0].attributes.values():
+            self.assertIsInstance(value, str)
         return points[0]
 
     def test_task_metrics(self):
@@ -60,6 +65,8 @@ class TestExecutorMetrics(TestBase):
             point = self.point(name, attributes)
             self.assertIsInstance(point, HistogramDataPoint)
             self.assertEqual(point.count, 2)
+            self.assertGreaterEqual(point.sum, 0)
+            self.assertEqual(tuple(point.explicit_bounds), HTTP_DURATION_HISTOGRAM_BUCKETS_NEW)
             self.assertEqual(self.metrics()[name].unit, "s")
 
     def test_task_error(self):

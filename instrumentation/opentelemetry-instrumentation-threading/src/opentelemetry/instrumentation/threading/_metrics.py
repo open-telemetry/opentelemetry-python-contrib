@@ -17,6 +17,9 @@ from concurrent import futures
 from timeit import default_timer
 from typing import Any, TypeVar
 
+from opentelemetry.instrumentation._semconv import (
+    HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
+)
 from opentelemetry.metrics import CallbackOptions, Meter, Observation
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 
@@ -60,11 +63,13 @@ class ExecutorMetrics:
             name=EXECUTOR_TASK_DURATION,
             unit="s",
             description="The time it took to execute a task.",
+            explicit_bucket_boundaries_advisory=HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
         )
         self._queue_time = meter.create_histogram(
             name=EXECUTOR_TASK_QUEUE_TIME,
             unit="s",
             description="The time a task spent in the queue before its execution started.",
+            explicit_bucket_boundaries_advisory=HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
         )
         meter.create_observable_up_down_counter(
             name=EXECUTOR_POOL_SIZE,
