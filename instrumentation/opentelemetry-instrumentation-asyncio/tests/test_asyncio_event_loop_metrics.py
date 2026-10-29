@@ -7,6 +7,7 @@ from unittest.mock import patch
 # pylint: disable=no-name-in-module
 from opentelemetry.instrumentation.asyncio import AsyncioInstrumentor
 from opentelemetry.instrumentation.asyncio._metrics import (
+    _DELAY_BUCKETS,
     ASYNCIO_EVENTLOOP_DELAY,
     ASYNCIO_TASK_COUNT,
 )
@@ -52,6 +53,7 @@ class TestAsyncioEventLoopMetrics(TestBase):
         self.assertIsInstance(point, HistogramDataPoint)
         self.assertEqual(dict(point.attributes), {})
         self.assertGreaterEqual(point.count, 2)
+        self.assertEqual(tuple(point.explicit_bounds), _DELAY_BUCKETS)
         self.assertGreaterEqual(point.max, 0.15)
 
     def test_stopped_loop_is_not_a_delay(self):

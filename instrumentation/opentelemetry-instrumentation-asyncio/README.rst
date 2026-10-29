@@ -93,6 +93,14 @@ asyncio metric types
 * `asyncio.process.duration` (seconds) - Duration of asyncio process
 * `asyncio.process.created` ({process}) - Number of asyncio process
 
+When `OTEL_PYTHON_ASYNCIO_EVENT_LOOP_METRICS_ENABLED` is `true`, the event loops started
+after the instrumentation (and the loop running when `instrument()` is called) are monitored:
+
+* `asyncio.eventloop.delay` (seconds) - Delay of a callback scheduled every 100ms, a high delay means that the loop is blocked
+* `asyncio.task.count` ({task}) - Number of tasks that are not done yet
+
+These metrics are not defined by the semantic conventions yet, the delay is modeled after
+`nodejs.eventloop.delay`.
 
 API
 ---
