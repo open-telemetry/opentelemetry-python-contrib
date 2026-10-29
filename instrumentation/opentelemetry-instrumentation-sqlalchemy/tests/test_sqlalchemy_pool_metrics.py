@@ -9,6 +9,7 @@ from sqlalchemy import exc, text
 from sqlalchemy.pool import NullPool, QueuePool
 
 from opentelemetry.instrumentation._semconv import (
+    HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
     OTEL_SEMCONV_STABILITY_OPT_IN,
     _OpenTelemetrySemanticConventionStability,
 )
@@ -90,6 +91,8 @@ class _PoolMetricsTestBase(TestBase):
         self.assertIsInstance(points[0], NumberDataPoint)
         self.assertIsInstance(points[0].value, int)
         self.assertEqual(points[0].value, value)
+        for attribute in points[0].attributes.values():
+            self.assertIsInstance(attribute, str)
 
     def assert_histogram(self, name, attributes, count):
         points = [point for point in self.data_points(name) if dict(point.attributes) == attributes]
@@ -97,7 +100,10 @@ class _PoolMetricsTestBase(TestBase):
         self.assertIsInstance(points[0], HistogramDataPoint)
         self.assertEqual(points[0].count, count)
         self.assertGreaterEqual(points[0].sum, 0)
+        self.assertEqual(tuple(points[0].explicit_bounds), HTTP_DURATION_HISTOGRAM_BUCKETS_NEW)
         self.assertEqual(self.metrics_by_name()[name].unit, "s")
+        for value in points[0].attributes.values():
+            self.assertIsInstance(value, str)
 
 
 class TestSqlalchemyPoolMetrics(_PoolMetricsTestBase):

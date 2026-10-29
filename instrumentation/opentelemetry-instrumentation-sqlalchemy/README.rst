@@ -16,6 +16,28 @@ Installation
     pip install opentelemetry-instrumentation-sqlalchemy
 
 
+sqlalchemy metric types
+-----------------------
+
+By default only the old experimental `db.client.connections.usage` metric is reported.
+With the `database` or `database/dup` semconv opt-in the following metrics are reported:
+
+* `db.client.connection.count` ({connection}) - Number of connections in the `idle` or `used` state
+* `db.client.connection.max` ({connection}) - Maximum number of open connections allowed (`QueuePool` only)
+* `db.client.connection.idle.max` ({connection}) - Maximum number of idle open connections allowed (`QueuePool` only)
+* `db.client.connection.pending_requests` ({request}) - Number of pending requests for an open connection
+* `db.client.connection.timeouts` ({timeout}) - Number of connection timeouts
+* `db.client.connection.create_time` (seconds) - Time it took to create a new connection
+* `db.client.connection.wait_time` (seconds) - Time it took to obtain an open connection from the pool
+* `db.client.connection.use_time` (seconds) - Time between borrowing a connection and returning it to the pool
+* `db.client.operation.duration` (seconds) - Duration of database client operations
+
+The connection metrics have the `db.client.connection.pool.name` attribute (and
+`db.client.connection.state` for `db.client.connection.count`). `db.client.operation.duration`
+has the `db.system.name`, `db.namespace`, `db.operation.name`, `server.address`, `server.port`
+and, on failures, `error.type` attributes.
+
+
 References
 ----------
 

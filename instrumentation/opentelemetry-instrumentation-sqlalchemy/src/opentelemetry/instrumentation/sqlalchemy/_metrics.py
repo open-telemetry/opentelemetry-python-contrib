@@ -17,26 +17,38 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import exc
 from sqlalchemy.pool import QueuePool
 
-from opentelemetry.metrics import CallbackOptions, Meter, Observation
+from opentelemetry.instrumentation._semconv import (
+    HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
+)
+from opentelemetry.metrics import CallbackOptions, Histogram, Meter, Observation
 from opentelemetry.semconv._incubating.attributes.db_attributes import (
     DB_CLIENT_CONNECTION_POOL_NAME,
     DB_CLIENT_CONNECTION_STATE,
     DbClientConnectionStateValues,
 )
 from opentelemetry.semconv._incubating.metrics.db_metrics import (
+    DB_CLIENT_CONNECTION_CREATE_TIME,
     DB_CLIENT_CONNECTION_IDLE_MAX,
     DB_CLIENT_CONNECTION_MAX,
+    DB_CLIENT_CONNECTION_USE_TIME,
+    DB_CLIENT_CONNECTION_WAIT_TIME,
+    DB_CLIENT_OPERATION_DURATION,
     create_db_client_connection_count,
-    create_db_client_connection_create_time,
     create_db_client_connection_pending_requests,
     create_db_client_connection_timeouts,
-    create_db_client_connection_use_time,
-    create_db_client_connection_wait_time,
-    create_db_client_operation_duration,
 )
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
+
+
+def _create_duration_histogram(meter: Meter, name: str, description: str) -> Histogram:
+    return meter.create_histogram(
+        name=name,
+        description=description,
+        unit="s",
+        explicit_bucket_boundaries_advisory=HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
+    )
 
 
 class _ConnectionPoolMetrics:
@@ -44,10 +56,26 @@ class _ConnectionPoolMetrics:
         self.connection_count = create_db_client_connection_count(meter)
         self.pending_requests = create_db_client_connection_pending_requests(meter)
         self.timeouts = create_db_client_connection_timeouts(meter)
-        self.create_time = create_db_client_connection_create_time(meter)
-        self.wait_time = create_db_client_connection_wait_time(meter)
-        self.use_time = create_db_client_connection_use_time(meter)
-        self.operation_duration = create_db_client_operation_duration(meter)
+        self.create_time = _create_duration_histogram(
+            meter,
+            DB_CLIENT_CONNECTION_CREATE_TIME,
+            "The time it took to create a new connection.",
+        )
+        self.wait_time = _create_duration_histogram(
+            meter,
+            DB_CLIENT_CONNECTION_WAIT_TIME,
+            "The time it took to obtain an open connection from the pool.",
+        )
+        self.use_time = _create_duration_histogram(
+            meter,
+            DB_CLIENT_CONNECTION_USE_TIME,
+            "The time between borrowing a connection and returning it to the pool.",
+        )
+        self.operation_duration = _create_duration_histogram(
+            meter,
+            DB_CLIENT_OPERATION_DURATION,
+            "Duration of database client operations.",
+        )
         self._engines: weakref.WeakKeyDictionary[Engine, str] = weakref.WeakKeyDictionary()
         meter.create_observable_up_down_counter(
             name=DB_CLIENT_CONNECTION_MAX,
