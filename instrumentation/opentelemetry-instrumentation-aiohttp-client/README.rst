@@ -16,6 +16,24 @@ Installation
 
      pip install opentelemetry-instrumentation-aiohttp-client
 
+
+aiohttp client metric types
+---------------------------
+
+With the `http` or `http/dup` semconv opt-in the following metrics are reported in addition
+to `http.client.request.duration`:
+
+* `http.client.request.body.size` (bytes) - Size of the request body (sum of the sent chunks, or the `Content-Length` request header)
+* `http.client.response.body.size` (bytes) - Size of the response body (the `Content-Length` response header)
+* `http.client.active_requests` ({request}) - Number of active HTTP requests
+* `http.client.open_connections` ({connection}) - Number of `active` or `idle` connections of the connectors of the instrumented sessions
+
+The body size metrics have the same attributes as `http.client.request.duration`.
+`http.client.active_requests` has the `http.request.method`, `server.address` and
+`server.port` attributes and `http.client.open_connections` the `http.connection.state`,
+`server.address`, `server.port` and `url.scheme` attributes.
+
+
 References
 ----------
 

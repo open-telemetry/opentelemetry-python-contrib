@@ -66,6 +66,10 @@ class TestAioHttpClientMetrics(TestBase):
     def _by_name(metrics):
         return {metric.name: metric for metric in metrics}
 
+    def _assert_attribute_types(self, point):
+        for key, value in point.attributes.items():
+            self.assertIsInstance(value, int if key in (SERVER_PORT, HTTP_RESPONSE_STATUS_CODE) else str)
+
     def test_body_sizes(self):
         async def calls(client):
             async with client.post("/test", data=b"0123456789") as response:
@@ -89,6 +93,7 @@ class TestAioHttpClientMetrics(TestBase):
             self.assertEqual(point.count, 1)
             self.assertEqual(point.sum, size)
             self.assertEqual(dict(point.attributes), expected_attributes)
+            self._assert_attribute_types(point)
 
     def test_chunked_request_body(self):
         async def body():
@@ -130,6 +135,7 @@ class TestAioHttpClientMetrics(TestBase):
         self.assertIsInstance(point, NumberDataPoint)
         self.assertEqual(point.value, 0)
         self.assertEqual(dict(point.attributes), attributes)
+        self._assert_attribute_types(point)
 
     def test_open_connections(self):
         async def calls(client):
@@ -152,6 +158,7 @@ class TestAioHttpClientMetrics(TestBase):
                 URL_SCHEME: "http",
             },
         )
+        self._assert_attribute_types(points["idle"])
 
     def test_no_new_metrics_with_old_semconv(self):
         async def calls(client):
