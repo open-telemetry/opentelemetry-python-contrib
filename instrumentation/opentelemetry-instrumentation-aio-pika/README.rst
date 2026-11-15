@@ -19,7 +19,9 @@ Installation
 aio-pika metric types
 ---------------------
 
-With the `messaging` or `messaging/dup` semconv opt-in the following metrics are reported:
+With the ``messaging`` or ``messaging/dup`` semconv opt-in the following metrics are reported.
+
+Common tags: ``messaging.system``, ``messaging.operation.name``, ``messaging.destination.name``, ``server.address``, ``server.port``, ``error.type``.
 
 .. list-table::
    :header-rows: 1
@@ -27,23 +29,23 @@ With the `messaging` or `messaging/dup` semconv opt-in the following metrics are
    * - Metric
      - Type
      - Description
-     - Attributes
+     - Specific attributes
    * - ``messaging.client.operation.duration``
      - Histogram (s)
      - Duration of ``Exchange.publish``
-     - ``messaging.system``, ``messaging.operation.name``, ``messaging.operation.type``, ``messaging.destination.name``, ``server.address``, ``server.port``, ``error.type``
+     - ``messaging.operation.type`` (``send``)
    * - ``messaging.client.sent.messages``
      - Counter ({message})
      - Number of messages published with ``Exchange.publish``
-     - ``messaging.system``, ``messaging.operation.name``, ``messaging.destination.name``, ``server.address``, ``server.port``, ``error.type``
+     - —
    * - ``messaging.process.duration``
      - Histogram (s)
      - Duration of the callbacks registered with ``Queue.consume``
-     - ``messaging.system``, ``messaging.operation.name``, ``messaging.destination.name``, ``server.address``, ``server.port``, ``error.type``
+     - —
    * - ``messaging.client.consumed.messages``
      - Counter ({message})
      - Number of messages delivered to the ``Queue.consume`` callbacks
-     - ``messaging.system``, ``messaging.operation.name``, ``messaging.destination.name``, ``server.address``, ``server.port``, ``error.type``
+     - —
 
 ``messaging.system`` is ``rabbitmq``, ``messaging.operation.name`` is ``publish`` or
 ``process`` and ``messaging.destination.name`` is the exchange name (``amq.default`` for
