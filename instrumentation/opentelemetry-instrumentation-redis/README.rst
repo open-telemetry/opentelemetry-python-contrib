@@ -31,15 +31,15 @@ Common tags: ``db.client.connection.pool.name`` (connection metrics).
      - Description
      - Specific attributes
    * - ``db.client.operation.duration``
-     - Histogram (s)
+     - Histogram
      - Duration of commands and pipelines
      - ``db.system.name``, ``db.namespace``, ``db.operation.name``, ``server.address``, ``server.port``, ``error.type``
    * - ``db.client.connection.count``
-     - ObservableUpDownCounter ({connection})
+     - ObservableUpDownCounter
      - Number of connections in the ``idle`` or ``used`` state
      - ``db.client.connection.state``
    * - ``db.client.connection.max``
-     - ObservableUpDownCounter ({connection})
+     - ObservableUpDownCounter
      - Maximum number of open connections allowed (bounded pools only)
      - —
 
