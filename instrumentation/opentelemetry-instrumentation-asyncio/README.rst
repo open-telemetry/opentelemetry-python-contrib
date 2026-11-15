@@ -90,21 +90,23 @@ Run instrumented application
 asyncio metric types
 ----------------------
 
+Common tags: ``type``, ``name``, ``state`` (process metrics).
+
 .. list-table::
    :header-rows: 1
 
    * - Metric
      - Type
      - Description
-     - Attributes
+     - Specific attributes
    * - ``asyncio.process.duration``
      - Histogram (s)
      - Duration of asyncio process
-     - ``type``, ``name``, ``state``
+     - —
    * - ``asyncio.process.created``
      - Counter ({process})
      - Number of asyncio process
-     - ``type``, ``name``, ``state``
+     - —
    * - ``asyncio.eventloop.delay``
      - Histogram (s)
      - Delay of a callback scheduled every 100ms, a high delay means that the loop is blocked
