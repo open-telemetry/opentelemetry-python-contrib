@@ -21,16 +21,30 @@ redis metric types
 
 With the `database` or `database/dup` semconv opt-in the following metrics are reported:
 
-* `db.client.operation.duration` (seconds) - Duration of commands and pipelines
-* `db.client.connection.count` ({connection}) - Number of connections in the `idle` or `used` state
-* `db.client.connection.max` ({connection}) - Maximum number of open connections allowed (bounded pools only)
+.. list-table::
+   :header-rows: 1
 
-`db.client.operation.duration` has the `db.system.name` (`redis`), `db.namespace`,
-`db.operation.name` (the command name, `BATCH <command>` for a pipeline of identical
-commands, `BATCH` otherwise), `server.address`, `server.port` and, on failures,
-`error.type` attributes. The connection metrics have the `db.client.connection.pool.name`
-(`host:port/db`) attribute and `db.client.connection.count` the `db.client.connection.state`
-attribute.
+   * - Metric
+     - Type
+     - Description
+     - Attributes
+   * - ``db.client.operation.duration``
+     - Histogram (s)
+     - Duration of commands and pipelines
+     - ``db.system.name``, ``db.namespace``, ``db.operation.name``, ``server.address``, ``server.port``, ``error.type``
+   * - ``db.client.connection.count``
+     - ObservableUpDownCounter ({connection})
+     - Number of connections in the ``idle`` or ``used`` state
+     - ``db.client.connection.pool.name``, ``db.client.connection.state``
+   * - ``db.client.connection.max``
+     - ObservableUpDownCounter ({connection})
+     - Maximum number of open connections allowed (bounded pools only)
+     - ``db.client.connection.pool.name``
+
+``db.system.name`` is ``redis`` and ``db.operation.name`` is the command name
+(``BATCH <command>`` for a pipeline of identical commands, ``BATCH`` otherwise).
+``db.client.connection.pool.name`` is ``host:port/db`` and ``error.type`` is only present
+on failures.
 
 
 References
