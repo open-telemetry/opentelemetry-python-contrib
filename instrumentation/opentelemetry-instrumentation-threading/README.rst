@@ -23,7 +23,9 @@ threading metric types
 ----------------------
 
 When `OTEL_PYTHON_THREADING_EXECUTOR_METRICS_ENABLED` is `true`, the following metrics are
-reported for `futures.ThreadPoolExecutor`:
+reported for `futures.ThreadPoolExecutor`.
+
+Common tags: ``executor.name``.
 
 .. list-table::
    :header-rows: 1
@@ -31,40 +33,40 @@ reported for `futures.ThreadPoolExecutor`:
    * - Metric
      - Type
      - Description
-     - Attributes
+     - Specific attributes
    * - ``executor.pool.size``
      - ObservableUpDownCounter ({thread})
      - Current number of worker threads
-     - ``executor.name``
+     - —
    * - ``executor.pool.max``
      - ObservableUpDownCounter ({thread})
      - Maximum number of worker threads
-     - ``executor.name``
+     - —
    * - ``executor.queued``
      - ObservableUpDownCounter ({task})
      - Number of tasks waiting in the queue
-     - ``executor.name``
+     - —
    * - ``executor.active``
      - UpDownCounter ({task})
      - Number of tasks being executed
-     - ``executor.name``
+     - —
    * - ``executor.completed``
      - Counter ({task})
      - Number of executed tasks
-     - ``executor.name``, ``error.type``
+     - ``error.type``
    * - ``executor.task.duration``
      - Histogram (s)
      - Execution time of the tasks
-     - ``executor.name``, ``error.type``
+     - ``error.type``
    * - ``executor.task.queue_time``
      - Histogram (s)
      - Time the tasks spent in the queue
-     - ``executor.name``
+     - —
 
-All metrics have the ``executor.name`` attribute (the ``thread_name_prefix`` of the
-executor, or ``ThreadPoolExecutor`` when it was not set). ``error.type`` is only present
-when the task raised an exception. These metrics are not defined by the semantic
-conventions yet; their names follow the executor metrics of Micrometer.
+``executor.name`` is the ``thread_name_prefix`` of the executor (or ``ThreadPoolExecutor``
+when it was not set). ``error.type`` is only present when the task raised an exception.
+These metrics are not defined by the semantic conventions yet; their names follow the
+executor metrics of Micrometer.
 
 
 References
