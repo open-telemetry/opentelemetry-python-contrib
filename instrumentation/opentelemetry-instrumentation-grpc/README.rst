@@ -31,11 +31,11 @@ Common tags: ``rpc.system.name``, ``rpc.method``, ``rpc.response.status_code``, 
      - Description
      - Specific attributes
    * - ``rpc.server.call.duration``
-     - Histogram (s)
+     - Histogram
      - Duration of incoming RPCs, recorded by the server interceptors
      - —
    * - ``rpc.client.call.duration``
-     - Histogram (s)
+     - Histogram
      - Duration of outgoing RPCs, recorded by the client interceptors
      - —
 
