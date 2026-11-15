@@ -32,39 +32,39 @@ Common tags: ``db.client.connection.pool.name`` (all connection metrics).
      - Description
      - Specific attributes
    * - ``db.client.connection.count``
-     - UpDownCounter ({connection})
+     - UpDownCounter
      - Number of connections in the ``idle`` or ``used`` state
      - ``db.client.connection.state``
    * - ``db.client.connection.max``
-     - ObservableUpDownCounter ({connection})
+     - ObservableUpDownCounter
      - Maximum number of open connections allowed (``QueuePool`` only)
      - —
    * - ``db.client.connection.idle.max``
-     - ObservableUpDownCounter ({connection})
+     - ObservableUpDownCounter
      - Maximum number of idle open connections allowed (``QueuePool`` only)
      - —
    * - ``db.client.connection.pending_requests``
-     - UpDownCounter ({request})
+     - UpDownCounter
      - Number of pending requests for an open connection
      - —
    * - ``db.client.connection.timeouts``
-     - Counter ({timeout})
+     - Counter
      - Number of connection timeouts
      - —
    * - ``db.client.connection.create_time``
-     - Histogram (s)
+     - Histogram
      - Time it took to create a new connection
      - —
    * - ``db.client.connection.wait_time``
-     - Histogram (s)
+     - Histogram
      - Time it took to obtain an open connection from the pool
      - —
    * - ``db.client.connection.use_time``
-     - Histogram (s)
+     - Histogram
      - Time between borrowing a connection and returning it to the pool
      - —
    * - ``db.client.operation.duration``
-     - Histogram (s)
+     - Histogram
      - Duration of database client operations
      - ``db.system.name``, ``db.namespace``, ``db.operation.name``, ``server.address``, ``server.port``, ``error.type``
 
