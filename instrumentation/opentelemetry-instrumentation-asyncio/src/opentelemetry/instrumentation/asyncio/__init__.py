@@ -75,19 +75,19 @@ Common tags: ``type``, ``name``, ``state`` (process metrics).
      - Description
      - Specific attributes
    * - ``asyncio.process.duration``
-     - Histogram (s)
+     - Histogram
      - Duration of asyncio process
      - —
    * - ``asyncio.process.created``
-     - Counter ({process})
+     - Counter
      - Number of asyncio process
      - —
    * - ``asyncio.eventloop.delay``
-     - Histogram (s)
+     - Histogram
      - Delay of a callback scheduled every 100ms, a high delay means that the loop is blocked
      - none
    * - ``asyncio.task.count``
-     - ObservableUpDownCounter ({task})
+     - ObservableUpDownCounter
      - Number of tasks that are not done yet
      - none
 
