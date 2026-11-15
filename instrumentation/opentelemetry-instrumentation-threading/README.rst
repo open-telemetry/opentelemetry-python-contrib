@@ -25,18 +25,46 @@ threading metric types
 When `OTEL_PYTHON_THREADING_EXECUTOR_METRICS_ENABLED` is `true`, the following metrics are
 reported for `futures.ThreadPoolExecutor`:
 
-* `executor.pool.size` ({thread}) - Current number of worker threads
-* `executor.pool.max` ({thread}) - Maximum number of worker threads
-* `executor.queued` ({task}) - Number of tasks waiting in the queue
-* `executor.active` ({task}) - Number of tasks being executed
-* `executor.completed` ({task}) - Number of executed tasks
-* `executor.task.duration` (seconds) - Execution time of the tasks
-* `executor.task.queue_time` (seconds) - Time the tasks spent in the queue
+.. list-table::
+   :header-rows: 1
 
-All metrics have the `executor.name` attribute (the `thread_name_prefix` of the executor,
-or `ThreadPoolExecutor` when it was not set). `executor.completed` and `executor.task.duration`
-also have the `error.type` attribute when the task raised an exception. These metrics are not
-defined by the semantic conventions yet; their names follow the executor metrics of Micrometer.
+   * - Metric
+     - Type
+     - Description
+     - Attributes
+   * - ``executor.pool.size``
+     - ObservableUpDownCounter ({thread})
+     - Current number of worker threads
+     - ``executor.name``
+   * - ``executor.pool.max``
+     - ObservableUpDownCounter ({thread})
+     - Maximum number of worker threads
+     - ``executor.name``
+   * - ``executor.queued``
+     - ObservableUpDownCounter ({task})
+     - Number of tasks waiting in the queue
+     - ``executor.name``
+   * - ``executor.active``
+     - UpDownCounter ({task})
+     - Number of tasks being executed
+     - ``executor.name``
+   * - ``executor.completed``
+     - Counter ({task})
+     - Number of executed tasks
+     - ``executor.name``, ``error.type``
+   * - ``executor.task.duration``
+     - Histogram (s)
+     - Execution time of the tasks
+     - ``executor.name``, ``error.type``
+   * - ``executor.task.queue_time``
+     - Histogram (s)
+     - Time the tasks spent in the queue
+     - ``executor.name``
+
+All metrics have the ``executor.name`` attribute (the ``thread_name_prefix`` of the
+executor, or ``ThreadPoolExecutor`` when it was not set). ``error.type`` is only present
+when the task raised an exception. These metrics are not defined by the semantic
+conventions yet; their names follow the executor metrics of Micrometer.
 
 
 References
