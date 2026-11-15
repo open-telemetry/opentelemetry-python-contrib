@@ -31,19 +31,19 @@ Common tags: ``messaging.system``, ``messaging.operation.name``, ``messaging.des
      - Description
      - Specific attributes
    * - ``messaging.client.operation.duration``
-     - Histogram (s)
+     - Histogram
      - Duration of ``Exchange.publish``
      - ``messaging.operation.type`` (``send``)
    * - ``messaging.client.sent.messages``
-     - Counter ({message})
+     - Counter
      - Number of messages published with ``Exchange.publish``
      - —
    * - ``messaging.process.duration``
-     - Histogram (s)
+     - Histogram
      - Duration of the callbacks registered with ``Queue.consume``
      - —
    * - ``messaging.client.consumed.messages``
-     - Counter ({message})
+     - Counter
      - Number of messages delivered to the ``Queue.consume`` callbacks
      - —
 
