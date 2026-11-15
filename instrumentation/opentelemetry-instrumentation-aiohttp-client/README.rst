@@ -33,19 +33,19 @@ Common tags: ``server.address``, ``server.port``.
      - Description
      - Specific attributes
    * - ``http.client.request.body.size``
-     - Histogram (By)
+     - Histogram
      - Size of the request body (sum of the sent chunks, or the ``Content-Length`` request header)
      - ``http.request.method``, ``http.response.status_code``, ``error.type``, ``network.protocol.version``
    * - ``http.client.response.body.size``
-     - Histogram (By)
+     - Histogram
      - Size of the response body (the ``Content-Length`` response header)
      - ``http.request.method``, ``http.response.status_code``, ``error.type``, ``network.protocol.version``
    * - ``http.client.active_requests``
-     - UpDownCounter ({request})
+     - UpDownCounter
      - Number of active HTTP requests
      - ``http.request.method``
    * - ``http.client.open_connections``
-     - UpDownCounter ({connection})
+     - UpDownCounter
      - Number of ``active`` or ``idle`` connections of the connectors of the instrumented sessions
      - ``http.connection.state``, ``url.scheme``
 
