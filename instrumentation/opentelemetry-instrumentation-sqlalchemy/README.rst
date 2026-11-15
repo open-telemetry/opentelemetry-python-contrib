@@ -19,10 +19,10 @@ Installation
 sqlalchemy metric types
 -----------------------
 
-By default only the old experimental `db.client.connections.usage` metric is reported.
-With the `database` or `database/dup` semconv opt-in the following metrics are reported:
+`db.client.connection.count` ({connection}) - Number of connections in the `idle` or `used` state,
+always reported.
+With the `database` or `database/dup` semconv opt-in the following metrics are reported as well:
 
-* `db.client.connection.count` ({connection}) - Number of connections in the `idle` or `used` state
 * `db.client.connection.max` ({connection}) - Maximum number of open connections allowed (`QueuePool` only)
 * `db.client.connection.idle.max` ({connection}) - Maximum number of idle open connections allowed (`QueuePool` only)
 * `db.client.connection.pending_requests` ({request}) - Number of pending requests for an open connection

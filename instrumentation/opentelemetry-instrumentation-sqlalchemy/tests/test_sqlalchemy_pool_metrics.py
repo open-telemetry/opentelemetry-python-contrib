@@ -245,14 +245,9 @@ class TestSqlalchemyPoolMetrics(_PoolMetricsTestBase):
 class TestSqlalchemyPoolMetricsDup(_PoolMetricsTestBase):
     opt_in = "database/dup"
 
-    def test_old_and_new_connection_count(self):
+    def test_new_connection_count(self):
         engine = self.create_engine()
         with engine.connect():
-            self.assert_number(
-                DB_CLIENT_CONNECTIONS_USAGE,
-                {"pool.name": POOL_NAME, "state": "used"},
-                1,
-            )
             self.assert_number(
                 DB_CLIENT_CONNECTION_COUNT,
                 {**POOL_ATTRIBUTES, DB_CLIENT_CONNECTION_STATE: "used"},
@@ -263,8 +258,10 @@ class TestSqlalchemyPoolMetricsDup(_PoolMetricsTestBase):
 class TestSqlalchemyPoolMetricsDefault(_PoolMetricsTestBase):
     opt_in = ""
 
-    def test_only_old_metric(self):
+    def test_only_connection_count(self):
         engine = self.create_engine()
         with engine.connect() as connection:
             connection.execute(text("SELECT 1 + 1;")).fetchall()
-        self.assertEqual(list(self.metrics_by_name()), [DB_CLIENT_CONNECTIONS_USAGE])
+        # the connection count is always reported, the other pool metrics
+        # and the operation duration require the database opt-in
+        self.assertEqual(list(self.metrics_by_name()), [DB_CLIENT_CONNECTION_COUNT])

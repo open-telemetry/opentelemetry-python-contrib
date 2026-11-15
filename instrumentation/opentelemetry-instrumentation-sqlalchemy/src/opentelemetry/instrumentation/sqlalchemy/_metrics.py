@@ -23,8 +23,6 @@ from opentelemetry.instrumentation._semconv import (
 from opentelemetry.metrics import CallbackOptions, Histogram, Meter, Observation
 from opentelemetry.semconv._incubating.attributes.db_attributes import (
     DB_CLIENT_CONNECTION_POOL_NAME,
-    DB_CLIENT_CONNECTION_STATE,
-    DbClientConnectionStateValues,
 )
 from opentelemetry.semconv._incubating.metrics.db_metrics import (
     DB_CLIENT_CONNECTION_CREATE_TIME,
@@ -33,7 +31,6 @@ from opentelemetry.semconv._incubating.metrics.db_metrics import (
     DB_CLIENT_CONNECTION_USE_TIME,
     DB_CLIENT_CONNECTION_WAIT_TIME,
     DB_CLIENT_OPERATION_DURATION,
-    create_db_client_connection_count,
     create_db_client_connection_pending_requests,
     create_db_client_connection_timeouts,
 )
@@ -53,7 +50,6 @@ def _create_duration_histogram(meter: Meter, name: str, description: str) -> His
 
 class _ConnectionPoolMetrics:
     def __init__(self, meter: Meter) -> None:
-        self.connection_count = create_db_client_connection_count(meter)
         self.pending_requests = create_db_client_connection_pending_requests(meter)
         self.timeouts = create_db_client_connection_timeouts(meter)
         self.create_time = _create_duration_histogram(
@@ -102,16 +98,6 @@ class _ConnectionPoolMetrics:
     @staticmethod
     def pool_attributes(pool_name: str) -> dict[str, str]:
         return {DB_CLIENT_CONNECTION_POOL_NAME: pool_name}
-
-    def add_connection_count(self, pool_name: str, used: bool, value: int) -> None:
-        state = DbClientConnectionStateValues.USED if used else DbClientConnectionStateValues.IDLE
-        self.connection_count.add(
-            value,
-            {
-                DB_CLIENT_CONNECTION_POOL_NAME: pool_name,
-                DB_CLIENT_CONNECTION_STATE: state.value,
-            },
-        )
 
     def measure_wait(
         self,

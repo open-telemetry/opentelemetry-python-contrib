@@ -42,6 +42,14 @@ Usage
 Configuration
 -------------
 
+Database client metrics
+***********************
+Connection pool usage is reported as the ``db.client.connection.count``
+metric, with the ``db.client.connection.pool.name`` and
+``db.client.connection.state`` (``idle``/``used``) attributes. See the
+`database semantic conventions
+<https://opentelemetry.io/docs/specs/semconv/database/>`_ for more information.
+
 SQLCommenter
 ************
 You can optionally enable sqlcommenter which enriches the query with contextual
@@ -144,12 +152,12 @@ database and HTTP conventions are emitted.
 Metrics
 *******
 
-By default only the old experimental ``db.client.connections.usage`` metric is
-reported. With the ``database`` or ``database/dup`` opt-in the following
-metrics are reported, all with the ``db.client.connection.pool.name`` attribute:
+The ``db.client.connection.count`` metric is always reported with the
+``db.client.connection.pool.name`` and ``db.client.connection.state``
+(``idle``/``used``) attributes. With the ``database`` or ``database/dup``
+opt-in the following metrics are reported as well, all with the
+``db.client.connection.pool.name`` attribute:
 
-- ``db.client.connection.count`` (with ``db.client.connection.state`` set to
-  ``idle`` or ``used``)
 - ``db.client.connection.max`` and ``db.client.connection.idle.max``
   (``QueuePool`` only)
 - ``db.client.connection.pending_requests``
@@ -177,7 +185,6 @@ from opentelemetry.instrumentation._semconv import (
     _OpenTelemetrySemanticConventionStability,
     _OpenTelemetryStabilitySignalType,
     _report_new,
-    _report_old,
 )
 from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
 from opentelemetry.instrumentation.sqlalchemy._metrics import (
@@ -194,7 +201,9 @@ from opentelemetry.instrumentation.sqlalchemy.package import _instruments
 from opentelemetry.instrumentation.sqlalchemy.version import __version__
 from opentelemetry.instrumentation.utils import unwrap
 from opentelemetry.metrics import get_meter
-from opentelemetry.semconv.metrics import MetricInstruments
+from opentelemetry.semconv._incubating.metrics.db_metrics import (
+    create_db_client_connection_count,
+)
 from opentelemetry.trace import get_tracer
 
 
@@ -251,18 +260,13 @@ class SQLAlchemyInstrumentor(BaseInstrumentor):
             schema_url=schema_url,
         )
 
-        sem_conv_opt_in_mode_db = _OpenTelemetrySemanticConventionStability._get_opentelemetry_stability_opt_in_mode(
-            _OpenTelemetryStabilitySignalType.DATABASE,
-        )
-        connections_usage = None
-        if _report_old(sem_conv_opt_in_mode_db):
-            connections_usage = meter.create_up_down_counter(
-                name=MetricInstruments.DB_CLIENT_CONNECTIONS_USAGE,
-                unit="connections",
-                description="The number of connections that are currently in state described by the state attribute.",
-            )
+        connection_count = create_db_client_connection_count(meter)
         self._pool_metrics = None
-        if _report_new(sem_conv_opt_in_mode_db):
+        if _report_new(
+            _OpenTelemetrySemanticConventionStability._get_opentelemetry_stability_opt_in_mode(
+                _OpenTelemetryStabilitySignalType.DATABASE,
+            )
+        ):
             self._pool_metrics = _ConnectionPoolMetrics(meter)
             _w(
                 "sqlalchemy.engine.base",
@@ -280,7 +284,7 @@ class SQLAlchemyInstrumentor(BaseInstrumentor):
             "create_engine",
             _wrap_create_engine(
                 tracer,
-                connections_usage,
+                connection_count,
                 enable_commenter,
                 commenter_options,
                 enable_attribute_commenter,
@@ -292,7 +296,7 @@ class SQLAlchemyInstrumentor(BaseInstrumentor):
             "create_engine",
             _wrap_create_engine(
                 tracer,
-                connections_usage,
+                connection_count,
                 enable_commenter,
                 commenter_options,
                 enable_attribute_commenter,
@@ -304,7 +308,7 @@ class SQLAlchemyInstrumentor(BaseInstrumentor):
             "create_engine",
             _wrap_create_engine(
                 tracer,
-                connections_usage,
+                connection_count,
                 enable_commenter,
                 commenter_options,
                 enable_attribute_commenter,
@@ -321,7 +325,7 @@ class SQLAlchemyInstrumentor(BaseInstrumentor):
             "create_async_engine",
             _wrap_create_async_engine(
                 tracer,
-                connections_usage,
+                connection_count,
                 enable_commenter,
                 commenter_options,
                 enable_attribute_commenter,
@@ -332,7 +336,7 @@ class SQLAlchemyInstrumentor(BaseInstrumentor):
             return EngineTracer(
                 tracer,
                 kwargs.get("engine"),
-                connections_usage,
+                connection_count,
                 kwargs.get("enable_commenter", False),
                 kwargs.get("commenter_options", {}),
                 kwargs.get("enable_attribute_commenter", False),
@@ -343,7 +347,7 @@ class SQLAlchemyInstrumentor(BaseInstrumentor):
                 EngineTracer(
                     tracer,
                     engine,
-                    connections_usage,
+                    connection_count,
                     kwargs.get("enable_commenter", False),
                     kwargs.get("commenter_options", {}),
                     kwargs.get("enable_attribute_commenter", False),

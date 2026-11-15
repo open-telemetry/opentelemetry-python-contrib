@@ -28,6 +28,11 @@ from opentelemetry.instrumentation.utils import (
     _get_opentelemetry_values,
     is_instrumentation_enabled,
 )
+from opentelemetry.semconv._incubating.attributes.db_attributes import (
+    DB_CLIENT_CONNECTION_POOL_NAME,
+    DB_CLIENT_CONNECTION_STATE,
+    DbClientConnectionStateValues,
+)
 from opentelemetry.semconv._incubating.attributes.net_attributes import (
     NET_TRANSPORT,
     NetTransportValues,
@@ -122,7 +127,7 @@ def _normalize_vendor(vendor):
 
 def _wrap_create_async_engine(
     tracer,
-    connections_usage,
+    connection_count,
     enable_commenter=False,
     commenter_options=None,
     enable_attribute_commenter=False,
@@ -140,7 +145,7 @@ def _wrap_create_async_engine(
         EngineTracer(
             tracer,
             engine.sync_engine,
-            connections_usage,
+            connection_count,
             enable_commenter,
             commenter_options,
             enable_attribute_commenter,
@@ -153,7 +158,7 @@ def _wrap_create_async_engine(
 
 def _wrap_create_engine(
     tracer,
-    connections_usage,
+    connection_count,
     enable_commenter=False,
     commenter_options=None,
     enable_attribute_commenter=False,
@@ -170,7 +175,7 @@ def _wrap_create_engine(
         EngineTracer(
             tracer,
             engine,
-            connections_usage,
+            connection_count,
             enable_commenter,
             commenter_options,
             enable_attribute_commenter,
@@ -232,7 +237,7 @@ class EngineTracer:
         self,
         tracer,
         engine,
-        connections_usage,
+        connection_count,
         enable_commenter=False,
         commenter_options=None,
         enable_attribute_commenter=False,
@@ -252,7 +257,7 @@ class EngineTracer:
         )
 
         self.tracer = tracer
-        self.connections_usage = connections_usage
+        self.connection_count = connection_count
         self.vendor = _normalize_vendor(engine.name)
         self.enable_commenter = enable_commenter
         self.commenter_options = commenter_options if commenter_options else {}
@@ -274,34 +279,21 @@ class EngineTracer:
         self._register_event_listener(engine, "checkout", self._pool_checkout)
 
     def _add_idle_to_connection_usage(self, value):
-        if not is_instrumentation_enabled():
-            return
-
-        if self.connections_usage is not None:
-            self.connections_usage.add(
-                value,
-                attributes={
-                    **self._engine_attrs,
-                    "state": "idle",
-                },
-            )
-        if self._pool_metrics is not None:
-            self._pool_metrics.add_connection_count(self._pool_name, used=False, value=value)
+        self._add_connection_count(DbClientConnectionStateValues.IDLE.value, value)
 
     def _add_used_to_connection_usage(self, value):
-        if not is_instrumentation_enabled():
-            return
+        self._add_connection_count(DbClientConnectionStateValues.USED.value, value)
 
-        if self.connections_usage is not None:
-            self.connections_usage.add(
-                value,
-                attributes={
-                    **self._engine_attrs,
-                    "state": "used",
-                },
-            )
-        if self._pool_metrics is not None:
-            self._pool_metrics.add_connection_count(self._pool_name, used=True, value=value)
+    # Pool usage is not suppressed: connect/close and checkout/checkin must be
+    # recorded in pairs, and suppress_instrumentation() can start or end between them.
+    def _add_connection_count(self, state, value):
+        self.connection_count.add(
+            value,
+            attributes={
+                DB_CLIENT_CONNECTION_POOL_NAME: self._engine_attrs["pool.name"],
+                DB_CLIENT_CONNECTION_STATE: state,
+            },
+        )
 
     # Called before a new DBAPI connection is created.
     @staticmethod
@@ -433,8 +425,7 @@ class EngineTracer:
         _set_db_system(span_attrs, self.vendor, self._sem_conv_opt_in_mode_db)
         # Unlike the span name, db.operation.name must not include the database name.
         _set_db_operation(span_attrs, self._operation(statement), self._sem_conv_opt_in_mode_db)
-        for key, value in span_attrs.items():
-            span.set_attribute(key, value)
+        span.set_attributes(span_attrs)
 
     def _before_cur_exec(self, conn, cursor, statement, params, context, _executemany):
         if not is_instrumentation_enabled():
