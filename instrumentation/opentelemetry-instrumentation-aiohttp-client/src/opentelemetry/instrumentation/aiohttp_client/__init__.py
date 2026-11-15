@@ -197,6 +197,8 @@ following metrics are reported in addition to ``http.client.request.duration``:
   (``active``/``idle``), ``server.address``, ``server.port`` and ``url.scheme``
   attributes, observed from the connectors of the instrumented sessions
 
+.. include:: /_includes/http-semconv.rst
+
 API
 ---
 """
