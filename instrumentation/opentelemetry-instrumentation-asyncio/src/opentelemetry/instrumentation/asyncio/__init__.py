@@ -65,19 +65,37 @@ Run instrumented application
 asyncio metric types
 ---------------------
 
-* asyncio.process.duration (seconds) - Duration of asyncio process
-* asyncio.process.created ({process}) - Number of asyncio process
+.. list-table::
+   :header-rows: 1
 
-When ``OTEL_PYTHON_ASYNCIO_EVENT_LOOP_METRICS_ENABLED`` is ``true``, the event
-loops started after the instrumentation (and the loop running when
-``instrument()`` is called) are monitored:
+   * - Metric
+     - Type
+     - Description
+     - Attributes
+   * - ``asyncio.process.duration``
+     - Histogram (s)
+     - Duration of asyncio process
+     - ``type``, ``name``, ``state``
+   * - ``asyncio.process.created``
+     - Counter ({process})
+     - Number of asyncio process
+     - ``type``, ``name``, ``state``
+   * - ``asyncio.eventloop.delay``
+     - Histogram (s)
+     - Delay of a callback scheduled every 100ms, a high delay means that the loop is blocked
+     - none
+   * - ``asyncio.task.count``
+     - ObservableUpDownCounter ({task})
+     - Number of tasks that are not done yet
+     - none
 
-* asyncio.eventloop.delay (seconds) - Histogram of the delay of a callback
-  scheduled every 100ms, a high delay means that the loop is blocked
-* asyncio.task.count ({task}) - Number of tasks that are not done yet
-
-These metrics are not defined by the semantic conventions yet, the delay is
-modeled after ``nodejs.eventloop.delay``.
+The ``asyncio.eventloop.delay`` and ``asyncio.task.count`` metrics are reported when
+``OTEL_PYTHON_ASYNCIO_EVENT_LOOP_METRICS_ENABLED`` is ``true`` for the event loops
+started after the instrumentation (and the loop running when ``instrument()`` is
+called). ``type`` is ``coroutine``, ``future`` or ``to_thread``, ``name`` is the process
+name and ``state`` is ``finished``, ``cancelled`` or ``exception``. These metrics are not
+defined by the semantic conventions yet, the delay is modeled after
+``nodejs.eventloop.delay``.
 
 API
 ---
