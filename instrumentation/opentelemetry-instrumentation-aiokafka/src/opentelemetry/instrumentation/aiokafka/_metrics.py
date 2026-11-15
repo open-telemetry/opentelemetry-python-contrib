@@ -6,18 +6,14 @@
 from __future__ import annotations
 
 import asyncio
-import weakref
-from collections.abc import Callable, Iterable
-from logging import getLogger
 from timeit import default_timer
 from typing import TYPE_CHECKING
 
 from opentelemetry.instrumentation._semconv import (
     HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
 )
-from opentelemetry.metrics import CallbackOptions, Meter, Observation
+from opentelemetry.metrics import Meter
 from opentelemetry.semconv._incubating.attributes.messaging_attributes import (
-    MESSAGING_CLIENT_ID,
     MESSAGING_CONSUMER_GROUP_NAME,
     MESSAGING_DESTINATION_NAME,
     MESSAGING_DESTINATION_PARTITION_ID,
@@ -38,12 +34,6 @@ if TYPE_CHECKING:
     import aiokafka
     from aiokafka.structs import RecordMetadata
 
-_LOG = getLogger(__name__)
-
-# There is no semantic convention for the consumer lag yet, the name follows the
-# messaging.kafka.* namespace used by the Kafka specific attributes.
-MESSAGING_KAFKA_CONSUMER_LAG = "messaging.kafka.consumer.lag"
-
 _SEND_OPERATION = "send"
 _RECEIVE_OPERATION = "receive"
 
@@ -58,16 +48,6 @@ class KafkaMetrics:
         )
         self._sent_messages = create_messaging_client_sent_messages(meter)
         self._consumed_messages = create_messaging_client_consumed_messages(meter)
-        # last consumed offset of every partition, per consumer
-        self._offsets: weakref.WeakKeyDictionary[aiokafka.AIOKafkaConsumer, dict[aiokafka.TopicPartition, int]] = (
-            weakref.WeakKeyDictionary()
-        )
-        meter.create_observable_gauge(
-            name=MESSAGING_KAFKA_CONSUMER_LAG,
-            callbacks=[self._observe_lag],
-            unit="{message}",
-            description="The number of messages between the last consumed offset and the end of the partition.",
-        )
 
     @staticmethod
     def _base_attributes(operation_name: str) -> dict[str, str]:
@@ -120,7 +100,6 @@ class KafkaMetrics:
     def record_receive(
         self,
         start: float,
-        consumer: aiokafka.AIOKafkaConsumer,
         consumer_group: str | None,
         records: dict[aiokafka.TopicPartition, list[aiokafka.ConsumerRecord[object, object]]],
         error: BaseException | None,
@@ -140,13 +119,9 @@ class KafkaMetrics:
             duration_attributes[ERROR_TYPE] = type(error).__qualname__
         self._operation_duration.record(max(default_timer() - start, 0), duration_attributes)
 
-        if not records:
-            return
-        offsets = self._offsets.setdefault(consumer, {})
         for topic_partition, partition_records in records.items():
             if not partition_records:
                 continue
-            offsets[topic_partition] = partition_records[-1].offset
             self._consumed_messages.add(
                 len(partition_records),
                 {
@@ -155,32 +130,3 @@ class KafkaMetrics:
                     MESSAGING_DESTINATION_PARTITION_ID: str(topic_partition.partition),
                 },
             )
-
-    def _observe_lag(self, options: CallbackOptions) -> Iterable[Observation]:
-        for consumer, offsets in list(self._offsets.items()):
-            try:
-                assignment = consumer.assignment()
-            except Exception as exception:  # pylint: disable=broad-except
-                _LOG.debug("Unable to get the consumer assignment: %s", exception)
-                continue
-            consumer_group = getattr(consumer, "_group_id", None)
-            client_id = getattr(getattr(consumer, "_client", None), "_client_id", None)
-            for topic_partition, offset in list(offsets.items()):
-                if topic_partition not in assignment:
-                    offsets.pop(topic_partition, None)
-                    continue
-                # aiokafka annotates highwater() as returning None, it returns the offset or None
-                get_highwater: Callable[[aiokafka.TopicPartition], int | None] = getattr(consumer, "highwater")  # noqa: B009
-                highwater = get_highwater(topic_partition)
-                if highwater is None:
-                    continue
-                attributes = {
-                    MESSAGING_SYSTEM: MessagingSystemValues.KAFKA.value,
-                    MESSAGING_DESTINATION_NAME: topic_partition.topic,
-                    MESSAGING_DESTINATION_PARTITION_ID: str(topic_partition.partition),
-                }
-                if client_id is not None:
-                    attributes[MESSAGING_CLIENT_ID] = client_id
-                if consumer_group is not None:
-                    attributes[MESSAGING_CONSUMER_GROUP_NAME] = consumer_group
-                yield Observation(max(highwater - offset - 1, 0), attributes)

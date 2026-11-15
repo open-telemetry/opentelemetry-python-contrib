@@ -38,10 +38,6 @@ With the `messaging` or `messaging/dup` semconv opt-in the following metrics are
      - Counter ({message})
      - Number of messages returned by ``getone`` and ``getmany``
      - ``messaging.system``, ``messaging.operation.name``, ``messaging.destination.name``, ``messaging.destination.partition.id``, ``messaging.consumer.group.name``
-   * - ``messaging.kafka.consumer.lag``
-     - ObservableGauge ({message})
-     - Number of messages between the last consumed offset and the high watermark of every assigned partition (not defined by the semantic conventions yet)
-     - ``messaging.system``, ``messaging.destination.name``, ``messaging.destination.partition.id``, ``messaging.consumer.group.name``, ``messaging.client.id``
 
 ``messaging.system`` is ``kafka``, ``messaging.operation.name`` is ``send`` or ``receive``.
 ``messaging.destination.name`` and ``messaging.destination.partition.id`` are only present

@@ -460,12 +460,11 @@ def _wrap_getone(  # type: ignore[reportUnusedFunction]
             record = await func(*args, **kwargs)
         except BaseException as exception:
             if metrics is not None:
-                metrics.record_receive(start, instance, _extract_consumer_group(instance), {}, exception)
+                metrics.record_receive(start, _extract_consumer_group(instance), {}, exception)
             raise
         if metrics is not None:
             metrics.record_receive(
                 start,
-                instance,
                 _extract_consumer_group(instance),
                 {aiokafka.TopicPartition(record.topic, record.partition): [record]} if record else {},
                 None,
@@ -517,10 +516,10 @@ def _wrap_getmany(  # type: ignore[reportUnusedFunction]
             records = await func(*args, **kwargs)
         except BaseException as exception:
             if metrics is not None:
-                metrics.record_receive(start, instance, _extract_consumer_group(instance), {}, exception)
+                metrics.record_receive(start, _extract_consumer_group(instance), {}, exception)
             raise
         if metrics is not None:
-            metrics.record_receive(start, instance, _extract_consumer_group(instance), records or {}, None)
+            metrics.record_receive(start, _extract_consumer_group(instance), records or {}, None)
 
         if records:
             bootstrap_servers = _extract_bootstrap_servers(instance._client)

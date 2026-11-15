@@ -22,15 +22,11 @@ from opentelemetry.instrumentation._semconv import (
     _OpenTelemetrySemanticConventionStability,
 )
 from opentelemetry.instrumentation.aiokafka import AIOKafkaInstrumentor
-from opentelemetry.instrumentation.aiokafka._metrics import (
-    MESSAGING_KAFKA_CONSUMER_LAG,
-)
 from opentelemetry.sdk.metrics.export import (
     HistogramDataPoint,
     NumberDataPoint,
 )
 from opentelemetry.semconv._incubating.attributes.messaging_attributes import (
-    MESSAGING_CLIENT_ID,
     MESSAGING_CONSUMER_GROUP_NAME,
     MESSAGING_DESTINATION_NAME,
     MESSAGING_DESTINATION_PARTITION_ID,
@@ -271,30 +267,6 @@ class TestAIOKafkaConsumerMetrics(_MetricsTestBase):
             1,
         )
         self.assertEqual(self.points(MESSAGING_CLIENT_CONSUMED_MESSAGES), [])
-
-    async def test_consumer_lag(self):
-        consumer = await self._consumer()
-        assigned = TopicPartition(TOPIC, 0)
-        revoked = TopicPartition("topic_2", 1)
-        cast(mock.AsyncMock, consumer._fetcher.fetched_records).side_effect = [
-            {assigned: [_record(TOPIC, 0, 4)], revoked: [_record("topic_2", 1, 1)]}
-        ]
-        await consumer.getmany()
-        consumer.assignment = mock.Mock(return_value={assigned})
-        consumer.highwater = mock.Mock(return_value=10)
-        points = self.points(MESSAGING_KAFKA_CONSUMER_LAG)
-        self.assertEqual(len(points), 1, points)
-        self.assertEqual(points[0].value, 5)
-        self.assertEqual(
-            dict(points[0].attributes),
-            {
-                MESSAGING_SYSTEM: "kafka",
-                MESSAGING_DESTINATION_NAME: TOPIC,
-                MESSAGING_DESTINATION_PARTITION_ID: "0",
-                MESSAGING_CLIENT_ID: CLIENT_ID,
-                MESSAGING_CONSUMER_GROUP_NAME: GROUP_ID,
-            },
-        )
 
 
 class TestAIOKafkaMetricsDefault(_MetricsTestBase):

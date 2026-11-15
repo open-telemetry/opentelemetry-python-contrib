@@ -104,9 +104,6 @@ the ``messaging.system``, ``messaging.operation.name``,
   of the call
 - ``messaging.client.sent.messages``
 - ``messaging.client.consumed.messages``
-- ``messaging.kafka.consumer.lag``: gauge with the number of messages between
-  the last consumed offset and the high watermark of every assigned partition
-  (not defined by the semantic conventions yet)
 
 ``messaging.process.duration`` is not reported because the records are
 processed by the application after ``getone``/``getmany`` returned.
