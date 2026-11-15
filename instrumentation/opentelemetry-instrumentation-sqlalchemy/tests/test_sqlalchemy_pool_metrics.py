@@ -24,13 +24,8 @@ from opentelemetry.semconv._incubating.attributes.db_attributes import (
 )
 from opentelemetry.semconv._incubating.metrics.db_metrics import (
     DB_CLIENT_CONNECTION_COUNT,
-    DB_CLIENT_CONNECTION_CREATE_TIME,
     DB_CLIENT_CONNECTION_IDLE_MAX,
     DB_CLIENT_CONNECTION_MAX,
-    DB_CLIENT_CONNECTION_PENDING_REQUESTS,
-    DB_CLIENT_CONNECTION_TIMEOUTS,
-    DB_CLIENT_CONNECTION_USE_TIME,
-    DB_CLIENT_CONNECTION_WAIT_TIME,
     DB_CLIENT_CONNECTIONS_USAGE,
     DB_CLIENT_OPERATION_DURATION,
 )
@@ -145,37 +140,6 @@ class TestSqlalchemyPoolMetrics(_PoolMetricsTestBase):
             pass
         self.assertEqual(self.data_points(DB_CLIENT_CONNECTION_MAX), [])
         self.assertEqual(self.data_points(DB_CLIENT_CONNECTION_IDLE_MAX), [])
-        self.assert_histogram(DB_CLIENT_CONNECTION_WAIT_TIME, POOL_ATTRIBUTES, 1)
-
-    def test_connection_times(self):
-        engine = self.create_engine()
-        with engine.connect():
-            pass
-        # the second checkout reuses the idle connection
-        with engine.connect():
-            pass
-        self.assert_histogram(DB_CLIENT_CONNECTION_CREATE_TIME, POOL_ATTRIBUTES, 1)
-        self.assert_histogram(DB_CLIENT_CONNECTION_WAIT_TIME, POOL_ATTRIBUTES, 2)
-        self.assert_histogram(DB_CLIENT_CONNECTION_USE_TIME, POOL_ATTRIBUTES, 2)
-        self.assert_number(DB_CLIENT_CONNECTION_PENDING_REQUESTS, POOL_ATTRIBUTES, 0)
-
-    def test_connection_timeout(self):
-        engine = self.create_engine(pool_size=1, max_overflow=0, pool_timeout=0.01)
-        with engine.connect():
-            with self.assertRaises(exc.TimeoutError):
-                engine.connect()
-        self.assert_number(DB_CLIENT_CONNECTION_TIMEOUTS, POOL_ATTRIBUTES, 1)
-        self.assert_number(DB_CLIENT_CONNECTION_PENDING_REQUESTS, POOL_ATTRIBUTES, 0)
-        self.assert_histogram(DB_CLIENT_CONNECTION_WAIT_TIME, POOL_ATTRIBUTES, 2)
-
-    def test_pool_metrics_survive_dispose(self):
-        engine = self.create_engine()
-        with engine.connect():
-            pass
-        engine.dispose()
-        with engine.connect():
-            pass
-        self.assert_histogram(DB_CLIENT_CONNECTION_WAIT_TIME, POOL_ATTRIBUTES, 2)
 
     def test_operation_duration(self):
         engine = self.create_engine()
@@ -221,8 +185,6 @@ class TestSqlalchemyPoolMetrics(_PoolMetricsTestBase):
             await engine.dispose()
 
         asyncio.run(run())
-        self.assert_histogram(DB_CLIENT_CONNECTION_WAIT_TIME, POOL_ATTRIBUTES, 1)
-        self.assert_histogram(DB_CLIENT_CONNECTION_USE_TIME, POOL_ATTRIBUTES, 1)
         self.assert_histogram(
             DB_CLIENT_OPERATION_DURATION,
             {
@@ -233,12 +195,22 @@ class TestSqlalchemyPoolMetrics(_PoolMetricsTestBase):
             1,
         )
 
+    def test_pool_metrics_survive_dispose(self):
+        engine = self.create_engine()
+        with engine.connect():
+            pass
+        engine.dispose()
+        with engine.connect():
+            pass
+        # the observable pool limits follow the new pool of the disposed engine
+        self.assert_number(DB_CLIENT_CONNECTION_MAX, POOL_ATTRIBUTES, 3)
+        self.assert_number(DB_CLIENT_CONNECTION_IDLE_MAX, POOL_ATTRIBUTES, 2)
+
     def test_uninstrument(self):
         SQLAlchemyInstrumentor().uninstrument()
         engine = self.create_engine()
         with engine.connect():
             pass
-        self.assertEqual(self.data_points(DB_CLIENT_CONNECTION_WAIT_TIME), [])
         self.assertEqual(self.data_points(DB_CLIENT_CONNECTION_COUNT), [])
 
 

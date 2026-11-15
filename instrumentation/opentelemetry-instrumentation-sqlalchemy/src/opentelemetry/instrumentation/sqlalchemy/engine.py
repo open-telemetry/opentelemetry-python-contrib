@@ -51,8 +51,6 @@ from opentelemetry.trace.status import Status, StatusCode
 
 # connection attributes which are also reported on the db.client.operation.duration metric
 _OPERATION_METRIC_CONNECTION_ATTRIBUTES = (DB_NAMESPACE, SERVER_ADDRESS, SERVER_PORT)
-_CREATE_START_KEY = "_otel_create_start"
-_CHECKOUT_TIME_KEY = "_otel_checkout_time"
 
 
 def _get_db_name_from_cursor_or_conn(vendor, conn, cursor):
@@ -186,17 +184,6 @@ def _wrap_create_engine(
     return _wrap_create_engine_internal
 
 
-def _wrap_raw_connection(pool_metrics):
-    def _wrap_raw_connection_internal(func, instance, args, kwargs):
-        """Measure how long it takes to check a connection out of the pool."""
-        pool_name = pool_metrics.pool_name(instance)
-        if pool_name is None or not is_instrumentation_enabled():
-            return func(*args, **kwargs)
-        return pool_metrics.measure_wait(pool_name, func, args, kwargs)
-
-    return _wrap_raw_connection_internal
-
-
 def _wrap_connect(tracer):
     # pylint: disable=unused-argument
     def _wrap_connect_internal(func, module, args, kwargs):
@@ -268,7 +255,6 @@ class EngineTracer:
         self._pool_name = self._engine_attrs["pool.name"]
         if pool_metrics is not None:
             pool_metrics.register(engine, self._pool_name)
-            self._register_event_listener(engine, "do_connect", self._pool_do_connect)
 
         self._register_event_listener(engine, "before_cursor_execute", self._before_cur_exec, retval=True)
         self._register_event_listener(engine, "after_cursor_execute", _after_cur_exec)
@@ -295,45 +281,21 @@ class EngineTracer:
             },
         )
 
-    # Called before a new DBAPI connection is created.
-    @staticmethod
-    def _pool_do_connect(_dialect, connection_record, _cargs, _cparams):
-        if connection_record is not None:
-            connection_record.info[_CREATE_START_KEY] = default_timer()
-
     def _pool_connect(self, _dbapi_connection, connection_record):
         self._add_idle_to_connection_usage(1)
-        if self._pool_metrics is None or connection_record is None:
-            return
-        start = connection_record.info.pop(_CREATE_START_KEY, None)
-        if start is not None and is_instrumentation_enabled():
-            self._pool_metrics.create_time.record(
-                max(default_timer() - start, 0),
-                self._pool_metrics.pool_attributes(self._pool_name),
-            )
 
     def _pool_close(self, _dbapi_connection, _connection_record):
         self._add_idle_to_connection_usage(-1)
 
     # Called when a connection returns to the pool.
-    def _pool_checkin(self, _dbapi_connection, connection_record):
+    def _pool_checkin(self, _dbapi_connection, _connection_record):
         self._add_used_to_connection_usage(-1)
         self._add_idle_to_connection_usage(1)
-        if self._pool_metrics is None or connection_record is None:
-            return
-        checkout_time = connection_record.info.pop(_CHECKOUT_TIME_KEY, None)
-        if checkout_time is not None and is_instrumentation_enabled():
-            self._pool_metrics.use_time.record(
-                max(default_timer() - checkout_time, 0),
-                self._pool_metrics.pool_attributes(self._pool_name),
-            )
 
     # Called when a connection is retrieved from the Pool.
     def _pool_checkout(self, _dbapi_connection, connection_record, _connection_proxy):
         self._add_idle_to_connection_usage(-1)
         self._add_used_to_connection_usage(1)
-        if self._pool_metrics is not None and connection_record is not None:
-            connection_record.info[_CHECKOUT_TIME_KEY] = default_timer()
 
     def _operation_metric_attributes(self, attrs, statement):
         attributes = {key: attrs[key] for key in _OPERATION_METRIC_CONNECTION_ATTRIBUTES if key in attrs}

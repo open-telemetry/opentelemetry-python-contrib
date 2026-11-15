@@ -160,11 +160,6 @@ opt-in the following metrics are reported as well, all with the
 
 - ``db.client.connection.max`` and ``db.client.connection.idle.max``
   (``QueuePool`` only)
-- ``db.client.connection.pending_requests``
-- ``db.client.connection.timeouts``
-- ``db.client.connection.create_time``
-- ``db.client.connection.wait_time``
-- ``db.client.connection.use_time``
 
 and the ``db.client.operation.duration`` metric with the ``db.system.name``,
 ``db.namespace``, ``db.operation.name``, ``server.address``, ``server.port``
@@ -195,7 +190,6 @@ from opentelemetry.instrumentation.sqlalchemy.engine import (
     _wrap_connect,
     _wrap_create_async_engine,
     _wrap_create_engine,
-    _wrap_raw_connection,
 )
 from opentelemetry.instrumentation.sqlalchemy.package import _instruments
 from opentelemetry.instrumentation.sqlalchemy.version import __version__
@@ -268,11 +262,6 @@ class SQLAlchemyInstrumentor(BaseInstrumentor):
             )
         ):
             self._pool_metrics = _ConnectionPoolMetrics(meter)
-            _w(
-                "sqlalchemy.engine.base",
-                "Engine.raw_connection",
-                _wrap_raw_connection(self._pool_metrics),
-            )
         pool_metrics = self._pool_metrics
 
         enable_commenter = kwargs.get("enable_commenter", False)
