@@ -35,31 +35,31 @@ Common tags: ``executor.name``.
      - Description
      - Specific attributes
    * - ``executor.pool.size``
-     - ObservableUpDownCounter ({thread})
+     - ObservableUpDownCounter
      - Current number of worker threads
      - —
    * - ``executor.pool.max``
-     - ObservableUpDownCounter ({thread})
+     - ObservableUpDownCounter
      - Maximum number of worker threads
      - —
    * - ``executor.queued``
-     - ObservableUpDownCounter ({task})
+     - ObservableUpDownCounter
      - Number of tasks waiting in the queue
      - —
    * - ``executor.active``
-     - UpDownCounter ({task})
+     - UpDownCounter
      - Number of tasks being executed
      - —
    * - ``executor.completed``
-     - Counter ({task})
+     - Counter
      - Number of executed tasks
      - ``error.type``
    * - ``executor.task.duration``
-     - Histogram (s)
+     - Histogram
      - Execution time of the tasks
      - ``error.type``
    * - ``executor.task.queue_time``
-     - Histogram (s)
+     - Histogram
      - Time the tasks spent in the queue
      - —
 
