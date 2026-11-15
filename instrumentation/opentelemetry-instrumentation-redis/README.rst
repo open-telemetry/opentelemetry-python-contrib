@@ -19,7 +19,9 @@ Installation
 redis metric types
 ------------------
 
-With the `database` or `database/dup` semconv opt-in the following metrics are reported:
+With the ``database`` or ``database/dup`` semconv opt-in the following metrics are reported.
+
+Common tags: ``db.client.connection.pool.name`` (connection metrics).
 
 .. list-table::
    :header-rows: 1
@@ -27,7 +29,7 @@ With the `database` or `database/dup` semconv opt-in the following metrics are r
    * - Metric
      - Type
      - Description
-     - Attributes
+     - Specific attributes
    * - ``db.client.operation.duration``
      - Histogram (s)
      - Duration of commands and pipelines
@@ -35,11 +37,11 @@ With the `database` or `database/dup` semconv opt-in the following metrics are r
    * - ``db.client.connection.count``
      - ObservableUpDownCounter ({connection})
      - Number of connections in the ``idle`` or ``used`` state
-     - ``db.client.connection.pool.name``, ``db.client.connection.state``
+     - ``db.client.connection.state``
    * - ``db.client.connection.max``
      - ObservableUpDownCounter ({connection})
      - Maximum number of open connections allowed (bounded pools only)
-     - ``db.client.connection.pool.name``
+     - —
 
 ``db.system.name`` is ``redis`` and ``db.operation.name`` is the command name
 (``BATCH <command>`` for a pipeline of identical commands, ``BATCH`` otherwise).
