@@ -21,16 +21,34 @@ aio-pika metric types
 
 With the `messaging` or `messaging/dup` semconv opt-in the following metrics are reported:
 
-* `messaging.client.operation.duration` (seconds) - Duration of `Exchange.publish`
-* `messaging.client.sent.messages` ({message}) - Number of messages published with `Exchange.publish`
-* `messaging.process.duration` (seconds) - Duration of the callbacks registered with `Queue.consume`
-* `messaging.client.consumed.messages` ({message}) - Number of messages delivered to the `Queue.consume` callbacks
+.. list-table::
+   :header-rows: 1
 
-All metrics have the `messaging.system` (`rabbitmq`), `messaging.operation.name`,
-`messaging.destination.name` (the exchange name, `amq.default` for the default exchange,
-or the queue name), `server.address`, `server.port` and, on failures, `error.type`
-attributes. `messaging.client.operation.duration` also has the `messaging.operation.type`
-(`send`) attribute.
+   * - Metric
+     - Type
+     - Description
+     - Attributes
+   * - ``messaging.client.operation.duration``
+     - Histogram (s)
+     - Duration of ``Exchange.publish``
+     - ``messaging.system``, ``messaging.operation.name``, ``messaging.operation.type``, ``messaging.destination.name``, ``server.address``, ``server.port``, ``error.type``
+   * - ``messaging.client.sent.messages``
+     - Counter ({message})
+     - Number of messages published with ``Exchange.publish``
+     - ``messaging.system``, ``messaging.operation.name``, ``messaging.destination.name``, ``server.address``, ``server.port``, ``error.type``
+   * - ``messaging.process.duration``
+     - Histogram (s)
+     - Duration of the callbacks registered with ``Queue.consume``
+     - ``messaging.system``, ``messaging.operation.name``, ``messaging.destination.name``, ``server.address``, ``server.port``, ``error.type``
+   * - ``messaging.client.consumed.messages``
+     - Counter ({message})
+     - Number of messages delivered to the ``Queue.consume`` callbacks
+     - ``messaging.system``, ``messaging.operation.name``, ``messaging.destination.name``, ``server.address``, ``server.port``, ``error.type``
+
+``messaging.system`` is ``rabbitmq``, ``messaging.operation.name`` is ``publish`` or
+``process`` and ``messaging.destination.name`` is the exchange name (``amq.default`` for
+the default exchange) or the queue name. ``error.type`` is only present on failures and
+``messaging.operation.type`` (``send``) only on ``messaging.client.operation.duration``.
 
 
 References
