@@ -29,15 +29,15 @@ Common tags: ``messaging.system``, ``messaging.operation.name``, ``messaging.des
      - Description
      - Specific attributes
    * - ``messaging.client.operation.duration``
-     - Histogram (s)
+     - Histogram
      - Duration of ``send`` (until the broker acknowledged the message), ``getone`` and ``getmany``
      - ``messaging.operation.type``, ``messaging.consumer.group.name`` (receive), ``error.type``
    * - ``messaging.client.sent.messages``
-     - Counter ({message})
+     - Counter
      - Number of messages sent by the producer
      - ``error.type``
    * - ``messaging.client.consumed.messages``
-     - Counter ({message})
+     - Counter
      - Number of messages returned by ``getone`` and ``getmany``
      - ``messaging.consumer.group.name``
 
