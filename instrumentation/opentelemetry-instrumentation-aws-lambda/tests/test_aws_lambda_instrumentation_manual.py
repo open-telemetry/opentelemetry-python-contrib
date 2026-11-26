@@ -179,6 +179,33 @@ class TestAwsLambdaInstrumentorBase(TestBase):
 
 
 class TestAwsLambdaInstrumentor(TestAwsLambdaInstrumentorBase):
+    def test_http_target_redacts_sensitive_query_parameters(self) -> None:
+        AwsLambdaInstrumentor().instrument()
+
+        cases = (
+            (
+                {
+                    **MOCK_LAMBDA_API_GATEWAY_PROXY_EVENT,
+                    "queryStringParameters": {"X-Amz-Credential": "test&value", "foo": "a b"},
+                },
+                "/{proxy+}?X-Amz-Credential=REDACTED&foo=a+b",
+            ),
+            (
+                {
+                    **MOCK_LAMBDA_API_GATEWAY_HTTP_API_EVENT,
+                    "rawQueryString": "%58-Amz-Signature=test%26value&X-Amz-Signature=second&foo=b%61r",
+                },
+                "/path/to/resource?%58-Amz-Signature=REDACTED&X-Amz-Signature=REDACTED&foo=b%61r",
+            ),
+        )
+        for event, expected_target in cases:
+            with self.subTest(expected_target=expected_target):
+                self.memory_exporter.clear()
+                mock_execute_lambda(event)
+                spans = self.memory_exporter.get_finished_spans()
+                self.assertEqual(len(spans), 1)
+                self.assertEqual(spans[0].attributes[HTTP_TARGET], expected_target)
+
     def test_default_event_context_extractor_does_not_log_for_missing_headers(
         self,
     ):
