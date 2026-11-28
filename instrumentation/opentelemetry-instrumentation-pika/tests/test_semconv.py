@@ -29,8 +29,8 @@ from opentelemetry.trace import SpanKind
 from opentelemetry.util.types import AttributeValue
 
 
-@pytest.fixture(params=[_StabilityMode.DEFAULT, _StabilityMode.MESSAGING, _StabilityMode.MESSAGING_DUP])
-def mode(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> _StabilityMode:
+@pytest.fixture(name="mode", params=[_StabilityMode.DEFAULT, _StabilityMode.MESSAGING, _StabilityMode.MESSAGING_DUP])
+def stability_mode_fixture(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> _StabilityMode:
     selected: _StabilityMode = request.param
     monkeypatch.setenv(OTEL_SEMCONV_STABILITY_OPT_IN, selected.value)
     monkeypatch.setattr(_OpenTelemetrySemanticConventionStability, "_initialized", False)
@@ -38,8 +38,8 @@ def mode(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> _St
     return selected
 
 
-@pytest.fixture
-def telemetry() -> Iterator[tuple[TracerProvider, InMemorySpanExporter]]:
+@pytest.fixture(name="telemetry")
+def telemetry_fixture() -> Iterator[tuple[TracerProvider, InMemorySpanExporter]]:
     provider = TracerProvider()
     exporter = InMemorySpanExporter()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
@@ -85,7 +85,8 @@ def assert_span(
 
     assert dict(span.attributes) == expected
     for key, value in expected.items():
-        assert type(span.attributes[key]) is type(value)
+        # Require exact types, including bool versus int.
+        assert type(span.attributes[key]) is type(value)  # pylint: disable=unidiomatic-typecheck
     legacy_operation = "send" if operation == "publish" else "receive"
     expected_name = (
         f"{legacy_destination} {legacy_operation}" if mode == _StabilityMode.DEFAULT else f"{operation} {destination}"

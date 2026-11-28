@@ -165,9 +165,20 @@ def _get_span(
     if not is_instrumentation_enabled():
         return None
     task_name = properties.type if properties.type else task_name
-    span = tracer.start_span(
+    attributes = _get_attributes(
+        channel,
+        properties,
+        destination,
+        operation,
+        sem_conv_opt_in_mode,
+        destination_name,
+        operation_type,
+    )
+    return tracer.start_span(
         name=_generate_span_name(
-            destination_name if _report_new(sem_conv_opt_in_mode) and destination_name is not None else destination,
+            destination_name
+            if _report_new(sem_conv_opt_in_mode) and destination_name is not None
+            else destination,
             operation,
             sem_conv_opt_in_mode,
             operation_type,
@@ -178,19 +189,8 @@ def _get_span(
             and operation_type == messaging_attributes.MessagingOperationTypeValues.RECEIVE
             else span_kind
         ),
+        attributes=attributes,
     )
-    if span.is_recording():
-        _enrich_span(
-            span,
-            channel,
-            properties,
-            destination,
-            operation,
-            sem_conv_opt_in_mode,
-            destination_name,
-            operation_type,
-        )
-    return span
 
 
 def _generate_span_name(
@@ -221,8 +221,7 @@ def _get_operation_name(
     return operation_type.value if operation_type is not None else operation.value
 
 
-def _enrich_span(
-    span: Span,
+def _get_attributes(
     channel: Channel | None,
     properties: BasicProperties,
     task_destination: str,
@@ -230,7 +229,7 @@ def _enrich_span(
     sem_conv_opt_in_mode: _StabilityMode = _StabilityMode.DEFAULT,
     destination_name: str | None = None,
     operation_type: messaging_attributes.MessagingOperationTypeValues | None = None,
-) -> None:
+) -> dict[str, AttributeValue]:
     attributes: dict[str, AttributeValue] = {
         messaging_attributes.MESSAGING_SYSTEM: messaging_attributes.MessagingSystemValues.RABBITMQ.value,
     }
@@ -261,22 +260,21 @@ def _enrich_span(
     if properties.correlation_id:
         _set_messaging_conversation_id(attributes, properties.correlation_id, sem_conv_opt_in_mode)
 
-    for key, value in attributes.items():
-        span.set_attribute(key, value)
-
     if channel is None:
-        return
+        return attributes
 
     connection = channel.connection
     params = connection.params if hasattr(connection, "params") else connection._impl.params
 
     if _report_old(sem_conv_opt_in_mode):
-        span.set_attribute(SpanAttributes.NET_PEER_NAME, params.host)
-        span.set_attribute(SpanAttributes.NET_PEER_PORT, params.port)
+        attributes[SpanAttributes.NET_PEER_NAME] = params.host
+        attributes[SpanAttributes.NET_PEER_PORT] = params.port
 
     if _report_new(sem_conv_opt_in_mode):
-        span.set_attribute(server_attributes.SERVER_ADDRESS, params.host)
-        span.set_attribute(server_attributes.SERVER_PORT, params.port)
+        attributes[server_attributes.SERVER_ADDRESS] = params.host
+        attributes[server_attributes.SERVER_PORT] = params.port
+
+    return attributes
 
 
 # pylint:disable=abstract-method
