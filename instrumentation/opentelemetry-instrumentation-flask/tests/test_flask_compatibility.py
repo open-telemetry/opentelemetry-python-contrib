@@ -9,12 +9,14 @@ context cleanup and streaming response handling.
 import io
 import threading
 import time
+from contextvars import copy_context
 from importlib.metadata import version
 from unittest import mock, skipIf
 
 import flask
+from werkzeug.test import EnvironBuilder
 
-from opentelemetry import trace
+from opentelemetry import context, trace
 from opentelemetry.instrumentation.flask import (
     _ENVIRON_ACTIVATION_KEY,
     _ENVIRON_TOKEN,
@@ -381,6 +383,39 @@ class TestFlaskCompatibility(WsgiTestBase):
             cleaned_up.get("token_present", True),
             "_ENVIRON_TOKEN should be cleaned up after teardown",
         )
+
+    def test_sse_close_cleans_up_once_before_or_during_iteration(self):
+        app = flask.Flask(__name__)
+        FlaskInstrumentor.instrument_app(app, enable_commenter=False)
+        closed = mock.Mock()
+
+        @app.route("/stream")
+        def stream():
+            response = flask.Response(iter((b"data: one\n\n", b"data: two\n\n")), mimetype="text/event-stream")
+            response.call_on_close(closed)
+            return response
+
+        def check_close(read_first_chunk):
+            self.memory_exporter.clear()
+            closed.reset_mock()
+            original = context.get_current()
+            environ = EnvironBuilder(path="/stream").get_environ()
+            result = app.wsgi_app(environ, mock.Mock())
+            try:
+                self.assertIs(context.get_current(), original)
+                self.assertEqual(len(self.memory_exporter.get_finished_spans()), 0)
+                if read_first_chunk:
+                    self.assertEqual(next(iter(result)), b"data: one\n\n")
+            finally:
+                result.close()
+            result.close()
+            closed.assert_called_once_with()
+            self.assertIs(context.get_current(), original)
+            self.assertEqual(len(self.memory_exporter.get_finished_spans()), 1)
+
+        for read_first_chunk in (False, True):
+            with self.subTest(read_first_chunk=read_first_chunk):
+                copy_context().run(check_close, read_first_chunk)
 
     def test_streaming_response_span_covers_full_stream(self):
         """Regression test for #3401.

@@ -332,6 +332,47 @@ def get_default_span_name():
     return span_name
 
 
+class _StreamingResponse:
+    def __init__(self, result, span):
+        self._result = result
+        self._iterator = None
+        self._span = span
+        self._closed = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self._closed:
+            raise StopIteration
+        try:
+            # StopIteration is not a streaming error.
+            with trace.use_span(self._span, record_exception=False, set_status_on_exception=False):
+                if self._iterator is None:
+                    self._iterator = iter(self._result)
+                return next(self._iterator)
+        except StopIteration:
+            self.close()
+            raise
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            close = getattr(self._result, "close", None)
+            if close is not None:
+                with trace.use_span(self._span, record_exception=False, set_status_on_exception=False):
+                    close()
+        except Exception:  # pylint: disable=broad-except
+            _logger.debug("Streaming response close failed", exc_info=True)
+        finally:
+            self._span.end()
+
+
 def _rewrapped_app(
     wsgi_app,
     active_requests_counter,
@@ -413,46 +454,10 @@ def _rewrapped_app(
         try:
             result = wsgi_app(wrapped_app_environ, _start_response)
 
-            # If the response was detected as streaming (see _start_response), the
-            # request context has already been torn down without ending the span
-            # (the teardown handler skips it). Wrap the WSGI result iterable so the
-            # span ends only after the body is fully consumed/closed, mirroring the
-            # WSGI middleware's _end_span_after_iterating (fixes
-            # open-telemetry/opentelemetry-python-contrib#3401).
             if wrapped_app_environ.get(_ENVIRON_STREAMING_KEY):
-                streaming_activation = wrapped_app_environ.get(_ENVIRON_ACTIVATION_KEY)
-                streaming_token = wrapped_app_environ.get(_ENVIRON_TOKEN)
-                if streaming_activation is not None:
-
-                    def _end_span_after_streaming(
-                        iterable=result,
-                        activation=streaming_activation,
-                        token=streaming_token,
-                    ):
-                        try:
-                            yield from iterable
-                        finally:
-                            # End the span and detach context once the stream is
-                            # fully consumed. Cleanup failures must not break the
-                            # response, mirroring the previous teardown behavior.
-                            try:
-                                close = getattr(iterable, "close", None)
-                                if close:
-                                    close()
-                            except Exception as close_exc:  # pylint: disable=broad-except
-                                _logger.debug("Streaming response close failed: %s", close_exc)
-                            try:
-                                if hasattr(activation, "__exit__"):
-                                    activation.__exit__(None, None, None)
-                            except Exception as exit_exc:  # pylint: disable=broad-except
-                                _logger.debug("Streaming span end failed: %s", exit_exc)
-                            if token is not None:
-                                try:
-                                    context.detach(token)
-                                except Exception as detach_exc:  # pylint: disable=broad-except
-                                    _logger.debug("Streaming context detach failed: %s", detach_exc)
-
-                    result = _end_span_after_streaming()
+                span = wrapped_app_environ.get(_ENVIRON_SPAN_KEY)
+                if span is not None:
+                    result = _StreamingResponse(result, span)
 
             if should_trace:
                 duration_s = default_timer() - start
@@ -536,7 +541,7 @@ def _wrapped_before_request(
                 if len(custom_attributes) > 0:
                     span.set_attributes(custom_attributes)
 
-        activation = trace.use_span(span, end_on_exit=True)
+        activation = trace.use_span(span)
         activation.__enter__()  # pylint: disable=unnecessary-dunder-call
         flask_request_environ[_ENVIRON_ACTIVATION_KEY] = activation
         flask_request_environ[_ENVIRON_REQCTX_REF_KEY] = _request_ctx_ref()
@@ -587,22 +592,24 @@ def _wrapped_teardown_request(
 
             return
 
+        environ = flask.request.environ
+        span = environ.get(_ENVIRON_SPAN_KEY)
+        streaming = environ.get(_ENVIRON_STREAMING_KEY)
         try:
-            if flask.request.environ.get(_ENVIRON_STREAMING_KEY):
-                # Streaming response: span end is owned by the response-iterable
-                # wrapper in _wrapped_app (#3401). Do not end it here.
-                return
-
-            if exc is None:
-                activation.__exit__(None, None, None)
-            else:
-                activation.__exit__(type(exc), exc, getattr(exc, "__traceback__", None))
-
-            if token:
-                context.detach(token)
-                flask.request.environ.pop(_ENVIRON_ACTIVATION_KEY, None)
-                flask.request.environ.pop(_ENVIRON_TOKEN, None)
-
+            try:
+                if exc is None:
+                    activation.__exit__(None, None, None)
+                else:
+                    activation.__exit__(type(exc), exc, getattr(exc, "__traceback__", None))
+            finally:
+                try:
+                    if token is not None:
+                        context.detach(token)
+                finally:
+                    environ.pop(_ENVIRON_ACTIVATION_KEY, None)
+                    environ.pop(_ENVIRON_TOKEN, None)
+                    if span is not None and not streaming:
+                        span.end()
         except (RuntimeError, AttributeError, ValueError) as teardown_exc:
             # Log the error but don't raise it to avoid breaking the request handling
             _logger.debug(
