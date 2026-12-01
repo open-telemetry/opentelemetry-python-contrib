@@ -215,8 +215,9 @@ def _generate_workflow(
 # than 500 KB, even for one that is only called by another workflow:
 # https://docs.github.com/en/actions/reference/limits#workflow-file-size
 # A test job takes about 850 bytes, so the test jobs are split over workflow
-# files of at most 250 jobs, about 210 KB each.
-_MAX_TEST_JOBS_PER_WORKFLOW = 250
+# files of at most 400 jobs, about 340 KB, which leaves room for the jobs to
+# grow by almost half: a single change to the template made them 20% larger.
+_MAX_TEST_JOBS_PER_WORKFLOW = 400
 _test_workflow_file_regex = re_compile(r"test_\d+\.yml")
 
 
