@@ -306,6 +306,7 @@ def _get_api_gateway_v2_proxy_attributes(
             sem_conv_opt_in_mode,
         )
 
+    path: str | None = None
     if lambda_event["requestContext"].get("http"):
         http = lambda_event["requestContext"]["http"]
         if method := http.get("method"):
@@ -320,19 +321,22 @@ def _get_api_gateway_v2_proxy_attributes(
         if "path" in http:
             path = http["path"]
             attributes[HTTP_ROUTE] = path
-            query_string: str | None = None
-            if raw_query_string := lambda_event.get("rawQueryString"):
-                query_string = redact_query_string(str(raw_query_string))
-                target = f"{path}?{query_string}"
-            else:
-                target = path
-            _set_http_target(
-                attributes,
-                target,
-                path,
-                query_string,
-                sem_conv_opt_in_mode,
-            )
+
+    query_string: str | None = None
+    if raw_query_string := lambda_event.get("rawQueryString"):
+        query_string = redact_query_string(str(raw_query_string))
+
+    target = ""
+    if path is not None:
+        target = f"{path}?{query_string}" if query_string else path
+
+    _set_http_target(
+        attributes,
+        target,
+        path or lambda_event.get("rawPath"),
+        query_string,
+        sem_conv_opt_in_mode,
+    )
     return attributes
 
 

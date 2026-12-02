@@ -449,6 +449,28 @@ class TestAwsLambdaInstrumentor(TestAwsLambdaInstrumentorBase):
                     USER_AGENT_ORIGINAL: "agent",
                 },
             ),
+            (
+                "api_gateway_v2_query_without_http_path",
+                {
+                    "version": "2.0",
+                    "rawPath": "/raw/path",
+                    "rawQueryString": "X-Amz-Signature=secret&foo=bar",
+                    "requestContext": {
+                        "domainName": "id.execute-api.us-east-1.amazonaws.com",
+                        "http": {"method": "GET"},
+                    },
+                },
+                {
+                    HTTP_METHOD: "GET",
+                    NET_HOST_NAME: "id.execute-api.us-east-1.amazonaws.com",
+                },
+                {
+                    HTTP_REQUEST_METHOD: "GET",
+                    URL_PATH: "/raw/path",
+                    URL_QUERY: "X-Amz-Signature=REDACTED&foo=bar",
+                    SERVER_ADDRESS: "id.execute-api.us-east-1.amazonaws.com",
+                },
+            ),
         )
         for name, event, old_attrs, new_attrs in cases:
             for opt_in, expected_event_attrs, expected_schema_url in (
