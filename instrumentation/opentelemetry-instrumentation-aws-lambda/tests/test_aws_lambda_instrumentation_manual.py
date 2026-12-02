@@ -15,6 +15,10 @@ from unittest import mock
 from opentelemetry import propagate
 from opentelemetry.baggage.propagation import W3CBaggagePropagator
 from opentelemetry.environment_variables import OTEL_PROPAGATORS
+from opentelemetry.instrumentation._semconv import (
+    OTEL_SEMCONV_STABILITY_OPT_IN,
+    _OpenTelemetrySemanticConventionStability,
+)
 from opentelemetry.instrumentation.aws_lambda import (
     _HANDLER,
     _X_AMZN_TRACE_ID,
@@ -38,7 +42,6 @@ from opentelemetry.semconv._incubating.attributes.faas_attributes import (
 )
 from opentelemetry.semconv._incubating.attributes.http_attributes import (
     HTTP_METHOD,
-    HTTP_ROUTE,
     HTTP_SCHEME,
     HTTP_STATUS_CODE,
     HTTP_TARGET,
@@ -56,6 +59,23 @@ from opentelemetry.semconv._incubating.attributes.messaging_attributes import (
 from opentelemetry.semconv._incubating.attributes.net_attributes import (
     NET_HOST_NAME,
 )
+from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
+from opentelemetry.semconv.attributes.http_attributes import (
+    HTTP_REQUEST_METHOD,
+    HTTP_REQUEST_METHOD_ORIGINAL,
+    HTTP_RESPONSE_STATUS_CODE,
+    HTTP_ROUTE,
+)
+from opentelemetry.semconv.attributes.server_attributes import SERVER_ADDRESS
+from opentelemetry.semconv.attributes.url_attributes import (
+    URL_PATH,
+    URL_QUERY,
+    URL_SCHEME,
+)
+from opentelemetry.semconv.attributes.user_agent_attributes import (
+    USER_AGENT_ORIGINAL,
+)
+from opentelemetry.semconv.schemas import Schemas
 from opentelemetry.test.samplertestutil import CapturingSampler
 from opentelemetry.test.test_base import TestBase
 from opentelemetry.trace import NoOpTracerProvider, SpanKind, StatusCode
@@ -160,6 +180,7 @@ class TestAwsLambdaInstrumentorBase(TestBase):
 
     def setUp(self):
         super().setUp()
+        _OpenTelemetrySemanticConventionStability._initialized = False
         self.common_env_patch = mock.patch.dict(
             "os.environ",
             {
@@ -177,16 +198,27 @@ class TestAwsLambdaInstrumentorBase(TestBase):
         super().tearDown()
         self.common_env_patch.stop()
         AwsLambdaInstrumentor().uninstrument()
+        _OpenTelemetrySemanticConventionStability._initialized = False
 
 
 class TestAwsLambdaInstrumentor(TestAwsLambdaInstrumentorBase):
-    def _instrument_with_sampler(self, sampler: CapturingSampler) -> None:
+    def _instrument_with_sampler(
+        self,
+        sampler: CapturingSampler,
+        semconv_opt_in: str | None = None,
+    ) -> None:
         instrumentor = AwsLambdaInstrumentor()
         if instrumentor.is_instrumented_by_opentelemetry:
             instrumentor.uninstrument()
+        _OpenTelemetrySemanticConventionStability._initialized = False
         self.tracer_provider, self.memory_exporter = self.create_tracer_provider(sampler=sampler)
         self.addCleanup(self.tracer_provider.shutdown)
-        instrumentor.instrument(tracer_provider=self.tracer_provider, meter_provider=self.meter_provider)
+        with mock.patch.dict("os.environ", {}, clear=False):
+            if semconv_opt_in is None:
+                os.environ.pop(OTEL_SEMCONV_STABILITY_OPT_IN, None)
+            else:
+                os.environ[OTEL_SEMCONV_STABILITY_OPT_IN] = semconv_opt_in
+            instrumentor.instrument(tracer_provider=self.tracer_provider, meter_provider=self.meter_provider)
 
     def test_invocation_attributes_passed_to_sampler(self) -> None:
         cases = (
@@ -270,6 +302,180 @@ class TestAwsLambdaInstrumentor(TestAwsLambdaInstrumentorBase):
                 spans = self.memory_exporter.get_finished_spans()
                 self.assertEqual(len(spans), 1)
                 self.assertEqual(spans[0].attributes[HTTP_TARGET], expected_target)
+
+    def test_invocation_attributes_semconv_opt_in(self) -> None:
+        cases = (
+            (
+                "api_gateway_v1",
+                MOCK_LAMBDA_API_GATEWAY_PROXY_EVENT,
+                {
+                    HTTP_METHOD: "POST",
+                    HTTP_ROUTE: "/{proxy+}",
+                    HTTP_TARGET: "/{proxy+}?foo=bar",
+                    NET_HOST_NAME: "0123456789.execute-api.us-east-1.amazonaws.com",
+                    HTTP_USER_AGENT: "Custom User Agent String",
+                    HTTP_SCHEME: "https",
+                },
+                {
+                    HTTP_REQUEST_METHOD: "POST",
+                    HTTP_ROUTE: "/{proxy+}",
+                    URL_PATH: "/path/to/resource",
+                    URL_QUERY: "foo=bar",
+                    SERVER_ADDRESS: "0123456789.execute-api.us-east-1.amazonaws.com",
+                    USER_AGENT_ORIGINAL: "Custom User Agent String",
+                    URL_SCHEME: "https",
+                },
+            ),
+            (
+                "api_gateway_v2",
+                MOCK_LAMBDA_API_GATEWAY_HTTP_API_EVENT,
+                {
+                    HTTP_METHOD: "POST",
+                    HTTP_ROUTE: "/path/to/resource",
+                    HTTP_TARGET: "/path/to/resource?parameter1=value1&parameter1=value2&parameter2=value",
+                    NET_HOST_NAME: "id.execute-api.us-east-1.amazonaws.com",
+                    HTTP_USER_AGENT: "agent",
+                },
+                {
+                    HTTP_REQUEST_METHOD: "POST",
+                    HTTP_ROUTE: "/path/to/resource",
+                    URL_PATH: "/path/to/resource",
+                    URL_QUERY: "parameter1=value1&parameter1=value2&parameter2=value",
+                    SERVER_ADDRESS: "id.execute-api.us-east-1.amazonaws.com",
+                    USER_AGENT_ORIGINAL: "agent",
+                },
+            ),
+            (
+                "alb_conventional",
+                MOCK_LAMBDA_ALB_EVENT,
+                {
+                    HTTP_METHOD: "GET",
+                    HTTP_SCHEME: "https",
+                    HTTP_USER_AGENT: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_6)",
+                    NET_HOST_NAME: "lambda-846800462-us-east-2.elb.amazonaws.com",
+                },
+                {
+                    HTTP_REQUEST_METHOD: "GET",
+                    URL_SCHEME: "https",
+                    USER_AGENT_ORIGINAL: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_6)",
+                    SERVER_ADDRESS: "lambda-846800462-us-east-2.elb.amazonaws.com",
+                    URL_PATH: "/",
+                    URL_QUERY: "foo=bar",
+                },
+            ),
+            (
+                "alb_multi_value",
+                MOCK_LAMBDA_ALB_MULTI_VALUE_HEADER_EVENT,
+                {
+                    HTTP_METHOD: "GET",
+                    HTTP_SCHEME: "https",
+                    HTTP_USER_AGENT: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_6)",
+                    NET_HOST_NAME: "lambda-846800462-us-east-2.elb.amazonaws.com",
+                },
+                {
+                    HTTP_REQUEST_METHOD: "GET",
+                    URL_SCHEME: "https",
+                    USER_AGENT_ORIGINAL: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_6)",
+                    SERVER_ADDRESS: "lambda-846800462-us-east-2.elb.amazonaws.com",
+                    URL_PATH: "/",
+                    URL_QUERY: "foo=bar",
+                },
+            ),
+            (
+                "custom_method",
+                {**MOCK_LAMBDA_API_GATEWAY_PROXY_EVENT, "httpMethod": "CUSTOM"},
+                {
+                    HTTP_METHOD: "_OTHER",
+                    HTTP_ROUTE: "/{proxy+}",
+                    HTTP_TARGET: "/{proxy+}?foo=bar",
+                    NET_HOST_NAME: "0123456789.execute-api.us-east-1.amazonaws.com",
+                    HTTP_USER_AGENT: "Custom User Agent String",
+                    HTTP_SCHEME: "https",
+                },
+                {
+                    HTTP_REQUEST_METHOD: "_OTHER",
+                    HTTP_REQUEST_METHOD_ORIGINAL: "CUSTOM",
+                    HTTP_ROUTE: "/{proxy+}",
+                    URL_PATH: "/path/to/resource",
+                    URL_QUERY: "foo=bar",
+                    SERVER_ADDRESS: "0123456789.execute-api.us-east-1.amazonaws.com",
+                    USER_AGENT_ORIGINAL: "Custom User Agent String",
+                    URL_SCHEME: "https",
+                },
+            ),
+            (
+                "api_gateway_v1_redacted_query",
+                {
+                    **MOCK_LAMBDA_API_GATEWAY_PROXY_EVENT,
+                    "queryStringParameters": {"X-Amz-Credential": "test&value", "foo": "a b"},
+                },
+                {
+                    HTTP_METHOD: "POST",
+                    HTTP_ROUTE: "/{proxy+}",
+                    HTTP_TARGET: "/{proxy+}?X-Amz-Credential=REDACTED&foo=a+b",
+                    NET_HOST_NAME: "0123456789.execute-api.us-east-1.amazonaws.com",
+                    HTTP_USER_AGENT: "Custom User Agent String",
+                    HTTP_SCHEME: "https",
+                },
+                {
+                    HTTP_REQUEST_METHOD: "POST",
+                    HTTP_ROUTE: "/{proxy+}",
+                    URL_PATH: "/path/to/resource",
+                    URL_QUERY: "X-Amz-Credential=REDACTED&foo=a+b",
+                    SERVER_ADDRESS: "0123456789.execute-api.us-east-1.amazonaws.com",
+                    USER_AGENT_ORIGINAL: "Custom User Agent String",
+                    URL_SCHEME: "https",
+                },
+            ),
+            (
+                "api_gateway_v2_redacted_query",
+                {
+                    **MOCK_LAMBDA_API_GATEWAY_HTTP_API_EVENT,
+                    "rawQueryString": "%58-Amz-Signature=test%26value&X-Amz-Signature=second&foo=b%61r",
+                },
+                {
+                    HTTP_METHOD: "POST",
+                    HTTP_ROUTE: "/path/to/resource",
+                    HTTP_TARGET: "/path/to/resource?%58-Amz-Signature=REDACTED&X-Amz-Signature=REDACTED&foo=b%61r",
+                    NET_HOST_NAME: "id.execute-api.us-east-1.amazonaws.com",
+                    HTTP_USER_AGENT: "agent",
+                },
+                {
+                    HTTP_REQUEST_METHOD: "POST",
+                    HTTP_ROUTE: "/path/to/resource",
+                    URL_PATH: "/path/to/resource",
+                    URL_QUERY: "%58-Amz-Signature=REDACTED&X-Amz-Signature=REDACTED&foo=b%61r",
+                    SERVER_ADDRESS: "id.execute-api.us-east-1.amazonaws.com",
+                    USER_AGENT_ORIGINAL: "agent",
+                },
+            ),
+        )
+        for name, event, old_attrs, new_attrs in cases:
+            for opt_in, expected_event_attrs, expected_schema_url in (
+                (None, old_attrs, "https://opentelemetry.io/schemas/1.11.0"),
+                ("http", new_attrs, Schemas.V1_21_0.value),
+                ("http/dup", {**old_attrs, **new_attrs}, Schemas.V1_21_0.value),
+            ):
+                with self.subTest(case=name, opt_in=opt_in):
+                    sampler = CapturingSampler()
+                    self._instrument_with_sampler(sampler, semconv_opt_in=opt_in)
+
+                    mock_execute_lambda(event)
+
+                    expected = {
+                        **MOCK_LAMBDA_CONTEXT_ATTRIBUTES,
+                        FAAS_TRIGGER: FaasTriggerValues.HTTP.value,
+                        **expected_event_attrs,
+                    }
+                    self.assertEqual(sampler.attributes, expected)
+                    for value in sampler.attributes.values():
+                        self.assertIs(type(value), str)
+                    spans = self.memory_exporter.get_finished_spans()
+                    self.assertEqual(len(spans), 1)
+                    self.assertEqual(spans[0].attributes, expected)
+                    for value in spans[0].attributes.values():
+                        self.assertIs(type(value), str)
+                    self.assertEqual(spans[0].instrumentation_scope.schema_url, expected_schema_url)
 
     def test_response_status_not_passed_to_sampler(self) -> None:
         sampler = CapturingSampler()
@@ -837,6 +1043,51 @@ class TestAwsLambdaInstrumentorMocks(TestAwsLambdaInstrumentorBase):
                 self.assertEqual(spans[0].attributes[HTTP_STATUS_CODE], code)
                 self.assertEqual(spans[0].status.status_code, expected_status)
                 self.assertEqual(len(spans[0].events), 0)
+
+    def test_http_response_status_semconv_opt_in(self) -> None:
+        for opt_in in ("http", "http/dup"):
+            for raw_code, expected_int, expected_status, expected_error_type in (
+                (200, 200, StatusCode.UNSET, None),
+                ("200", 200, StatusCode.UNSET, None),
+                (404, 404, StatusCode.UNSET, None),
+                (500, 500, StatusCode.ERROR, "500"),
+                (503, 503, StatusCode.ERROR, "503"),
+                ("invalid", None, StatusCode.ERROR, "invalid"),
+            ):
+                with self.subTest(opt_in=opt_in, code=raw_code):
+                    self.memory_exporter.clear()
+                    _OpenTelemetrySemanticConventionStability._initialized = False
+                    response = {"statusCode": raw_code, "body": "response"}
+                    with (
+                        mock.patch.dict("os.environ", {OTEL_SEMCONV_STABILITY_OPT_IN: opt_in}),
+                        mock.patch("tests.mocks.lambda_function.handler", autospec=True, return_value=response),
+                    ):
+                        AwsLambdaInstrumentor().instrument()
+                        try:
+                            result = mock_execute_lambda(MOCK_LAMBDA_API_GATEWAY_PROXY_EVENT)
+                        finally:
+                            AwsLambdaInstrumentor().uninstrument()
+                    self.assertIs(result, response)
+                    spans = self.memory_exporter.get_finished_spans()
+                    self.assertEqual(len(spans), 1)
+                    span = spans[0]
+                    self.assertEqual(span.status.status_code, expected_status)
+                    if expected_int is not None:
+                        self.assertEqual(span.attributes[HTTP_RESPONSE_STATUS_CODE], expected_int)
+                        self.assertIs(type(span.attributes[HTTP_RESPONSE_STATUS_CODE]), int)
+                        if opt_in == "http":
+                            self.assertNotIn(HTTP_STATUS_CODE, span.attributes)
+                        else:
+                            self.assertEqual(span.attributes[HTTP_STATUS_CODE], expected_int)
+                            self.assertIs(type(span.attributes[HTTP_STATUS_CODE]), int)
+                    else:
+                        self.assertNotIn(HTTP_RESPONSE_STATUS_CODE, span.attributes)
+                        self.assertNotIn(HTTP_STATUS_CODE, span.attributes)
+                    if expected_error_type is not None:
+                        self.assertEqual(span.attributes[ERROR_TYPE], expected_error_type)
+                        self.assertIs(type(span.attributes[ERROR_TYPE]), str)
+                    else:
+                        self.assertNotIn(ERROR_TYPE, span.attributes)
 
     def test_api_gateway_proxy_event_sets_attributes(self):
         handler_patch = mock.patch.dict(
@@ -1453,3 +1704,35 @@ class TestAwsLambdaInstrumentorMocks(TestAwsLambdaInstrumentorBase):
         self.assertEqual(event.name, "exception")
 
         exc_env_patch.stop()
+
+    def test_api_gateway_exception_sets_error_type_semconv_opt_in(self) -> None:
+        for opt_in, event, expected_error_type in (
+            (None, {"requestContext": {"http": {"method": "GET"}}}, None),
+            ("http", {"requestContext": {"http": {"method": "GET"}}}, "Exception"),
+            ("http/dup", {"requestContext": {"http": {"method": "GET"}}}, "Exception"),
+            ("http", MOCK_LAMBDA_S3_EVENT, None),
+        ):
+            with self.subTest(opt_in=opt_in, is_http="requestContext" in event):
+                self.memory_exporter.clear()
+                _OpenTelemetrySemanticConventionStability._initialized = False
+                env = {_HANDLER: "tests.mocks.lambda_function.handler_exc"}
+                if opt_in is not None:
+                    env[OTEL_SEMCONV_STABILITY_OPT_IN] = opt_in
+                with mock.patch.dict("os.environ", env):
+                    if opt_in is None:
+                        os.environ.pop(OTEL_SEMCONV_STABILITY_OPT_IN, None)
+                    AwsLambdaInstrumentor().instrument()
+                    try:
+                        with self.assertRaises(Exception):
+                            mock_execute_lambda(event)
+                    finally:
+                        AwsLambdaInstrumentor().uninstrument()
+                spans = self.memory_exporter.get_finished_spans()
+                self.assertEqual(len(spans), 1)
+                span = spans[0]
+                self.assertEqual(span.status.status_code, StatusCode.ERROR)
+                if expected_error_type is not None:
+                    self.assertEqual(span.attributes[ERROR_TYPE], expected_error_type)
+                    self.assertIs(type(span.attributes[ERROR_TYPE]), str)
+                else:
+                    self.assertNotIn(ERROR_TYPE, span.attributes)

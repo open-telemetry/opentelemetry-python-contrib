@@ -29,6 +29,11 @@ Usage
 
     AwsLambdaInstrumentor().instrument()
 
+Configuration
+-------------
+
+.. include:: /_includes/http-semconv.rst
+
 API
 ---
 
@@ -73,6 +78,19 @@ from wrapt import wrap_function_wrapper
 
 from opentelemetry import context as context_api
 from opentelemetry.context.context import Context
+from opentelemetry.instrumentation._semconv import (
+    _get_schema_url,
+    _OpenTelemetrySemanticConventionStability,
+    _OpenTelemetryStabilitySignalType,
+    _report_new,
+    _set_http_method,
+    _set_http_net_host,
+    _set_http_scheme,
+    _set_http_target,
+    _set_http_user_agent,
+    _set_status,
+    _StabilityMode,
+)
 from opentelemetry.instrumentation.aws_lambda._sqs import (
     _is_sqs_event,
     _run_sqs_handler,
@@ -93,16 +111,9 @@ from opentelemetry.semconv._incubating.attributes.faas_attributes import (
     FAAS_TRIGGER,
     FaasTriggerValues,
 )
-from opentelemetry.semconv._incubating.attributes.http_attributes import (
-    HTTP_METHOD,
+from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
+from opentelemetry.semconv.attributes.http_attributes import (
     HTTP_ROUTE,
-    HTTP_SCHEME,
-    HTTP_STATUS_CODE,
-    HTTP_TARGET,
-    HTTP_USER_AGENT,
-)
-from opentelemetry.semconv._incubating.attributes.net_attributes import (
-    NET_HOST_NAME,
 )
 from opentelemetry.trace import (
     SpanKind,
@@ -111,7 +122,7 @@ from opentelemetry.trace import (
     get_tracer_provider,
 )
 from opentelemetry.trace.status import Status, StatusCode
-from opentelemetry.util.http import redact_query_string
+from opentelemetry.util.http import redact_query_string, sanitize_method
 
 logger = logging.getLogger(__name__)
 
@@ -232,60 +243,96 @@ def _determine_parent_context(
 
 def _get_api_gateway_v1_proxy_attributes(
     lambda_event: Any,
+    sem_conv_opt_in_mode: _StabilityMode = _StabilityMode.DEFAULT,
 ) -> MutableMapping[str, Any]:
     """Sets HTTP attributes for REST APIs and v1 HTTP APIs
 
     More info:
     https://docs.aws.amazon.com/apigateway/latest/developerguide/set-up-lambda-proxy-integrations.html#api-gateway-simple-proxy-for-lambda-input-format
     """
-    attributes = {}
-    attributes[HTTP_METHOD] = lambda_event.get("httpMethod")
+    attributes: MutableMapping[str, Any] = {}
+    if http_method := lambda_event.get("httpMethod"):
+        _set_http_method(
+            attributes,
+            http_method,
+            sanitize_method(http_method),
+            sem_conv_opt_in_mode,
+        )
 
     if headers := _extract_http_headers(lambda_event):
         headers = CIDict(headers)
         if "User-Agent" in headers:
-            attributes[HTTP_USER_AGENT] = headers["User-Agent"]
+            _set_http_user_agent(attributes, headers["User-Agent"], sem_conv_opt_in_mode)
         if "X-Forwarded-Proto" in headers:
-            attributes[HTTP_SCHEME] = headers["X-Forwarded-Proto"]
+            _set_http_scheme(attributes, headers["X-Forwarded-Proto"], sem_conv_opt_in_mode)
         if "Host" in headers:
-            attributes[NET_HOST_NAME] = headers["Host"]
+            _set_http_net_host(attributes, headers["Host"], sem_conv_opt_in_mode)
 
+    query_string: str | None = None
+    if query_parameters := lambda_event.get("queryStringParameters"):
+        query_string = redact_query_string(urlencode(query_parameters))
+
+    target = ""
     if "resource" in lambda_event:
-        attributes[HTTP_ROUTE] = lambda_event["resource"]
+        resource = lambda_event["resource"]
+        attributes[HTTP_ROUTE] = resource
+        target = f"{resource}?{query_string}" if query_string else resource
 
-        if query_parameters := lambda_event.get("queryStringParameters"):
-            query_string = redact_query_string(urlencode(query_parameters))
-            attributes[HTTP_TARGET] = f"{lambda_event['resource']}?{query_string}"
-        else:
-            attributes[HTTP_TARGET] = lambda_event["resource"]
+    path = lambda_event.get("path") or lambda_event.get("resource")
+    _set_http_target(
+        attributes,
+        target,
+        path,
+        query_string,
+        sem_conv_opt_in_mode,
+    )
     return attributes
 
 
 def _get_api_gateway_v2_proxy_attributes(
     lambda_event: Any,
+    sem_conv_opt_in_mode: _StabilityMode = _StabilityMode.DEFAULT,
 ) -> MutableMapping[str, Any]:
     """Sets HTTP attributes for v2 HTTP APIs
 
     More info:
     https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-integrations-lambda.html
     """
-    attributes = {}
+    attributes: MutableMapping[str, Any] = {}
     if "domainName" in lambda_event["requestContext"]:
-        attributes[NET_HOST_NAME] = lambda_event["requestContext"]["domainName"]
+        _set_http_net_host(
+            attributes,
+            lambda_event["requestContext"]["domainName"],
+            sem_conv_opt_in_mode,
+        )
 
     if lambda_event["requestContext"].get("http"):
         http = lambda_event["requestContext"]["http"]
-        if "method" in http:
-            attributes[HTTP_METHOD] = http["method"]
+        if method := http.get("method"):
+            _set_http_method(
+                attributes,
+                method,
+                sanitize_method(method),
+                sem_conv_opt_in_mode,
+            )
         if "userAgent" in http:
-            attributes[HTTP_USER_AGENT] = http["userAgent"]
+            _set_http_user_agent(attributes, http["userAgent"], sem_conv_opt_in_mode)
         if "path" in http:
-            attributes[HTTP_ROUTE] = http["path"]
+            path = http["path"]
+            attributes[HTTP_ROUTE] = path
+            query_string: str | None = None
             if raw_query_string := lambda_event.get("rawQueryString"):
                 query_string = redact_query_string(str(raw_query_string))
-                attributes[HTTP_TARGET] = f"{http['path']}?{query_string}"
+                target = f"{path}?{query_string}"
             else:
-                attributes[HTTP_TARGET] = http["path"]
+                target = path
+            _set_http_target(
+                attributes,
+                target,
+                path,
+                query_string,
+                sem_conv_opt_in_mode,
+            )
     return attributes
 
 
@@ -337,8 +384,9 @@ def _instrument(
     wrapped_function_name,
     flush_timeout,
     event_context_extractor: Callable[[Any], Context],
-    tracer_provider: TracerProvider = None,
-    meter_provider: MeterProvider = None,
+    tracer_provider: TracerProvider | None = None,
+    meter_provider: MeterProvider | None = None,
+    sem_conv_opt_in_mode: _StabilityMode = _StabilityMode.DEFAULT,
 ):
     # pylint: disable=too-many-locals
     # pylint: disable=too-many-statements
@@ -356,7 +404,7 @@ def _instrument(
             __name__,
             __version__,
             tracer_provider,
-            schema_url="https://opentelemetry.io/schemas/1.11.0",
+            schema_url=_get_schema_url(sem_conv_opt_in_mode),
         )
 
         token = context_api.attach(parent_context)
@@ -368,11 +416,11 @@ def _instrument(
             # If the request came from an API Gateway, extract http attributes from the event
             # https://github.com/open-telemetry/opentelemetry-specification/blob/main/specification/trace/semantic_conventions/instrumentation/aws-lambda.md#api-gateway
             # https://github.com/open-telemetry/opentelemetry-specification/blob/main/specification/trace/semantic_conventions/http.md#http-server-semantic-conventions
-            span_attributes[FAAS_TRIGGER] = "http"
+            span_attributes[FAAS_TRIGGER] = FaasTriggerValues.HTTP.value
             if lambda_event.get("version") == "2.0":
-                span_attributes |= _get_api_gateway_v2_proxy_attributes(lambda_event)
+                span_attributes |= _get_api_gateway_v2_proxy_attributes(lambda_event, sem_conv_opt_in_mode)
             else:
-                span_attributes |= _get_api_gateway_v1_proxy_attributes(lambda_event)
+                span_attributes |= _get_api_gateway_v1_proxy_attributes(lambda_event, sem_conv_opt_in_mode)
 
         try:
             with tracer.start_as_current_span(
@@ -391,17 +439,33 @@ def _instrument(
                 # pylint: disable-next=broad-exception-caught
                 except Exception as exc:
                     exception = exc
+                    if (
+                        event_type is _LambdaEventType.API_GATEWAY
+                        and _report_new(sem_conv_opt_in_mode)
+                        and span.is_recording()
+                    ):
+                        span.set_attribute(ERROR_TYPE, type(exc).__qualname__)
                     span.set_status(Status(StatusCode.ERROR))
                     span.record_exception(exception)
 
-                if event_type is _LambdaEventType.API_GATEWAY and isinstance(result, dict) and result.get("statusCode"):
-                    status_code = result.get("statusCode")
-                    span.set_attribute(
-                        HTTP_STATUS_CODE,
+                if (
+                    event_type is _LambdaEventType.API_GATEWAY
+                    and isinstance(result, dict)
+                    and (raw_status_code := result.get("statusCode"))
+                ):
+                    status_code_str = str(raw_status_code)
+                    try:
+                        status_code = int(raw_status_code)
+                    except (ValueError, TypeError):
+                        status_code = -1
+                    _set_status(
+                        span,
+                        {},
                         status_code,
+                        status_code_str,
+                        server_span=True,
+                        sem_conv_opt_in_mode=sem_conv_opt_in_mode,
                     )
-                    if isinstance(status_code, int) and 500 <= status_code < 600:
-                        span.set_status(Status(StatusCode.ERROR))
         finally:
             if token:
                 context_api.detach(token)
@@ -498,6 +562,11 @@ class AwsLambdaInstrumentor(BaseInstrumentor):
                 flush_timeout_env,
             )
 
+        _OpenTelemetrySemanticConventionStability._initialize()
+        sem_conv_opt_in_mode = _OpenTelemetrySemanticConventionStability._get_opentelemetry_stability_opt_in_mode(
+            _OpenTelemetryStabilitySignalType.HTTP,
+        )
+
         _instrument(
             self._wrapped_module_name,
             self._wrapped_function_name,
@@ -505,6 +574,7 @@ class AwsLambdaInstrumentor(BaseInstrumentor):
             event_context_extractor=kwargs.get("event_context_extractor", _default_event_context_extractor),
             tracer_provider=kwargs.get("tracer_provider"),
             meter_provider=kwargs.get("meter_provider"),
+            sem_conv_opt_in_mode=sem_conv_opt_in_mode,
         )
 
     def _uninstrument(self, **kwargs):
