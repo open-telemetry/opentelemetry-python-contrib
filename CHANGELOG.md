@@ -19,9 +19,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- changelog start -->
 
-## Version 1.45.2/0.66b2 (2026-10-29)
-No significant changes. 
+## Version 1.45.3/0.66b3 (2026-12-01)
 
+### Added
+
+- `opentelemetry-util-http`: add `redact_query_string` to redact sensitive
+  values in a bare query string
+  ([#4944](https://github.com/open-telemetry/opentelemetry-python-contrib/pull/4944))
+
+### Fixed
+
+- `opentelemetry-instrumentation-wsgi`: redact sensitive query parameter
+  values in `http.target` and `url.query`
+  ([#4944](https://github.com/open-telemetry/opentelemetry-python-contrib/pull/4944))
+- `opentelemetry-util-http`: redact `X-Amz-Signature`, `X-Amz-Credential`, and
+  `X-Amz-Security-Token` query parameters
+  ([#5280](https://github.com/open-telemetry/opentelemetry-python-contrib/pull/5280))
+- `opentelemetry-instrumentation-asgi`: redact query string before unquoting
+  ([#5376](https://github.com/open-telemetry/opentelemetry-python-contrib/pull/5376))
+- `opentelemetry-instrumentation-aws-lambda`: redact query string before using
+  it in http.target
+  ([#5377](https://github.com/open-telemetry/opentelemetry-python-contrib/pull/5377))
+
+## Version 1.45.2/0.66b2 (2026-10-29)
+
+No significant changes.
 
 ## Version 1.45.1/0.66b1 (2026-10-06)
 
