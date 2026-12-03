@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-requests`: redact URL secrets from recorded exceptions

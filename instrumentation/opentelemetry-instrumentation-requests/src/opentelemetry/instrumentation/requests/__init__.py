@@ -180,8 +180,10 @@ API
 from __future__ import annotations
 
 import functools
+import traceback
 import types
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
+from contextlib import contextmanager
 from timeit import default_timer
 from typing import Any
 from urllib.parse import urlparse
@@ -224,6 +226,10 @@ from opentelemetry.semconv._incubating.attributes.user_agent_attributes import (
     USER_AGENT_SYNTHETIC_TYPE,
 )
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
+from opentelemetry.semconv.attributes.exception_attributes import (
+    EXCEPTION_MESSAGE,
+    EXCEPTION_STACKTRACE,
+)
 from opentelemetry.semconv.attributes.network_attributes import (
     NETWORK_PEER_ADDRESS,
     NETWORK_PEER_PORT,
@@ -237,6 +243,7 @@ from opentelemetry.semconv.metrics.http_metrics import (
 )
 from opentelemetry.trace import SpanKind, Tracer, get_tracer
 from opentelemetry.trace.span import Span
+from opentelemetry.trace.status import Status, StatusCode
 from opentelemetry.util.http import (
     OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_CLIENT_REQUEST,
     OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_CLIENT_RESPONSE,
@@ -251,6 +258,7 @@ from opentelemetry.util.http import (
     normalize_user_agent,
     parse_excluded_urls,
     redact_url,
+    redact_url_values_in_text,
     sanitize_method,
 )
 from opentelemetry.util.http.httplib import set_ip_on_next_http_connection
@@ -285,6 +293,32 @@ def _set_http_status_code_attribute(
         server_span=False,
         sem_conv_opt_in_mode=sem_conv_opt_in_mode,
     )
+
+
+@contextmanager
+def _record_redacted_exception(span: Span, url: str | None) -> Iterator[None]:
+    """Record an escaping exception the way ``use_span`` does, but with the
+    sensitive parts of ``url`` redacted from its message and stacktrace.
+
+    Exceptions raised by requests and urllib3 often embed the request URL, so
+    recording them as-is would leak the signatures and credentials that
+    ``redact_url`` removes from the span attributes.
+    """
+    try:
+        yield
+    except Exception as exc:
+        if span.is_recording():
+            url = url or ""
+            description = redact_url_values_in_text(f"{type(exc).__name__}: {exc}", url)
+            span.record_exception(
+                exc,
+                attributes={
+                    EXCEPTION_MESSAGE: redact_url_values_in_text(str(exc), url),
+                    EXCEPTION_STACKTRACE: redact_url_values_in_text("".join(traceback.format_exception(exc)), url),
+                },
+            )
+            span.set_status(Status(StatusCode.ERROR, description))
+        raise
 
 
 # pylint: disable=unused-argument
@@ -397,7 +431,14 @@ def _instrument(
             pass
 
         with (
-            tracer.start_as_current_span(span_name, kind=SpanKind.CLIENT, attributes=span_attributes) as span,
+            tracer.start_as_current_span(
+                span_name,
+                kind=SpanKind.CLIENT,
+                attributes=span_attributes,
+                record_exception=False,
+                set_status_on_exception=False,
+            ) as span,
+            _record_redacted_exception(span, request.url),
             set_ip_on_next_http_connection(span),
         ):
             exception = None
