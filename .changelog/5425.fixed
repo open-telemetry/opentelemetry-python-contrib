@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-fastapi`: support wrapped `build_middleware_stack`
