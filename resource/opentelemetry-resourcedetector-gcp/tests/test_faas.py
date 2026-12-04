@@ -26,7 +26,13 @@ def test_detects_not_on_cloud_run() -> None:
 
 def test_detects_on_cloud_functions(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FUNCTION_TARGET", "fake-function-target")
+    monkeypatch.setenv("K_SERVICE", "fake-service")
     assert _faas.on_cloud_functions()
+
+
+def test_detects_not_on_cloud_functions_without_k_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FUNCTION_TARGET", "fake-function-target")
+    assert not _faas.on_cloud_functions()
 
 
 def test_detects_not_on_cloud_functions() -> None:

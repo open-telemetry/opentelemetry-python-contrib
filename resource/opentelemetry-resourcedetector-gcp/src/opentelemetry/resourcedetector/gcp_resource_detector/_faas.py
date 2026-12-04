@@ -28,7 +28,7 @@ def on_cloud_run() -> bool:
 
 
 def on_cloud_functions() -> bool:
-    return _CLOUD_FUNCTION_TARGET_ENV in os.environ
+    return _CLOUD_FUNCTION_TARGET_ENV in os.environ and _FAAS_SERVICE_ENV in os.environ
 
 
 def on_cloud_run_job() -> bool:

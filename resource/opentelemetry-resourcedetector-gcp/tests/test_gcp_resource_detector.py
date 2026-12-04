@@ -183,6 +183,89 @@ def test_detects_cloud_run_function(
     }
 
 
+@pytest.mark.parametrize(
+    ("platform_env_vars", "expected_platform", "expected_resource_id"),
+    (
+        pytest.param(
+            {"CLOUD_RUN_JOB": "fake-job"},
+            "gcp_cloud_run",
+            "//run.googleapis.com/projects/fakeProject/locations/us-east4/jobs/fake-job",
+            id="cloud-run-job",
+        ),
+        pytest.param(
+            {"CLOUD_RUN_WORKER_POOL": "fake-worker-pool"},
+            "gcp_cloud_run",
+            "//run.googleapis.com/projects/fakeProject/locations/us-east4/workerPools/fake-worker-pool",
+            id="cloud-run-worker-pool",
+        ),
+        pytest.param(
+            {"CLOUD_RUN_INSTANCE": "fake-instance"},
+            "gcp_cloud_run",
+            "//run.googleapis.com/projects/fakeProject/locations/us-east4/instances/fake-instance",
+            id="cloud-run-instance",
+        ),
+        pytest.param(
+            {
+                "GAE_SERVICE": "fake-gae-service",
+                "GAE_VERSION": "fake-gae-version",
+                "GAE_INSTANCE": "fake-gae-instance",
+            },
+            "gcp_app_engine",
+            None,
+            id="gae",
+        ),
+    ),
+)
+def test_platform_env_vars_take_precedence_over_function_target(
+    platform_env_vars: dict[str, str],
+    expected_platform: str,
+    expected_resource_id: str | None,
+    fake_metadata: _metadata.Metadata,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("FUNCTION_TARGET", "fake-function-target")
+    monkeypatch.setenv("K_SERVICE", "fake-service")
+    monkeypatch.setenv("K_REVISION", "fake-revision")
+    for key, val in platform_env_vars.items():
+        monkeypatch.setenv(key, val)
+    fake_metadata.update(
+        {
+            "project": {"projectId": "fakeProject"},
+            "instance": {
+                "id": "0087244a",
+                "region": "projects/233510669999/regions/us-east4",
+                "zone": "projects/233510669999/zones/us-east4-b",
+            },
+        }
+    )
+
+    attrs = dict(GoogleCloudResourceDetector().detect().attributes)
+    assert attrs["cloud.platform"] == expected_platform
+    assert attrs.get("cloud.resource_id") == expected_resource_id
+
+
+def test_function_target_without_k_service_defaults_to_gce(
+    fake_metadata: _metadata.Metadata,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("FUNCTION_TARGET", "fake-function-target")
+    fake_metadata.update(
+        {
+            "project": {"projectId": "fakeProject"},
+            "instance": {
+                "name": "fakeName",
+                "id": "0087244a",
+                "machineType": "fakeMachineType",
+                "zone": "projects/233510669999/zones/us-east4-b",
+                "attributes": {},
+            },
+        }
+    )
+
+    attrs = dict(GoogleCloudResourceDetector().detect().attributes)
+    assert attrs["cloud.platform"] == "gcp_compute_engine"
+
+
 def test_detects_cloud_run_job(
     snapshot,
     fake_metadata: _metadata.Metadata,

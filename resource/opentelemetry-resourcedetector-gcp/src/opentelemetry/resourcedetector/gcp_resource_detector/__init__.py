@@ -33,10 +33,13 @@ class GoogleCloudResourceDetector(ResourceDetector):
 
         if _gke.on_gke():
             return _gke_resource()
+        # Check platform-guaranteed environment variables before FUNCTION_TARGET,
+        # which can be baked into Functions Framework / buildpack images or set by users.
+        # Cloud Run functions run as Cloud Run services and set both K_CONFIGURATION and
+        # FUNCTION_TARGET, whereas Cloud Run functions (1st gen) set FUNCTION_TARGET and
+        # K_SERVICE without K_CONFIGURATION.
         if _faas.on_cloud_run():
             return _cloud_run_resource()
-        if _faas.on_cloud_functions():
-            return _cloud_functions_resource()
         if _faas.on_cloud_run_job():
             return _cloud_run_job_resource()
         if _faas.on_cloud_run_worker_pool():
@@ -45,6 +48,8 @@ class GoogleCloudResourceDetector(ResourceDetector):
             return _cloud_run_instance_resource()
         if _gae.on_app_engine():
             return _gae_resource()
+        if _faas.on_cloud_functions():
+            return _cloud_functions_resource()
         if _gce.on_gce():
             return _gce_resource()
 
