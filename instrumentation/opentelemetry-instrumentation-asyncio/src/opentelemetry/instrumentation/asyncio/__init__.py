@@ -171,11 +171,7 @@ class AsyncioInstrumentor(BaseInstrumentor):
                     args = (self.trace_item(first_arg),) + args[1:]
                 # Check if it's a list and wrap each item
                 elif isinstance(first_arg, list):
-                    if method_name == "as_completed":
-                        items = list(self._trace_awaitables(first_arg))
-                    else:
-                        items = [self.trace_item(item) for item in first_arg]
-                    args = (items,) + args[1:]
+                    args = (list(self._trace_awaitables(first_arg)),) + args[1:]
             return method(*args, **kwargs)
 
         _wrap(asyncio, method_name, wrap_coro_or_future)

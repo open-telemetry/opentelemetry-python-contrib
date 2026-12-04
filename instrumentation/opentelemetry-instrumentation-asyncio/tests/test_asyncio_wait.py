@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import asyncio
 import sys
+from unittest import skipIf
 from unittest.mock import patch
 
 # pylint: disable=no-name-in-module
@@ -47,6 +48,21 @@ class TestAsyncioWait(TestBase):
         asyncio.run(main())
         spans = self.memory_exporter.get_finished_spans()
         self.assertEqual(len(spans), 2)
+
+    @skipIf(sys.version_info >= (3, 11), "asyncio.wait requires tasks or futures on Python 3.11+")
+    def test_asyncio_wait_duplicate_coroutine(self) -> None:
+        async def main() -> None:
+            coro = async_func()
+            with self.assertWarns(DeprecationWarning):
+                done, pending = await asyncio.wait([coro, coro])
+
+            self.assertFalse(pending)
+            results = await asyncio.gather(*done, return_exceptions=True)
+            self.assertEqual(results, [None])
+
+        asyncio.run(main())
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual([span.name for span in spans], ["asyncio coro-async_func"])
 
     def test_asyncio_wait_for(self):
         async def main():
