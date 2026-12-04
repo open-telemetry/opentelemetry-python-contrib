@@ -355,7 +355,7 @@ class AsyncioInstrumentor(BaseInstrumentor):
 def _get_func_name(func: object) -> str | None:
     func_name = getattr(func, "__name__", None)
     if func_name is None and isinstance(func, functools.partial):
-        func_name = func.func.__name__
+        func_name = getattr(func.func, "__name__", None)
     return func_name
 
 
