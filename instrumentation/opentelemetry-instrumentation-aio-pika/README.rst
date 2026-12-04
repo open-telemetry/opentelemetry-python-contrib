@@ -15,6 +15,44 @@ Installation
 
     pip install opentelemetry-instrumentation-aio-pika
 
+
+aio-pika metric types
+---------------------
+
+With the ``messaging`` or ``messaging/dup`` semconv opt-in the following metrics are reported.
+
+Common tags: ``messaging.system``, ``messaging.operation.name``, ``messaging.destination.name``, ``server.address``, ``server.port``, ``error.type``.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Metric
+     - Type
+     - Description
+     - Specific attributes
+   * - ``messaging.client.operation.duration``
+     - Histogram
+     - Duration of ``Exchange.publish``
+     - ``messaging.operation.type`` (``send``)
+   * - ``messaging.client.sent.messages``
+     - Counter
+     - Number of messages published with ``Exchange.publish``
+     - —
+   * - ``messaging.process.duration``
+     - Histogram
+     - Duration of the callbacks registered with ``Queue.consume``
+     - —
+   * - ``messaging.client.consumed.messages``
+     - Counter
+     - Number of messages delivered to the ``Queue.consume`` callbacks
+     - —
+
+``messaging.system`` is ``rabbitmq``, ``messaging.operation.name`` is ``publish`` or
+``process`` and ``messaging.destination.name`` is the exchange name (``amq.default`` for
+the default exchange) or the queue name. ``error.type`` is only present on failures and
+``messaging.operation.type`` (``send``) only on ``messaging.client.operation.duration``.
+
+
 References
 ----------
 
