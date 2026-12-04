@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from collections.abc import Sequence
+from typing import NoReturn
 
 from opentelemetry.baggage import get_all as get_all_baggage
 from opentelemetry.processor.baggage.processor import BaggageKeyPredicateT
@@ -60,7 +61,7 @@ class BaggageLogProcessor(LogRecordProcessor):
                     log_record.log_record.attributes[key] = value
                     count += 1
 
-    def shutdown(self) -> None:
+    def shutdown(self, **_kwargs: NoReturn) -> None:
         pass
 
     def force_flush(self, timeout_millis: int = 30000) -> bool:
