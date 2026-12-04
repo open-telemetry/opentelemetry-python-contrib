@@ -214,7 +214,8 @@ class _DjangoMiddleware:
             if request.resolver_match:
                 match = request.resolver_match
             else:
-                match = resolve(request.path)
+                # Django resolves URLs from path_info, without the script name
+                match = resolve(request.path_info)
 
             if hasattr(match, "route") and match.route:
                 return f"{method} {match.route}"
