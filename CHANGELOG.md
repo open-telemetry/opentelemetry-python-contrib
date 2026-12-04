@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- changelog start -->
 
+## Version 1.46.1/0.67b1 (2026-12-04)
+
 ## Version 1.46.0/0.67b0 (2026-12-04)
 
 ### Added
