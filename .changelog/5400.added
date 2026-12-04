@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-sqlalchemy`: with the `database` semconv opt-in, report the `db.client.connection.max` and `db.client.connection.idle.max` pool metrics and `db.client.operation.duration`
