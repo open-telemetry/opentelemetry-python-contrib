@@ -88,3 +88,30 @@ class TestAsyncioWait(TestBase):
         asyncio.run(main())
         spans = self.memory_exporter.get_finished_spans()
         self.assertEqual(len(spans), 2)
+
+    def test_asyncio_as_completed_duplicate_coroutine(self) -> None:
+        async def main() -> list[None]:
+            coro = async_func()
+            return [await item for item in asyncio.as_completed([coro, coro])]
+
+        self.assertEqual(asyncio.run(main()), [None])
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual([span.name for span in spans], ["asyncio coro-async_func"])
+
+    def test_asyncio_as_completed_duplicate_coroutine_exception(self) -> None:
+        error = ValueError("failed operation")
+
+        async def fail() -> None:
+            await asyncio.sleep(0)
+            raise error
+
+        async def main() -> list[ValueError]:
+            coro = fail()
+            errors = []
+            for item in asyncio.as_completed([coro, coro]):
+                with self.assertRaises(ValueError) as raised:
+                    await item
+                errors.append(raised.exception)
+            return errors
+
+        self.assertEqual(asyncio.run(main()), [error])

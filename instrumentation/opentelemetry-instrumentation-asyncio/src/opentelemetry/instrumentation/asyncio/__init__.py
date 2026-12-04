@@ -76,9 +76,9 @@ import asyncio
 import functools
 import sys
 from asyncio import futures
-from collections.abc import Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator
 from timeit import default_timer
-from typing import ParamSpec, TypeVar
+from typing import Any, ParamSpec, TypeVar
 
 from wrapt import wrap_function_wrapper as _wrap
 
@@ -171,7 +171,11 @@ class AsyncioInstrumentor(BaseInstrumentor):
                     args = (self.trace_item(first_arg),) + args[1:]
                 # Check if it's a list and wrap each item
                 elif isinstance(first_arg, list):
-                    args = ([self.trace_item(item) for item in first_arg],) + args[1:]
+                    if method_name == "as_completed":
+                        items = list(self._trace_awaitables(first_arg))
+                    else:
+                        items = [self.trace_item(item) for item in first_arg]
+                    args = (items,) + args[1:]
             return method(*args, **kwargs)
 
         _wrap(asyncio, method_name, wrap_coro_or_future)
@@ -179,17 +183,19 @@ class AsyncioInstrumentor(BaseInstrumentor):
     def instrument_gather(self):
         def wrap_coros_or_futures(method, instance, args, kwargs):
             if args and len(args) > 0:
-                # Check if it's a coroutine or future and wrap it
-                # Preserve gather's deduplication of repeated awaitables.
-                traced_items = {}
-                for item in args:
-                    if item not in traced_items:
-                        traced_items[item] = self.trace_item(item)
-                wrapped_args = tuple(traced_items[item] for item in args)
+                wrapped_args = tuple(self._trace_awaitables(args))
                 return method(*wrapped_args, **kwargs)
             return method(*args, **kwargs)
 
         _wrap(asyncio, "gather", wrap_coros_or_futures)
+
+    def _trace_awaitables(self, items: Iterable[Awaitable[Any]]) -> Iterator[Awaitable[Any]]:
+        # Reuse wrappers so asyncio can deduplicate repeated awaitables.
+        traced_items: dict[Awaitable[Any], Awaitable[Any]] = {}
+        for item in items:
+            if item not in traced_items:
+                traced_items[item] = self.trace_item(item)
+            yield traced_items[item]
 
     def instrument_to_thread(self) -> None:
         def wrap_to_thread(method, instance, args, kwargs) -> None:
