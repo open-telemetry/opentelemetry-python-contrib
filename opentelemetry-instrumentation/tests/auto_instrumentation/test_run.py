@@ -2,8 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # type: ignore
 
+import json
+import subprocess
+import sys
 from os import environ, getcwd
-from os.path import abspath, dirname, pathsep
+from os.path import abspath, dirname, join, pathsep
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -80,6 +84,69 @@ class TestExecl(TestCase):
         auto_instrumentation.run()
 
         mock_execl.assert_called_with("python", "python", "3")
+
+    @patch("sys.platform", "win32")
+    @patch(
+        "sys.argv",
+        ["instrument", "python", r"C:\My Temp\app.py", "arg with space", ""],
+    )
+    @patch("opentelemetry.instrumentation.auto_instrumentation.which")
+    @patch("opentelemetry.instrumentation.auto_instrumentation.execl")
+    def test_execl_quotes_args_on_windows(self, mock_execl, mock_which):  # pylint: disable=no-self-use
+        mock_which.configure_mock(return_value=r"C:\Program Files\Python\python.exe")
+
+        auto_instrumentation.run()
+
+        mock_execl.assert_called_with(
+            r"C:\Program Files\Python\python.exe",
+            r'"C:\Program Files\Python\python.exe"',
+            r'"C:\My Temp\app.py"',
+            '"arg with space"',
+            '""',
+        )
+
+    @patch("sys.platform", "linux")
+    @patch("sys.argv", ["instrument", "python", "/my temp/app.py", "arg with space"])
+    @patch("opentelemetry.instrumentation.auto_instrumentation.which")
+    @patch("opentelemetry.instrumentation.auto_instrumentation.execl")
+    def test_execl_does_not_quote_args_on_posix(self, mock_execl, mock_which):  # pylint: disable=no-self-use
+        mock_which.configure_mock(return_value="/usr/bin/python")
+
+        auto_instrumentation.run()
+
+        mock_execl.assert_called_with(
+            "/usr/bin/python",
+            "/usr/bin/python",
+            "/my temp/app.py",
+            "arg with space",
+        )
+
+    def test_execl_preserves_args_with_spaces(self):
+        expected_args = ["arg with space", "", 'quo"te', "trailing\\", "plain"]
+        with TemporaryDirectory(suffix=" with space") as tmp_dir:
+            script = join(tmp_dir, "app.py")
+            with open(script, "w", encoding="utf-8") as script_file:
+                script_file.write("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "import sys\n"
+                    "from opentelemetry.instrumentation.auto_instrumentation import run\n"
+                    "sys.argv = ['instrument'] + sys.argv[1:]\n"
+                    "run()\n",
+                    sys.executable,
+                    script,
+                    *expected_args,
+                ],
+                capture_output=True,
+                check=True,
+                text=True,
+                timeout=60,
+            )
+
+        self.assertEqual(json.loads(result.stdout.splitlines()[-1]), expected_args)
 
 
 class TestArgs(TestCase):
