@@ -155,7 +155,7 @@ def run(
         "-e",
         "--exclude",
         action="extend",
-        help="packages to exclude from installation",
+        help=" full instrumentation package names to exclude from installation (e.g. opentelemetry-instrumentation-wsgi)",
         type=lambda s: [item.strip().lower() for item in s.split(",") if item.strip()],
     )
     args = parser.parse_args()
