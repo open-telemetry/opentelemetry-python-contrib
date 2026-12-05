@@ -19,10 +19,10 @@ multidict==6.9.1
 packaging==24.0
 pluggy==1.6.0
 py-cpuinfo==9.0.0
-pytest==7.4.4
+pytest==9.0.3
 requests==2.33.1
 tomli==2.0.1
-typing_extensions==4.12.2
+typing_extensions==4.14.0
 urllib3==2.8.0
 Werkzeug==3.1.9
 wrapt==1.16.0
