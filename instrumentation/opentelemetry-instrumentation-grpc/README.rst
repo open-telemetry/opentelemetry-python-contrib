@@ -18,6 +18,32 @@ Installation
      pip install opentelemetry-instrumentation-grpc
 
 
+grpc metric types
+-----------------
+
+Common tags: ``rpc.system.name``, ``rpc.method``, ``rpc.response.status_code``, ``error.type``.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Metric
+     - Type
+     - Description
+     - Specific attributes
+   * - ``rpc.server.call.duration``
+     - Histogram
+     - Duration of incoming RPCs, recorded by the server interceptors
+     - —
+   * - ``rpc.client.call.duration``
+     - Histogram
+     - Duration of outgoing RPCs, recorded by the client interceptors
+     - —
+
+``rpc.system.name`` is ``grpc``, ``rpc.method`` is ``package.Service/Method``,
+``rpc.response.status_code`` is the gRPC status name (e.g. ``OK``) and ``error.type``
+is the gRPC status name of failed calls, ``None`` otherwise.
+
+
 References
 ----------
 
