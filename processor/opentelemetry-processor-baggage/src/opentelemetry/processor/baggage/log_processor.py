@@ -3,6 +3,8 @@
 
 from collections.abc import Sequence
 
+from typing_extensions import Never
+
 from opentelemetry.baggage import get_all as get_all_baggage
 from opentelemetry.processor.baggage.processor import BaggageKeyPredicateT
 from opentelemetry.sdk._logs import LogRecordProcessor, ReadWriteLogRecord
@@ -60,7 +62,7 @@ class BaggageLogProcessor(LogRecordProcessor):
                     log_record.log_record.attributes[key] = value
                     count += 1
 
-    def shutdown(self) -> None:
+    def shutdown(self, timeout_millis: float = 30_000, **_kwargs: Never) -> None:
         pass
 
     def force_flush(self, timeout_millis: int = 30000) -> bool:
