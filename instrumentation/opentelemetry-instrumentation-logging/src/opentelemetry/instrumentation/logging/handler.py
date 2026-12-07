@@ -11,15 +11,15 @@ from collections.abc import Callable
 from contextvars import ContextVar
 from time import time_ns
 
-from opentelemetry._logs import (
+from opentelemetry.context import get_current
+from opentelemetry.instrumentation.log_utils import std_to_otel
+from opentelemetry.logs import (
     LoggerProvider,
     LogRecord,
     NoOpLogger,
     get_logger,
     get_logger_provider,
 )
-from opentelemetry.context import get_current
-from opentelemetry.instrumentation.log_utils import std_to_otel
 from opentelemetry.semconv._incubating.attributes import (
     event_attributes,
 )

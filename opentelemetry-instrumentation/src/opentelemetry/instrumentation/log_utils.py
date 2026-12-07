@@ -1,7 +1,7 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 
-from opentelemetry._logs import SeverityNumber
+from opentelemetry.logs import SeverityNumber
 
 _STD_TO_OTEL = {
     10: SeverityNumber.DEBUG,
