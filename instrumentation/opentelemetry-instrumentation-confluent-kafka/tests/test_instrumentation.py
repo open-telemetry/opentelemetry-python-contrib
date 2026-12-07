@@ -377,11 +377,10 @@ class TestConfluentKafka(TestBase):
             },
             {"name": "recv", "attributes": {}},
             {
-                "name": "topic-3 process",
+                "name": "process",
                 "attributes": {
                     MESSAGING_OPERATION: "process",
                     MESSAGING_SYSTEM: "kafka",
-                    SpanAttributes.MESSAGING_DESTINATION: "topic-3",
                     SpanAttributes.MESSAGING_DESTINATION_KIND: MessagingDestinationKindValues.QUEUE.value,
                 },
             },
@@ -404,6 +403,8 @@ class TestConfluentKafka(TestBase):
         consumer.consume(1)  # empty consume — must not produce a span
         span_list = self.memory_exporter.get_finished_spans()
         self._compare_spans(span_list, expected_spans)
+        self.assertNotIn(SpanAttributes.MESSAGING_DESTINATION, span_list[4].attributes)
+        self.assertNotIn(SpanAttributes.MESSAGING_DESTINATION, span_list[5].attributes)
 
     def test_poll_empty_does_not_create_span(self) -> None:
         instrumentation = ConfluentKafkaInstrumentor()
@@ -606,3 +607,80 @@ class TestConfluentKafka(TestBase):
         process_span = next(s for s in self.memory_exporter.get_finished_spans() if s.name == "topic-1 process")
         self.assertEqual(process_span.attributes[SERVER_ADDRESS], "broker-1")
         self.assertEqual(process_span.attributes[SERVER_PORT], 9092)
+
+
+class TestConfluentKafkaBatchConsume(TestBase):
+    def _configure_sampler(self, sampler: CapturingSampler) -> None:
+        self.tracer_provider, self.memory_exporter = self.create_tracer_provider(sampler=sampler)
+        self.addCleanup(self.tracer_provider.shutdown)
+
+    def test_consume_same_topic_batch_sets_destination(self) -> None:
+        sampler = CapturingSampler()
+        self._configure_sampler(sampler)
+        consumer = ConfluentKafkaInstrumentor().instrument_consumer(
+            MockConsumer(
+                [
+                    MockedMessage("topic-1", 0, 0, []),
+                    MockedMessage("topic-1", 1, 1, []),
+                ],
+                {"bootstrap.servers": "broker-a:9092", "group.id": "group-1"},
+            ),
+            tracer_provider=self.tracer_provider,
+        )
+        self.addCleanup(consumer.close)
+
+        consumer.consume(2)
+        consumer.close()
+
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans), 2)
+        self.assertEqual(spans[0].name, "recv")
+        self.assertEqual(spans[1].name, "topic-1 process")
+        for span in spans:
+            self.assertEqual(span.attributes[SpanAttributes.MESSAGING_DESTINATION], "topic-1")
+            self.assertIs(type(span.attributes[SpanAttributes.MESSAGING_DESTINATION]), str)
+
+    def test_consume_mixed_topics_omits_destination(self) -> None:
+        sampler = CapturingSampler()
+        self._configure_sampler(sampler)
+        consumer = ConfluentKafkaInstrumentor().instrument_consumer(
+            MockConsumer(
+                [
+                    MockedMessage("topic-1", 0, 0, []),
+                    MockedMessage("topic-2", 0, 1, []),
+                ],
+                {"bootstrap.servers": "broker-a:9092", "group.id": "group-1"},
+            ),
+            tracer_provider=self.tracer_provider,
+        )
+        self.addCleanup(consumer.close)
+
+        with mock.patch.object(sampler, "should_sample", wraps=sampler.should_sample) as should_sample:
+            consumer.consume(2)
+        consumer.close()
+
+        self.assertEqual(should_sample.call_count, 2)
+        for call in should_sample.call_args_list:
+            self.assertNotIn(SpanAttributes.MESSAGING_DESTINATION, call.args[4])
+
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans), 2)
+        self.assertEqual(spans[0].name, "recv")
+        self.assertEqual(spans[1].name, "process")
+        for span, op in zip(
+            spans,
+            (
+                MessagingOperationTypeValues.RECEIVE.value,
+                MessagingOperationTypeValues.PROCESS.value,
+            ),
+        ):
+            self.assertNotIn(SpanAttributes.MESSAGING_DESTINATION, span.attributes)
+            self.assertEqual(span.attributes[MESSAGING_OPERATION], op)
+            self.assertIs(type(span.attributes[MESSAGING_OPERATION]), str)
+            self.assertEqual(span.attributes[MESSAGING_SYSTEM], MessagingSystemValues.KAFKA.value)
+            self.assertEqual(
+                span.attributes[SpanAttributes.MESSAGING_DESTINATION_KIND],
+                MessagingDestinationKindValues.QUEUE.value,
+            )
+            self.assertEqual(span.attributes[SERVER_ADDRESS], "broker-a")
+            self.assertEqual(span.attributes[SERVER_PORT], 9092)
