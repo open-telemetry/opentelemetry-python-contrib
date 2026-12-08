@@ -18,6 +18,7 @@ from opentelemetry.semconv.resource import (
 logger = logging.getLogger(__name__)
 
 _CONTAINER_ID_LENGTH = 64
+_CONTAINER_ID_PATTERN = re.compile(r"[0-9a-f]{64}")
 
 
 class AwsEcsResourceDetector(ResourceDetector):
@@ -42,14 +43,19 @@ class AwsEcsResourceDetector(ResourceDetector):
             except FileNotFoundError as exception:
                 logger.warning("Failed to get container ID on ECS: %s.", exception)
 
+            # Fargate cgroup lines end in a path fragment and cgroup v2 has no id, so accept only 64 hex.
+            if not _CONTAINER_ID_PATTERN.fullmatch(container_id):
+                container_id = ""
+
             base_resource = Resource(
                 {
                     ResourceAttributes.CLOUD_PROVIDER: CloudProviderValues.AWS.value,
                     ResourceAttributes.CLOUD_PLATFORM: CloudPlatformValues.AWS_ECS.value,
                     ResourceAttributes.CONTAINER_NAME: socket.gethostname(),
-                    ResourceAttributes.CONTAINER_ID: container_id,
                 }
             )
+            if container_id:
+                base_resource = base_resource.merge(Resource({ResourceAttributes.CONTAINER_ID: container_id}))
 
             metadata_v4_endpoint = os.environ.get("ECS_CONTAINER_METADATA_URI_V4")
 
@@ -59,6 +65,12 @@ class AwsEcsResourceDetector(ResourceDetector):
             # Returns https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-metadata-endpoint-v4.html#task-metadata-endpoint-v4-response
             metadata_container = json.loads(_http_get(metadata_v4_endpoint))
             metadata_task = json.loads(_http_get(f"{metadata_v4_endpoint}/task"))
+
+            # DockerId is the container id: 64 hex on EC2, "<task id>-<digits>" on Fargate.
+            if not container_id and metadata_container.get("DockerId"):
+                base_resource = base_resource.merge(
+                    Resource({ResourceAttributes.CONTAINER_ID: metadata_container["DockerId"]})
+                )
 
             task_arn = metadata_task["TaskARN"]
             base_arn = task_arn[0 : task_arn.rindex(":")]
