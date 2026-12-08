@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # type: ignore
 
+from inspect import signature
 from logging import WARNING
 from unittest import TestCase
 from unittest.mock import patch
@@ -42,6 +43,12 @@ class TestInstrumentor(TestCase):
 
     def test_singleton(self):
         self.assertIs(self.Instrumentor(), self.Instrumentor())
+
+    def test_new_type_annotations(self):
+        sig = signature(BaseInstrumentor.__new__)
+        self.assertEqual(sig.parameters["args"].annotation, "Any")
+        self.assertEqual(sig.parameters["kwargs"].annotation, "Any")
+        self.assertEqual(sig.return_annotation, "Self")
 
     @patch("opentelemetry.instrumentation.instrumentor._LOG")
     @patch("opentelemetry.instrumentation.instrumentor.BaseInstrumentor._check_dependency_conflicts")
