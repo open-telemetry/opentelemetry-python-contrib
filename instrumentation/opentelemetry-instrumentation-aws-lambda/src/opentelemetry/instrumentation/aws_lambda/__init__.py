@@ -111,6 +111,7 @@ from opentelemetry.trace import (
     get_tracer_provider,
 )
 from opentelemetry.trace.status import Status, StatusCode
+from opentelemetry.util.http import redact_query_string
 
 logger = logging.getLogger(__name__)
 
@@ -177,18 +178,30 @@ def _default_event_context_extractor(lambda_event: Any) -> Context:
     Returns:
         A Context with configuration found in the event.
     """
-    headers = None
-    try:
-        headers = lambda_event["headers"]
-    except (TypeError, KeyError):
-        logger.debug(
-            "Extracting context from Lambda Event failed: either enable X-Ray active tracing or configure API Gateway to trigger this Lambda function as a pure proxy. Otherwise, generated spans will have an invalid (empty) parent context."
-        )
-    if not isinstance(headers, dict):
-        headers = {}
     return get_global_textmap().extract(
-        CIDict(headers),
+        CIDict(_extract_http_headers(lambda_event)),
     )
+
+
+def _extract_http_headers(lambda_event: Any) -> dict[str, Any]:
+    if not isinstance(lambda_event, dict):
+        return {}
+
+    headers = lambda_event.get("headers")
+    multi_value_headers = lambda_event.get("multiValueHeaders")
+    normalized_multi_value_headers = {}
+    if isinstance(multi_value_headers, dict):
+        normalized_multi_value_headers = {
+            key: values[0] for key, values in multi_value_headers.items() if isinstance(values, list) and values
+        }
+
+    if not isinstance(headers, dict):
+        return normalized_multi_value_headers
+
+    return {
+        **headers,
+        **normalized_multi_value_headers,
+    }
 
 
 def _determine_parent_context(
@@ -228,8 +241,8 @@ def _get_api_gateway_v1_proxy_attributes(
     attributes = {}
     attributes[HTTP_METHOD] = lambda_event.get("httpMethod")
 
-    if lambda_event.get("headers"):
-        headers = CIDict(lambda_event["headers"])
+    if headers := _extract_http_headers(lambda_event):
+        headers = CIDict(headers)
         if "User-Agent" in headers:
             attributes[HTTP_USER_AGENT] = headers["User-Agent"]
         if "X-Forwarded-Proto" in headers:
@@ -240,8 +253,9 @@ def _get_api_gateway_v1_proxy_attributes(
     if "resource" in lambda_event:
         attributes[HTTP_ROUTE] = lambda_event["resource"]
 
-        if lambda_event.get("queryStringParameters"):
-            attributes[HTTP_TARGET] = f"{lambda_event['resource']}?{urlencode(lambda_event['queryStringParameters'])}"
+        if query_parameters := lambda_event.get("queryStringParameters"):
+            query_string = redact_query_string(urlencode(query_parameters))
+            attributes[HTTP_TARGET] = f"{lambda_event['resource']}?{query_string}"
         else:
             attributes[HTTP_TARGET] = lambda_event["resource"]
     return attributes
@@ -267,8 +281,9 @@ def _get_api_gateway_v2_proxy_attributes(
             attributes[HTTP_USER_AGENT] = http["userAgent"]
         if "path" in http:
             attributes[HTTP_ROUTE] = http["path"]
-            if lambda_event.get("rawQueryString"):
-                attributes[HTTP_TARGET] = f"{http['path']}?{lambda_event['rawQueryString']}"
+            if raw_query_string := lambda_event.get("rawQueryString"):
+                query_string = redact_query_string(str(raw_query_string))
+                attributes[HTTP_TARGET] = f"{http['path']}?{query_string}"
             else:
                 attributes[HTTP_TARGET] = http["path"]
     return attributes
@@ -380,10 +395,13 @@ def _instrument(
                     span.record_exception(exception)
 
                 if event_type is _LambdaEventType.API_GATEWAY and isinstance(result, dict) and result.get("statusCode"):
+                    status_code = result.get("statusCode")
                     span.set_attribute(
                         HTTP_STATUS_CODE,
-                        result.get("statusCode"),
+                        status_code,
                     )
+                    if isinstance(status_code, int) and 500 <= status_code < 600:
+                        span.set_status(Status(StatusCode.ERROR))
         finally:
             if token:
                 context_api.detach(token)

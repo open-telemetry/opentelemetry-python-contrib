@@ -34,7 +34,7 @@ from collections.abc import Collection
 from typing import Any
 
 from wrapt import (
-    wrap_function_wrapper,  # type: ignore[reportUnknownVariableType]
+    wrap_function_wrapper,
 )
 
 from opentelemetry._logs import get_logger
@@ -115,7 +115,6 @@ class VertexAIInstrumentor(BaseInstrumentor):
         logger_provider = kwargs.get("logger_provider")
         logger = get_logger(
             __name__,
-            "",
             logger_provider=logger_provider,
             schema_url=schema,
         )
@@ -146,7 +145,7 @@ class VertexAIInstrumentor(BaseInstrumentor):
             wrap_function_wrapper(
                 client_class,
                 method_name,
-                wrapper,
+                wrapper,  # pyright: ignore[reportArgumentType]
             )
             self._methods_to_unwrap.append((client_class, method_name))
 
