@@ -3,13 +3,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from os import environ
 from re import IGNORECASE as RE_IGNORECASE
 from re import compile as re_compile
 from re import search
-from typing import Callable, Iterable, overload
-from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+from typing import overload
+from urllib.parse import parse_qs, unquote, urlencode, urlparse, urlunparse
 
 from opentelemetry.semconv._incubating.attributes.http_attributes import (
     HTTP_FLAVOR,
@@ -56,7 +56,15 @@ _active_requests_count_attrs = {
     HTTP_SERVER_NAME,
 }
 
-PARAMS_TO_REDACT = ["AWSAccessKeyId", "Signature", "sig", "X-Goog-Signature"]
+PARAMS_TO_REDACT = [
+    "AWSAccessKeyId",
+    "Signature",
+    "sig",
+    "X-Goog-Signature",
+    "X-Amz-Signature",
+    "X-Amz-Credential",
+    "X-Amz-Security-Token",
+]
 
 
 class ExcludeList:
@@ -133,7 +141,7 @@ def parse_excluded_urls(excluded_urls: str) -> ExcludeList:
     Small helper to put an arbitrary url list inside an ExcludeList
     """
     if excluded_urls:
-        excluded_url_list = [excluded_url.strip() for excluded_url in excluded_urls.split(",")]
+        excluded_url_list = [excluded_url.strip() for excluded_url in excluded_urls.split(",") if excluded_url.strip()]
     else:
         excluded_url_list = []
 
@@ -211,7 +219,9 @@ def sanitize_method(method: str | None) -> str | None:
 def get_custom_headers(env_var: str) -> list[str]:
     custom_headers = environ.get(env_var, None)
     if custom_headers:
-        return [custom_headers.strip() for custom_headers in custom_headers.split(",")]
+        # A blank entry compiles to an empty pattern, which matches every
+        # header name and so redacts every captured value.
+        return [header.strip() for header in custom_headers.split(",") if header.strip()]
     return []
 
 
@@ -254,11 +264,51 @@ def _parse_duration_attrs(req_attrs):
     return duration_attrs
 
 
-def _parse_url_query(url: str):
-    parsed_url = urlparse(url)
+def _parse_url_query(url: str) -> tuple[str, str]:
+    """Split a url into its path and query components.
+
+    Callers may pass request targets that come straight off the request line,
+    so the url need not be parsable. An unparsable one yields empty components
+    rather than raising, since instrumentation must never break the request it
+    is measuring.
+
+    Returns:
+        The path and the query string, either of which may be empty.
+    """
+    try:
+        parsed_url = urlparse(url)
+    except ValueError:  # an unparsable url was passed
+        return "", ""
     path = parsed_url.path
     query_params = parsed_url.query
     return path, query_params
+
+
+def redact_query_string(query: str) -> str:
+    """Given a bare query string, redact sensitive query parameter values.
+
+    Unlike :func:`redact_query_parameters` this never parses a URL, so it is
+    safe to use on a query taken from an untrusted request without risking a
+    ``ValueError`` from a malformed target. Parameters that are not redacted
+    are preserved verbatim, including their original percent-encoding.
+
+    Parameter names are percent-decoded before being matched, so an encoded
+    spelling such as ``%53ignature`` is redacted just like ``Signature``. The
+    match itself is case sensitive, as the semantic conventions require.
+    """
+    if not query:
+        return query
+    redacted = False
+    parts: list[str] = []
+    for part in query.split("&"):
+        name, sep, _ = part.partition("=")
+        if sep and unquote(name) in PARAMS_TO_REDACT:
+            # Keep the name as it was sent; only the value is replaced.
+            parts.append(f"{name}=REDACTED")
+            redacted = True
+        else:
+            parts.append(part)
+    return "&".join(parts) if redacted else query
 
 
 def redact_query_parameters(url: str) -> str:

@@ -26,6 +26,11 @@ Request/Response hooks
 The requests instrumentation supports extending tracing behavior with the help of
 request and response hooks. These are functions that are called back by the instrumentation
 right after a Span is created for a request and right before the span is finished processing a response respectively.
+The request hook receives the live ``requests.PreparedRequest`` before OpenTelemetry injects propagation
+headers. Because it is the same request object that Requests sends, mutations made by the hook can change
+the outbound request. Propagation runs after the request hook, so values written by the configured propagator
+can replace values written by the hook. Avoid copying inbound headers wholesale into an outbound request;
+preserve headers owned by the application or connector unless the hook intentionally owns them.
 The hooks can be configured as follows:
 
 .. code:: python
@@ -166,6 +171,8 @@ For example,
 
 will exclude requests such as ``https://site/client/123/info`` and ``https://site/xyz/healthcheck``.
 
+.. include:: /_includes/http-semconv.rst
+
 API
 ---
 """
@@ -174,8 +181,9 @@ from __future__ import annotations
 
 import functools
 import types
+from collections.abc import Callable, Collection
 from timeit import default_timer
-from typing import Any, Callable, Collection, Optional
+from typing import Any
 from urllib.parse import urlparse
 
 from requests.models import PreparedRequest, Response
@@ -249,8 +257,8 @@ from opentelemetry.util.http.httplib import set_ip_on_next_http_connection
 
 _excluded_urls_from_env = get_excluded_urls("REQUESTS")
 
-_RequestHookT = Optional[Callable[[Span, PreparedRequest], None]]
-_ResponseHookT = Optional[Callable[[Span, PreparedRequest, Response], None]]
+_RequestHookT = Callable[[Span, PreparedRequest], None] | None
+_ResponseHookT = Callable[[Span, PreparedRequest, Response], None] | None
 
 
 def _set_http_status_code_attribute(
@@ -437,8 +445,7 @@ def _instrument(
                         normalise_response_header_name,
                     )
                 )
-                for key, val in span_attributes.items():
-                    span.set_attribute(key, val)
+                span.set_attributes(span_attributes)
 
                 if callable(response_hook):
                     response_hook(span, request, result)
@@ -528,7 +535,7 @@ class RequestsInstrumentor(BaseInstrumentor):
         Args:
             **kwargs: Optional arguments
                 ``tracer_provider``: a TracerProvider, defaults to global
-                ``request_hook``: An optional callback that is invoked right after a span is created.
+                ``request_hook``: An optional callback that receives the live ``PreparedRequest`` after a span is created and before propagation headers are injected. Mutations affect the outbound request.
                 ``response_hook``: An optional callback which is invoked right before the span is finished processing a response.
                 ``excluded_urls``: A string containing a comma-delimited list of regexes used to exclude URLs from tracking
                 ``duration_histogram_boundaries``: A list of float values representing the explicit bucket boundaries for the duration histogram.

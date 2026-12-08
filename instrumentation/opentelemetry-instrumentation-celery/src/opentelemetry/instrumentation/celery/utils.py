@@ -5,16 +5,18 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Optional, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from celery import registry  # pylint: disable=no-name-in-module
 from celery.app.task import Task
+from kombu import Exchange, Queue
 
 from opentelemetry.semconv._incubating.attributes.messaging_attributes import (
     MESSAGING_MESSAGE_ID,
 )
-from opentelemetry.semconv.trace import SpanAttributes
+from opentelemetry.semconv.trace import MessagingDestinationKindValues, SpanAttributes
 from opentelemetry.trace import Span
+from opentelemetry.util.types import AttributeValue
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
@@ -33,39 +35,67 @@ logger = logging.getLogger(__name__)
 # Celery Context key
 CTX_KEY = "__otel_task_span"
 
-# Celery Context attributes
-CELERY_CONTEXT_ATTRIBUTES = (
+# Metadata read from top-level task.request fields. Entries marked "optional"
+# are retained for compatibility with explicitly supplied request metadata
+# (e.g. custom message headers); normal publishing does not populate them here.
+CELERY_REQUEST_ATTRIBUTES: tuple[str, ...] = (
     "compression",
     "correlation_id",
-    "countdown",
+    "countdown",  # Optional: Celery converts the publishing countdown to eta.
     "delivery_info",
-    "declare",
     "eta",
-    "exchange",
+    "exchange",  # Optional: normally nested in delivery_info.
     "expires",
     "hostname",
     "id",
-    "priority",
-    "queue",
+    "priority",  # Optional: normally nested in delivery_info.
+    "queue",  # Optional: the publishing queue is not copied to task.request.
     "reply_to",
     "retries",
-    "routing_key",
-    "serializer",
+    "routing_key",  # Optional: normally nested in delivery_info.
+    "serializer",  # Optional: serialization is represented by the message content_type.
     "timelimit",
     "origin",
-    "state",
 )
 
 
+def get_publish_attributes(context: Mapping[str, Any]) -> dict[str, AttributeValue]:
+    """Extract routing metadata from before_task_publish signal arguments."""
+    attributes: dict[str, AttributeValue] = {}
+    exchange = context.get("exchange")
+    if isinstance(exchange, Exchange):
+        exchange = exchange.name
+    if exchange is not None and exchange != "":
+        attributes["celery.exchange"] = exchange
+
+    routing_key = context.get("routing_key")
+    if routing_key is not None and routing_key != "":
+        attributes[SpanAttributes.MESSAGING_DESTINATION] = routing_key
+
+    # according to https://docs.celeryproject.org/en/stable/userguide/routing.html#exchange-types
+    for declare in context.get("declare") or ():
+        if isinstance(declare, Exchange):
+            declaration_exchange = declare
+        elif isinstance(declare, Queue):
+            declaration_exchange = declare.exchange
+        else:
+            continue
+
+        if declaration_exchange.type == "direct":
+            attributes[SpanAttributes.MESSAGING_DESTINATION_KIND] = MessagingDestinationKindValues.QUEUE.value
+            break
+        if declaration_exchange.type == "topic":
+            attributes[SpanAttributes.MESSAGING_DESTINATION_KIND] = MessagingDestinationKindValues.TOPIC.value
+            break
+
+    return attributes
+
+
 # pylint:disable=too-many-branches
-def set_attributes_from_context(
-    span: Span,
-    context: ContextCarrier,
-) -> None:
-    """Helper to extract meta values from a Celery Context"""
-    if not span.is_recording():
-        return
-    for key in CELERY_CONTEXT_ATTRIBUTES:
+def get_request_attributes(context: ContextCarrier) -> dict[str, AttributeValue]:
+    """Extract execution metadata from task.request."""
+    attributes: dict[str, AttributeValue] = {}
+    for key in CELERY_REQUEST_ATTRIBUTES:
         value = context.get(key)
 
         # Skip this key if it is not set
@@ -85,54 +115,39 @@ def set_attributes_from_context(
             continue
 
         attribute_name = None
-
-        # Celery 4.0 uses `origin` instead of `hostname`; this change preserves
-        # the same name for the tag despite Celery version
-        if key == "origin":
-            key = "hostname"
-
-        elif key == "delivery_info":
+        if key == "delivery_info":
             # Get also destination from this
             routing_key = value.get("routing_key")
-
             if routing_key is not None:
-                span.set_attribute(SpanAttributes.MESSAGING_DESTINATION, routing_key)
-
+                attributes[SpanAttributes.MESSAGING_DESTINATION] = routing_key
             value = str(value)
-
         elif key == "id":
             attribute_name = MESSAGING_MESSAGE_ID
-
         elif key == "correlation_id":
             attribute_name = SpanAttributes.MESSAGING_CONVERSATION_ID
-
         elif key == "routing_key":
             attribute_name = SpanAttributes.MESSAGING_DESTINATION
-
-        # according to https://docs.celeryproject.org/en/stable/userguide/routing.html#exchange-types
-        elif key == "declare":
-            attribute_name = SpanAttributes.MESSAGING_DESTINATION_KIND
-            for declare in value:
-                if declare.exchange.type == "direct":
-                    value = "queue"
-                    break
-                if declare.exchange.type == "topic":
-                    value = "topic"
-                    break
 
         # set attribute name if not set specially for a key
         if attribute_name is None:
             attribute_name = f"celery.{key}"
 
-        span.set_attribute(attribute_name, value)
+        if isinstance(value, (Exchange, Queue)):
+            value = value.name
+            if value == "":
+                continue
+
+        attributes[attribute_name] = value
+
+    return attributes
 
 
 def attach_context(
-    task: Optional[Task],
+    task: Task | None,
     task_id: str,
     span: Span,
     activation: AbstractContextManager[Span],
-    token: Optional[object],
+    token: object | None,
     is_publish: bool = False,
 ) -> None:
     """Helper to propagate a `Span`, `ContextManager` and context token
@@ -155,7 +170,7 @@ def attach_context(
     if task is None:
         return
 
-    ctx_dict = cast(Optional[ContextDict], getattr(task, CTX_KEY, None))
+    ctx_dict = cast(ContextDict | None, getattr(task, CTX_KEY, None))
 
     if ctx_dict is None:
         ctx_dict = {}
@@ -164,7 +179,7 @@ def attach_context(
     ctx_dict[(task_id, is_publish)] = (span, activation, token)
 
 
-def detach_context(task: Optional[Task], task_id: str, is_publish: bool = False) -> None:
+def detach_context(task: Task | None, task_id: str, is_publish: bool = False) -> None:
     """Helper to remove  `Span`, `ContextManager` and context token in a
     Celery task when it's propagated.
     This function handles tasks where no values are attached to the `Task`.
@@ -172,7 +187,7 @@ def detach_context(task: Optional[Task], task_id: str, is_publish: bool = False)
     if task is None:
         return
 
-    span_dict = cast(Optional[ContextDict], getattr(task, CTX_KEY, None))
+    span_dict = cast(ContextDict | None, getattr(task, CTX_KEY, None))
     if span_dict is None:
         return
 
@@ -180,14 +195,14 @@ def detach_context(task: Optional[Task], task_id: str, is_publish: bool = False)
     span_dict.pop((task_id, is_publish), None)
 
 
-def retrieve_context(task: Optional[Task], task_id: str, is_publish: bool = False) -> Optional[ContextTuple]:
+def retrieve_context(task: Task | None, task_id: str, is_publish: bool = False) -> ContextTuple | None:
     """Helper to retrieve an active `Span`, `ContextManager` and context token
     stored in a `Task` instance
     """
     if task is None:
         return None
 
-    span_dict = cast(Optional[ContextDict], getattr(task, CTX_KEY, None))
+    span_dict = cast(ContextDict | None, getattr(task, CTX_KEY, None))
     if span_dict is None:
         return None
 
@@ -195,14 +210,14 @@ def retrieve_context(task: Optional[Task], task_id: str, is_publish: bool = Fals
     return span_dict.get((task_id, is_publish), None)
 
 
-def retrieve_task(kwargs: Mapping[str, Any]) -> Optional[Task]:
+def retrieve_task(kwargs: Mapping[str, Any]) -> Task | None:
     task = kwargs.get("task")
     if task is None:
         logger.debug("Unable to retrieve task from signal arguments")
-    return cast(Optional[Task], task)
+    return cast(Task | None, task)
 
 
-def retrieve_task_from_sender(kwargs: Mapping[str, Any]) -> Optional[Task]:
+def retrieve_task_from_sender(kwargs: Mapping[str, Any]) -> Task | None:
     sender = kwargs.get("sender")
     if sender is None:
         logger.debug("Unable to retrieve the sender from signal arguments")
@@ -214,31 +229,31 @@ def retrieve_task_from_sender(kwargs: Mapping[str, Any]) -> Optional[Task]:
         if sender is None:
             logger.debug("Unable to retrieve the task from sender=%s", sender)
 
-    return cast(Optional[Task], sender)
+    return cast(Task | None, sender)
 
 
-def retrieve_task_id(kwargs: Mapping[str, Any]) -> Optional[str]:
+def retrieve_task_id(kwargs: Mapping[str, Any]) -> str | None:
     task_id = kwargs.get("task_id")
     if task_id is None:
         logger.debug("Unable to retrieve task_id from signal arguments")
-    return cast(Optional[str], task_id)
+    return cast(str | None, task_id)
 
 
-def retrieve_task_id_from_request(kwargs: Mapping[str, Any]) -> Optional[str]:
+def retrieve_task_id_from_request(kwargs: Mapping[str, Any]) -> str | None:
     # retry signal does not include task_id as argument so use request argument
     request = kwargs.get("request")
     if request is None:
         logger.debug("Unable to retrieve the request from signal arguments")
         return None
 
-    task_id = cast(Optional[str], getattr(request, "id", None))
+    task_id = cast(str | None, getattr(request, "id", None))
     if task_id is None:
         logger.debug("Unable to retrieve the task_id from the request")
 
     return task_id
 
 
-def retrieve_task_id_from_message(kwargs: Mapping[str, Any]) -> Optional[str]:
+def retrieve_task_id_from_message(kwargs: Mapping[str, Any]) -> str | None:
     """Helper to retrieve the `Task` identifier from the message `body`.
     This helper supports Protocol Version 1 and 2. The Protocol is well
     detailed in the official documentation:
@@ -248,14 +263,14 @@ def retrieve_task_id_from_message(kwargs: Mapping[str, Any]) -> Optional[str]:
     body = kwargs.get("body")
     if headers is not None and len(headers) > 0:
         # Protocol Version 2 (default from Celery 4.0)
-        return cast(Optional[str], headers.get("id"))
+        return cast(str | None, headers.get("id"))
     # Protocol Version 1
     if body is None:
         return None
-    return cast(Optional[str], body.get("id"))
+    return cast(str | None, body.get("id"))
 
 
-def retrieve_reason(kwargs: Mapping[str, Any]) -> Optional[object]:
+def retrieve_reason(kwargs: Mapping[str, Any]) -> object | None:
     reason = kwargs.get("reason")
     if not reason:
         logger.debug("Unable to retrieve the retry reason")

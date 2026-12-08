@@ -34,7 +34,10 @@ from opentelemetry.instrumentation._semconv import (
     _server_duration_attrs_new,
     _server_duration_attrs_old,
 )
-from opentelemetry.instrumentation.asgi import OpenTelemetryMiddleware
+from opentelemetry.instrumentation.asgi import (
+    OTEL_PYTHON_ASGI_EXCLUDE_SPANS,
+    OpenTelemetryMiddleware,
+)
 from opentelemetry.instrumentation.auto_instrumentation._load import (
     _load_instrumentors,
 )
@@ -170,7 +173,7 @@ class TestBaseFastAPI(TestBase):
         if cls is TestBaseFastAPI:
             raise unittest.SkipTest(f"{cls.__name__} is an abstract base class")
 
-        super(TestBaseFastAPI, cls).setUpClass()
+        super().setUpClass()
 
     def setUp(self):
         super().setUp()
@@ -268,7 +271,7 @@ class TestBaseManualFastAPI(TestBaseFastAPI):
         if cls is TestBaseManualFastAPI:
             raise unittest.SkipTest(f"{cls.__name__} is an abstract base class")
 
-        super(TestBaseManualFastAPI, cls).setUpClass()
+        super().setUpClass()
 
     def test_fastapi_unhandled_exception(self):
         """If the application has an unhandled error the instrumentation should capture that a 500 response is returned."""
@@ -423,7 +426,7 @@ class TestBaseAutoFastAPI(TestBaseFastAPI):
         if cls is TestBaseAutoFastAPI:
             raise unittest.SkipTest(f"{cls.__name__} is an abstract base class")
 
-        super(TestBaseAutoFastAPI, cls).setUpClass()
+        super().setUpClass()
 
     def test_sub_app_fastapi_call(self):
         """
@@ -713,9 +716,10 @@ class TestFastAPIManualInstrumentation(TestBaseManualFastAPI):
                     self.assertEqual(point.count, 1)
                     if metric.name == "http.server.request.duration":
                         self.assertAlmostEqual(duration_s * 0.1, point.sum, places=1)
-                    elif metric.name == "http.server.response.body.size":
-                        self.assertEqual(25, point.sum)
-                    elif metric.name == "http.server.request.body.size":
+                    elif metric.name in (
+                        "http.server.response.body.size",
+                        "http.server.request.body.size",
+                    ):
                         self.assertEqual(25, point.sum)
                 if isinstance(point, NumberDataPoint):
                     self.assertDictEqual(
@@ -767,13 +771,10 @@ class TestFastAPIManualInstrumentation(TestBaseManualFastAPI):
                             expected_duration_attributes_new,
                             dict(point.attributes),
                         )
-                    elif metric.name == "http.server.response.body.size":
-                        self.assertEqual(25, point.sum)
-                        self.assertDictEqual(
-                            expected_duration_attributes_new,
-                            dict(point.attributes),
-                        )
-                    elif metric.name == "http.server.request.body.size":
+                    elif metric.name in (
+                        "http.server.response.body.size",
+                        "http.server.request.body.size",
+                    ):
                         self.assertEqual(25, point.sum)
                         self.assertDictEqual(
                             expected_duration_attributes_new,
@@ -785,13 +786,10 @@ class TestFastAPIManualInstrumentation(TestBaseManualFastAPI):
                             expected_duration_attributes_old,
                             dict(point.attributes),
                         )
-                    elif metric.name == "http.server.response.size":
-                        self.assertEqual(25, point.sum)
-                        self.assertDictEqual(
-                            expected_duration_attributes_old,
-                            dict(point.attributes),
-                        )
-                    elif metric.name == "http.server.request.size":
+                    elif metric.name in (
+                        "http.server.response.size",
+                        "http.server.request.size",
+                    ):
                         self.assertEqual(25, point.sum)
                         self.assertDictEqual(
                             expected_duration_attributes_old,
@@ -1205,7 +1203,7 @@ class TestAutoInstrumentation(TestBaseAutoFastAPI):
 
     @staticmethod
     def _instrumentation_failed_to_load_call(dependency_conflict):
-        return call("Skipping instrumentation %s: %s", "fastapi", dependency_conflict)
+        return call(dependency_conflict._format_message("fastapi"))
 
     @patch("opentelemetry.instrumentation.auto_instrumentation._load._logger")
     def test_instruments_with_fastapi_installed(self, mock_logger):
@@ -1225,7 +1223,7 @@ class TestAutoInstrumentation(TestBaseAutoFastAPI):
         mock_dep.return_value = dependency_conflict
         _load_instrumentors(mock_distro)
         mock_distro.load_instrumentor.assert_not_called()
-        mock_logger.debug.assert_has_calls([self._instrumentation_failed_to_load_call(dependency_conflict)])
+        mock_logger.error.assert_has_calls([self._instrumentation_failed_to_load_call(dependency_conflict)])
 
     @patch("opentelemetry.instrumentation.auto_instrumentation._load.get_dist_dependency_conflicts")
     @patch("opentelemetry.instrumentation.auto_instrumentation._load._logger")
@@ -1259,6 +1257,12 @@ class TestAutoInstrumentation(TestBaseAutoFastAPI):
             excluded_urls=to_exclude,
         )
         return self._create_fastapi_app()
+
+    def test_exclude_spans_from_env(self):
+        with patch.dict("os.environ", {OTEL_PYTHON_ASGI_EXCLUDE_SPANS: "receive,send"}):
+            TestClient(self._create_fastapi_app()).get("/foobar")
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual([span.name for span in spans], ["GET /foobar"])
 
     def test_request(self):
         self._client.get("/foobar")

@@ -2,16 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+from collections.abc import Callable
 from logging import getLogger
-from typing import Callable, Dict, List, Optional
 
 from kafka.record.abc import ABCRecord
 
 from opentelemetry import context, propagate, trace
 from opentelemetry.propagators import textmap
+from opentelemetry.semconv._incubating.attributes import messaging_attributes
 from opentelemetry.semconv.trace import SpanAttributes
 from opentelemetry.trace import Tracer
 from opentelemetry.trace.span import Span
+from opentelemetry.util.types import AttributeValue
 
 _LOG = getLogger(__name__)
 
@@ -52,12 +54,12 @@ class KafkaPropertiesExtractor:
             return None
 
 
-ProduceHookT = Optional[Callable[[Span, List, Dict], None]]
-ConsumeHookT = Optional[Callable[[Span, ABCRecord, List, Dict], None]]
+ProduceHookT = Callable[[Span, list, dict], None] | None
+ConsumeHookT = Callable[[Span, ABCRecord, list, dict], None] | None
 
 
 class KafkaContextGetter(textmap.Getter[textmap.CarrierT]):
-    def get(self, carrier: textmap.CarrierT, key: str) -> Optional[List[str]]:
+    def get(self, carrier: textmap.CarrierT, key: str) -> list[str] | None:
         if carrier is None:
             return None
 
@@ -67,7 +69,7 @@ class KafkaContextGetter(textmap.Getter[textmap.CarrierT]):
                     return [value.decode()]
         return None
 
-    def keys(self, carrier: textmap.CarrierT) -> List[str]:
+    def keys(self, carrier: textmap.CarrierT) -> list[str]:
         if carrier is None:
             return []
         return [key for (key, value) in carrier]
@@ -87,18 +89,19 @@ _kafka_getter = KafkaContextGetter()
 _kafka_setter = KafkaContextSetter()
 
 
-def _enrich_span(
-    span,
+def _get_attributes(
     bootstrap_servers: list[str],
     topic: str,
-    partition: int | None,
-):
-    if span.is_recording():
-        span.set_attribute(SpanAttributes.MESSAGING_SYSTEM, "kafka")
-        span.set_attribute(SpanAttributes.MESSAGING_DESTINATION, topic)
-        if partition is not None:
-            span.set_attribute(SpanAttributes.MESSAGING_KAFKA_PARTITION, partition)
-        span.set_attribute(SpanAttributes.MESSAGING_URL, json.dumps(bootstrap_servers))
+    partition: int | None = None,
+) -> dict[str, AttributeValue]:
+    attributes: dict[str, AttributeValue] = {
+        messaging_attributes.MESSAGING_SYSTEM: messaging_attributes.MessagingSystemValues.KAFKA.value,
+        SpanAttributes.MESSAGING_DESTINATION: topic,
+        SpanAttributes.MESSAGING_URL: json.dumps(bootstrap_servers),
+    }
+    if partition is not None:
+        attributes[SpanAttributes.MESSAGING_KAFKA_PARTITION] = partition
+    return attributes
 
 
 def _get_span_name(operation: str, topic: str):
@@ -115,7 +118,8 @@ def _wrap_send(tracer: Tracer, produce_hook: ProduceHookT) -> Callable:
         topic = KafkaPropertiesExtractor.extract_send_topic(args, kwargs)
         bootstrap_servers = KafkaPropertiesExtractor.extract_bootstrap_servers(instance)
         span_name = _get_span_name("send", topic)
-        with tracer.start_as_current_span(span_name, kind=trace.SpanKind.PRODUCER) as span:
+        attributes = _get_attributes(bootstrap_servers, topic)
+        with tracer.start_as_current_span(span_name, kind=trace.SpanKind.PRODUCER, attributes=attributes) as span:
             propagate.inject(
                 headers,
                 context=trace.set_span_in_context(span),
@@ -129,7 +133,8 @@ def _wrap_send(tracer: Tracer, produce_hook: ProduceHookT) -> Callable:
 
             future = func(*args, **kwargs)
             partition = KafkaPropertiesExtractor.extract_send_partition(future)
-            _enrich_span(span, bootstrap_servers, topic, partition)
+            if partition is not None:
+                span.set_attribute(SpanAttributes.MESSAGING_KAFKA_PARTITION, partition)
             return future
 
     return _traced_send
@@ -145,14 +150,15 @@ def _create_consumer_span(
     kwargs,
 ):
     span_name = _get_span_name("receive", record.topic)
+    attributes = _get_attributes(bootstrap_servers, record.topic, record.partition)
     with tracer.start_as_current_span(
         span_name,
         context=extracted_context,
         kind=trace.SpanKind.CONSUMER,
+        attributes=attributes,
     ) as span:
         new_context = trace.set_span_in_context(span, extracted_context)
         token = context.attach(new_context)
-        _enrich_span(span, bootstrap_servers, record.topic, record.partition)
         try:
             if callable(consume_hook):
                 consume_hook(span, record, args, kwargs)
