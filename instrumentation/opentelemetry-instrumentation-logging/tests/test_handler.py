@@ -6,6 +6,8 @@ import os
 import unittest
 from unittest.mock import Mock, patch
 
+from typing_extensions import Never
+
 from opentelemetry._logs import NoOpLoggerProvider, SeverityNumber
 from opentelemetry._logs import get_logger as APIGetLogger
 from opentelemetry.attributes import BoundedAttributes
@@ -892,7 +894,7 @@ class FakeProcessor(LogRecordProcessor):
     def on_emit(self, log_record: ReadableLogRecord):
         self.log_data_emitted.append(log_record)
 
-    def shutdown(self):
+    def shutdown(self, timeout_millis: float = 30_000, **_kwargs: Never) -> None:
         pass
 
     def force_flush(self, timeout_millis: int = 30000):
