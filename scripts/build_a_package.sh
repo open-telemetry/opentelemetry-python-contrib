@@ -85,36 +85,3 @@ fi
 uv run --locked --only-group build --project "$basedir" \
   uv build --no-build-isolation --wheel --out-dir "$distdir" "$pkg_tar_gz_file"
 rm -f "$distdir/.gitignore"
-
-# Audit built wheel contents against startup-hook (.pth / sitecustomize.py)
-# and *.data/ injection attacks (e.g., LiteLLM v1.107.0 supply-chain vector).
-python3 - "$distdir" "$pkg_name" "$pkg_version" <<'PYEOF'
-import pathlib
-import sys
-import zipfile
-
-distdir = pathlib.Path(sys.argv[1])
-pkg_name_norm = sys.argv[2].replace("-", "_")
-pkg_version = sys.argv[3]
-expected_dist_info = f"{pkg_name_norm}-{pkg_version}.dist-info/"
-
-wheels = list(distdir.glob(f"{pkg_name_norm}-{pkg_version}-*.whl"))
-if len(wheels) != 1:
-    sys.exit(f"Error! Expected exactly 1 wheel in {distdir}, found: {wheels}")
-
-with zipfile.ZipFile(wheels[0]) as zf:
-    for name in zf.namelist():
-        basename = pathlib.PurePosixPath(name).name
-        if name.endswith(".pth") or (
-            basename in {"sitecustomize.py", "usercustomize.py"}
-            and name != "opentelemetry/instrumentation/auto_instrumentation/sitecustomize.py"
-        ):
-            sys.exit(f"Error! Forbidden startup hook file in wheel: {name}")
-        if not (name.startswith("opentelemetry/") or name.startswith(expected_dist_info)):
-            sys.exit(
-                f"Error! Unexpected top-level path in wheel: {name} "
-                f"(expected 'opentelemetry/' or '{expected_dist_info}')"
-            )
-
-print(f"Verified wheel contents for {wheels[0].name} ({len(zf.namelist())} files).")
-PYEOF

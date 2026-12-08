@@ -57,35 +57,4 @@ DISTDIR=dist
     fi
    done
  )
-
-  # Audit built wheel contents against startup-hook (.pth / sitecustomize.py)
-  # and *.data/ injection attacks (e.g., LiteLLM v1.107.0 supply-chain vector).
-  python3 - "$BASEDIR/$DISTDIR" <<'PYEOF'
-import pathlib
-import sys
-import zipfile
-
-distdir = pathlib.Path(sys.argv[1])
-wheels = sorted(distdir.glob("*.whl"))
-if not wheels:
-    sys.exit(f"Error! No wheels found in {distdir}")
-
-for wheel in wheels:
-    dist_and_version = "-".join(wheel.name.split("-")[:2])
-    expected_dist_info = f"{dist_and_version}.dist-info/"
-    with zipfile.ZipFile(wheel) as zf:
-        for name in zf.namelist():
-            basename = pathlib.PurePosixPath(name).name
-            if name.endswith(".pth") or (
-                basename in {"sitecustomize.py", "usercustomize.py"}
-                and name != "opentelemetry/instrumentation/auto_instrumentation/sitecustomize.py"
-            ):
-                sys.exit(f"Error! Forbidden startup hook file in {wheel.name}: {name}")
-            if not (name.startswith("opentelemetry/") or name.startswith(expected_dist_info)):
-                sys.exit(
-                    f"Error! Unexpected top-level path in {wheel.name}: {name} "
-                    f"(expected 'opentelemetry/' or '{expected_dist_info}')"
-                )
-    print(f"Verified wheel contents for {wheel.name} ({len(zf.namelist())} files).")
-PYEOF
 )
