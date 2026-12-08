@@ -1,8 +1,9 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 
+from collections.abc import Callable
 from logging import getLogger
-from typing import Any, Callable, List, Optional
+from typing import Any
 
 from pika.adapters.blocking_connection import (
     _ConsumerDeliveryEvt,
@@ -15,6 +16,7 @@ from wrapt import ObjectProxy
 from opentelemetry import context, propagate, trace
 from opentelemetry.instrumentation.utils import is_instrumentation_enabled
 from opentelemetry.propagators.textmap import CarrierT, Getter
+from opentelemetry.semconv._incubating.attributes import messaging_attributes
 from opentelemetry.semconv._incubating.attributes.net_attributes import (
     NET_PEER_NAME,
     NET_PEER_PORT,
@@ -25,18 +27,19 @@ from opentelemetry.semconv.trace import (
 )
 from opentelemetry.trace import SpanKind, Tracer
 from opentelemetry.trace.span import Span
+from opentelemetry.util.types import AttributeValue
 
 _LOG = getLogger(__name__)
 
 
 class _PikaGetter(Getter[CarrierT]):  # type: ignore
-    def get(self, carrier: CarrierT, key: str) -> Optional[List[str]]:
+    def get(self, carrier: CarrierT, key: str) -> list[str] | None:
         value = carrier.get(key, None)
         if value is None:
             return None
         return [value]
 
-    def keys(self, carrier: CarrierT) -> List[str]:
+    def keys(self, carrier: CarrierT) -> list[str]:
         return []
 
 
@@ -134,56 +137,57 @@ def _decorate_basic_publish(
 
 def _get_span(
     tracer: Tracer,
-    channel: Optional[Channel],
+    channel: Channel | None,
     properties: BasicProperties,
     task_name: str,
     destination: str,
     span_kind: SpanKind,
-    operation: Optional[MessagingOperationValues] = None,
-) -> Optional[Span]:
+    operation: MessagingOperationValues | None = None,
+) -> Span | None:
     if not is_instrumentation_enabled():
         return None
     task_name = properties.type if properties.type else task_name
-    span = tracer.start_span(
+    attributes = _get_attributes(channel, properties, destination, operation)
+    return tracer.start_span(
         name=_generate_span_name(destination, operation),
         kind=span_kind,
+        attributes=attributes,
     )
-    if span.is_recording():
-        _enrich_span(span, channel, properties, destination, operation)
-    return span
 
 
-def _generate_span_name(task_name: str, operation: Optional[MessagingOperationValues]) -> str:
+def _generate_span_name(task_name: str, operation: MessagingOperationValues | None) -> str:
     if not operation:
         return f"{task_name} send"
     return f"{task_name} {operation.value}"
 
 
-def _enrich_span(
-    span: Span,
-    channel: Optional[Channel],
+def _get_attributes(
+    channel: Channel | None,
     properties: BasicProperties,
     task_destination: str,
-    operation: Optional[MessagingOperationValues] = None,
-) -> None:
-    span.set_attribute(SpanAttributes.MESSAGING_SYSTEM, "rabbitmq")
+    operation: MessagingOperationValues | None = None,
+) -> dict[str, AttributeValue]:
+    attributes: dict[str, AttributeValue] = {
+        messaging_attributes.MESSAGING_SYSTEM: messaging_attributes.MessagingSystemValues.RABBITMQ.value,
+        SpanAttributes.MESSAGING_DESTINATION: task_destination,
+    }
     if operation:
-        span.set_attribute(SpanAttributes.MESSAGING_OPERATION, operation.value)
+        attributes[SpanAttributes.MESSAGING_OPERATION] = operation.value
     else:
-        span.set_attribute(SpanAttributes.MESSAGING_TEMP_DESTINATION, True)
-    span.set_attribute(SpanAttributes.MESSAGING_DESTINATION, task_destination)
+        attributes[SpanAttributes.MESSAGING_TEMP_DESTINATION] = True
     if properties.message_id:
-        span.set_attribute(SpanAttributes.MESSAGING_MESSAGE_ID, properties.message_id)
+        attributes[messaging_attributes.MESSAGING_MESSAGE_ID] = properties.message_id
     if properties.correlation_id:
-        span.set_attribute(SpanAttributes.MESSAGING_CONVERSATION_ID, properties.correlation_id)
+        attributes[SpanAttributes.MESSAGING_CONVERSATION_ID] = properties.correlation_id
     if not channel:
-        return
+        return attributes
     if not hasattr(channel.connection, "params"):
-        span.set_attribute(NET_PEER_NAME, channel.connection._impl.params.host)
-        span.set_attribute(NET_PEER_PORT, channel.connection._impl.params.port)
+        attributes[NET_PEER_NAME] = channel.connection._impl.params.host
+        attributes[NET_PEER_PORT] = channel.connection._impl.params.port
     else:
-        span.set_attribute(NET_PEER_NAME, channel.connection.params.host)
-        span.set_attribute(NET_PEER_PORT, channel.connection.params.port)
+        attributes[NET_PEER_NAME] = channel.connection.params.host
+        attributes[NET_PEER_PORT] = channel.connection.params.port
+    return attributes
 
 
 # pylint:disable=abstract-method
@@ -192,7 +196,7 @@ class ReadyMessagesDequeProxy(ObjectProxy):
         self,
         wrapped,
         queue_consumer_generator: _QueueConsumerGeneratorInfo,
-        tracer: Optional[Tracer],
+        tracer: Tracer | None,
         consume_hook: HookT = dummy_callback,
     ):
         super().__init__(wrapped)

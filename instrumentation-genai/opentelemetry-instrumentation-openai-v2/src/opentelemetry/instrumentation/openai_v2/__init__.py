@@ -5,6 +5,12 @@
 OpenAI client instrumentation supporting `openai`, it can be enabled by
 using ``OpenAIInstrumentor``.
 
+.. deprecated:: 2.5b0
+    Use `opentelemetry-instrumentation-genai-openai
+    <https://pypi.org/project/opentelemetry-instrumentation-genai-openai/>`_
+    instead. This package won't receive new features for `Semantic Conventions v1.30.0
+    <https://github.com/open-telemetry/semantic-conventions/tree/v1.30.0/docs/gen-ai>`_.
+
 .. _openai: https://pypi.org/project/openai/
 
 Usage
@@ -64,8 +70,8 @@ API
 ---
 """
 
+from collections.abc import Collection
 from importlib import import_module
-from typing import Collection
 
 from typing_extensions import deprecated
 from wrapt import wrap_function_wrapper
@@ -131,7 +137,6 @@ class OpenAIInstrumentor(BaseInstrumentor):
         logger_provider = kwargs.get("logger_provider")
         logger = get_logger(
             __name__,
-            "",
             logger_provider=logger_provider,
             schema_url=Schemas.V1_30_0.value,  # only used on the legacy path
         )

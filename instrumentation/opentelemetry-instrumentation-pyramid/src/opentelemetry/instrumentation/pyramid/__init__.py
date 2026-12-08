@@ -168,12 +168,14 @@ will replace the value of headers such as ``session-id`` and ``set-cookie`` with
 Note:
     The environment variable names used to capture HTTP headers are still experimental, and thus are subject to change.
 
+.. include:: /_includes/http-semconv.rst
+
 API
 ---
 """
 
 import platform
-from typing import Collection
+from collections.abc import Collection
 
 from pyramid.config import Configurator
 from pyramid.path import caller_package
