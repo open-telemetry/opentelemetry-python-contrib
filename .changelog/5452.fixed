@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation`: annotate `BaseInstrumentor.__new__` and `_instance`
