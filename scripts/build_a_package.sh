@@ -35,19 +35,7 @@ fi
 
 basedir=$(git rev-parse --show-toplevel)
 
-# Get the versions of packaging tools recorded in the lockfile
-uv sync --locked --only-group build --project "$basedir"
-PATH="$basedir/.venv/bin:$PATH"
-export PATH
-
-# Exclude packages uploaded within the last 3 days across subsequent uv invocations,
-# ensuring build backend dependencies (e.g. hatchling) also inherit the cutoff.
-export UV_EXCLUDE_NEWER=3d
-
-# Validate version against PEP 440 conventions: https://packaging.pypa.io/en/latest/version.html
-python3 -c "from packaging.version import Version; Version('${pkg_version}')"
-
-cd $basedir
+cd "$basedir"
 
 # Ensure no untracked or modified files exist in the checkout before building
 if [ -n "$(git status --porcelain)" ]; then
@@ -56,41 +44,47 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 1
 fi
 
+# Validate version against PEP 440 conventions: https://packaging.pypa.io/en/latest/version.html
+uv run --locked --only-group build --project "$basedir" \
+  python3 -c "import sys; from packaging.version import Version; Version(sys.argv[1])" "$pkg_version"
+
 distdir=${basedir}/dist
-mkdir -p $distdir
-rm -rf ${distdir:?}/*
+mkdir -p "$distdir"
+rm -rf "${distdir:?}/"*
 
-pyproject_toml_file_path=$(ls **/$pkg_name/pyproject.toml)
+pyproject_toml_file_path=$(ls **/"$pkg_name"/pyproject.toml)
 
-if [ -z $pyproject_toml_file_path ]; then
+if [ -z "$pyproject_toml_file_path" ]; then
   echo "Error! pyproject.toml not found for $pkg_name, can't build."
   exit 1
 fi
 
-directory_with_package=$(dirname $pyproject_toml_file_path)
+directory_with_package=$(dirname "$pyproject_toml_file_path")
 
-cd $directory_with_package
+cd "$directory_with_package"
 
-uv build --sdist --out-dir ${distdir}
-rm -f "${distdir}/.gitignore"
+uv run --locked --only-group build --project "$basedir" \
+  uv build --no-build-isolation --sdist --out-dir "$distdir"
+rm -f "$distdir/.gitignore"
 
-cd $distdir
+cd "$distdir"
 
-pkg_tar_gz_file=`echo $pkg_name | sed 's/-/_/g'`-${pkg_version}.tar.gz
+pkg_tar_gz_file=$(echo "$pkg_name" | sed 's/-/_/g')-${pkg_version}.tar.gz
 
 echo "Checking if $pkg_tar_gz_file exists in dist/ directory."
 
 # print the list of files in current directory
-echo "$(ls)"
+ls
 
-if ! [ -f $pkg_tar_gz_file ]; then
+if ! [ -f "$pkg_tar_gz_file" ]; then
   echo 'Error! Tag version does not match version built using latest package files.'
   exit 1
 fi
 
 # Build a wheel for the source distribution
-uv build --wheel --out-dir ${distdir} $pkg_tar_gz_file
-rm -f "${distdir}/.gitignore"
+uv run --locked --only-group build --project "$basedir" \
+  uv build --no-build-isolation --wheel --out-dir "$distdir" "$pkg_tar_gz_file"
+rm -f "$distdir/.gitignore"
 
 # Audit built wheel contents against startup-hook (.pth / sitecustomize.py)
 # and *.data/ injection attacks (e.g., LiteLLM v1.107.0 supply-chain vector).

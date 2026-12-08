@@ -8,15 +8,6 @@ set -ev
 BASEDIR=$(dirname "$(readlink -f "$(dirname "$0")")")
 DISTDIR=dist
 
-# Get the versions of packaging tools recorded in the lockfile
-uv sync --locked --only-group build --project "$BASEDIR"
-PATH="$BASEDIR/.venv/bin:$PATH"
-export PATH
-
-# Exclude packages uploaded within the last 3 days across subsequent uv invocations,
-# ensuring build backend dependencies (e.g. hatchling) also inherit the cutoff.
-export UV_EXCLUDE_NEWER=3d
-
 (
   cd "$BASEDIR"
 
@@ -38,7 +29,8 @@ export UV_EXCLUDE_NEWER=3d
      # Some ext directories (such as docker tests) are not intended to be
      # packaged. Verify the intent by looking for a pyproject.toml.
      if [ -f pyproject.toml ]; then
-      uv build --out-dir "$BASEDIR/$DISTDIR/"
+       uv run --locked --only-group build --project "$BASEDIR" \
+         uv build --no-build-isolation --out-dir "$BASEDIR/$DISTDIR/"
      fi
    )
  done
