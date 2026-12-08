@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from logging import getLogger
+from os import environ
 from typing import Any, Callable, List, Optional
 
 from pika.adapters.blocking_connection import (
@@ -30,6 +31,23 @@ _LOG = getLogger(__name__)
 
 RABBITMQ_CLUSTER_NAME = "rabbitmq.cluster.name"
 RABBITMQ_VHOST_NAME = "rabbitmq.vhost.name"
+
+# Both attributes are in the semantic conventions but still at development
+# stability, so they are opt-in.
+OTEL_PYTHON_PIKA_CAPTURE_CLUSTER_NAME = "OTEL_PYTHON_PIKA_CAPTURE_CLUSTER_NAME"
+OTEL_PYTHON_PIKA_CAPTURE_VHOST_NAME = "OTEL_PYTHON_PIKA_CAPTURE_VHOST_NAME"
+
+
+def _is_opt_in_attribute_enabled(env_var_name: str) -> bool:
+    return environ.get(env_var_name, "false").strip().lower() == "true"
+
+
+def _capture_cluster_name() -> bool:
+    return _is_opt_in_attribute_enabled(OTEL_PYTHON_PIKA_CAPTURE_CLUSTER_NAME)
+
+
+def _capture_vhost_name() -> bool:
+    return _is_opt_in_attribute_enabled(OTEL_PYTHON_PIKA_CAPTURE_VHOST_NAME)
 
 
 class _PikaGetter(Getter[CarrierT]):  # type: ignore
@@ -187,12 +205,14 @@ def _enrich_span(
         connection = channel.connection
     span.set_attribute(NET_PEER_NAME, connection.params.host)
     span.set_attribute(NET_PEER_PORT, connection.params.port)
-    vhost = connection.params.virtual_host
-    if vhost:
-        span.set_attribute(RABBITMQ_VHOST_NAME, vhost)
-    cluster_name = connection.server_properties.get("cluster_name")
-    if cluster_name:
-        span.set_attribute(RABBITMQ_CLUSTER_NAME, cluster_name)
+    if _capture_vhost_name():
+        vhost = connection.params.virtual_host
+        if vhost:
+            span.set_attribute(RABBITMQ_VHOST_NAME, vhost)
+    if _capture_cluster_name():
+        cluster_name = connection.server_properties.get("cluster_name")
+        if cluster_name:
+            span.set_attribute(RABBITMQ_CLUSTER_NAME, cluster_name)
 
 
 # pylint:disable=abstract-method

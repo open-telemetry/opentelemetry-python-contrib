@@ -1,1 +1,1 @@
-`opentelemetry-instrumentation-pika`: add `rabbitmq.vhost.name` and `rabbitmq.cluster.name` span attributes
+`opentelemetry-instrumentation-pika`: add opt-in `rabbitmq.vhost.name` and `rabbitmq.cluster.name` span attributes, gated behind `OTEL_PYTHON_PIKA_CAPTURE_VHOST_NAME` and `OTEL_PYTHON_PIKA_CAPTURE_CLUSTER_NAME`

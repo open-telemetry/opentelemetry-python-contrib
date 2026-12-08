@@ -12,6 +12,10 @@ from pika.channel import Channel
 from pika.spec import Basic, BasicProperties
 
 from opentelemetry.instrumentation.pika import utils
+from opentelemetry.instrumentation.pika.utils import (
+    OTEL_PYTHON_PIKA_CAPTURE_CLUSTER_NAME,
+    OTEL_PYTHON_PIKA_CAPTURE_VHOST_NAME,
+)
 from opentelemetry.semconv._incubating.attributes.net_attributes import (
     NET_PEER_NAME,
     NET_PEER_PORT,
@@ -85,8 +89,7 @@ class TestUtils(TestCase):
         span_name = utils._generate_span_name(task_name, operation)
         self.assertEqual(span_name, f"{task_name} {operation.value}")
 
-    @staticmethod
-    def test_enrich_span_basic_values() -> None:
+    def test_enrich_span_basic_values(self) -> None:
         channel = mock.MagicMock()
         properties = mock.MagicMock()
         task_destination = "test.test"
@@ -111,27 +114,56 @@ class TestUtils(TestCase):
                     NET_PEER_PORT,
                     channel.connection.params.port,
                 ),
-                mock.call(
-                    utils.RABBITMQ_VHOST_NAME,
-                    channel.connection.params.virtual_host,
-                ),
+            ],
+        )
+        called_attribute_names = [call.args[0] for call in span.set_attribute.call_args_list]
+        self.assertNotIn(utils.RABBITMQ_VHOST_NAME, called_attribute_names)
+        self.assertNotIn(utils.RABBITMQ_CLUSTER_NAME, called_attribute_names)
+
+    @mock.patch.dict("os.environ", {OTEL_PYTHON_PIKA_CAPTURE_VHOST_NAME: "true"})
+    def test_enrich_span_capture_vhost_name_enabled(self) -> None:
+        channel = mock.MagicMock()
+        span = mock.MagicMock(spec=Span)
+        utils._enrich_span(span, channel, mock.MagicMock(), "test.test")
+        span.set_attribute.assert_has_calls(
+            any_order=True,
+            calls=[mock.call(utils.RABBITMQ_VHOST_NAME, channel.connection.params.virtual_host)],
+        )
+        called_attribute_names = [call.args[0] for call in span.set_attribute.call_args_list]
+        self.assertNotIn(utils.RABBITMQ_CLUSTER_NAME, called_attribute_names)
+
+    @mock.patch.dict("os.environ", {OTEL_PYTHON_PIKA_CAPTURE_CLUSTER_NAME: "true"})
+    def test_enrich_span_capture_cluster_name_enabled(self) -> None:
+        channel = mock.MagicMock()
+        span = mock.MagicMock(spec=Span)
+        utils._enrich_span(span, channel, mock.MagicMock(), "test.test")
+        span.set_attribute.assert_has_calls(
+            any_order=True,
+            calls=[
                 mock.call(
                     utils.RABBITMQ_CLUSTER_NAME,
                     channel.connection.server_properties.get("cluster_name"),
-                ),
+                )
             ],
         )
+        called_attribute_names = [call.args[0] for call in span.set_attribute.call_args_list]
+        self.assertNotIn(utils.RABBITMQ_VHOST_NAME, called_attribute_names)
 
     @staticmethod
+    @mock.patch.dict(
+        "os.environ",
+        {
+            OTEL_PYTHON_PIKA_CAPTURE_VHOST_NAME: "true",
+            OTEL_PYTHON_PIKA_CAPTURE_CLUSTER_NAME: "true",
+        },
+    )
     def test_enrich_span_skips_empty_vhost_and_cluster_name() -> None:
         channel = mock.MagicMock()
         channel.connection.params.virtual_host = ""
         channel.connection.server_properties = {}
         span = mock.MagicMock(spec=Span)
         utils._enrich_span(span, channel, mock.MagicMock(), "test.test")
-        called_attribute_names = [
-            call.args[0] for call in span.set_attribute.call_args_list
-        ]
+        called_attribute_names = [call.args[0] for call in span.set_attribute.call_args_list]
         assert utils.RABBITMQ_VHOST_NAME not in called_attribute_names
         assert utils.RABBITMQ_CLUSTER_NAME not in called_attribute_names
 
@@ -161,6 +193,13 @@ class TestUtils(TestCase):
         )
 
     @staticmethod
+    @mock.patch.dict(
+        "os.environ",
+        {
+            OTEL_PYTHON_PIKA_CAPTURE_VHOST_NAME: "true",
+            OTEL_PYTHON_PIKA_CAPTURE_CLUSTER_NAME: "true",
+        },
+    )
     def test_enrich_span_unique_connection() -> None:
         channel = mock.MagicMock()
         properties = mock.MagicMock()
