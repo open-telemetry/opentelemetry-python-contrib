@@ -5,7 +5,9 @@
 from types import SimpleNamespace
 from unittest import TestCase, mock
 
+from kafka.cluster import ClusterMetadata
 from kafka.producer.future import FutureProduceResult, FutureRecordMetadata
+from kafka.protocol.metadata import MetadataResponse
 
 from opentelemetry.instrumentation.kafka.utils import (
     KafkaPropertiesExtractor,
@@ -15,7 +17,6 @@ from opentelemetry.instrumentation.kafka.utils import (
     _get_span_name,
     _kafka_getter,
     _kafka_setter,
-    _patch_cluster_id_capture,
     _wrap_next,
     _wrap_send,
 )
@@ -273,34 +274,6 @@ class TestUtils(TestCase):
 
                 self.assertNotIn(messaging_attributes.MESSAGING_KAFKA_CLUSTER_ID, attributes)
 
-    def test_patch_cluster_id_capture_ignores_response_without_cluster_id(
-        self,
-    ) -> None:
-        """A v0/v1 MetadataResponse has no cluster id; leave the attribute alone.
-
-        kafka-python 2.0.x caps its metadata request at v1, so the hook must
-        not invent a value or crash when the field is simply absent.
-        """
-
-        class FakeCluster:
-            def update_metadata(self, metadata) -> None:
-                pass
-
-        class ResponseWithoutClusterId:
-            """Mirrors MetadataResponse_v0/v1: brokers and topics only."""
-
-            brokers = ()
-            topics = ()
-
-        instance = mock.MagicMock()
-        instance._metadata = FakeCluster()
-
-        _patch_cluster_id_capture(instance)
-        instance._metadata.update_metadata(ResponseWithoutClusterId())
-
-        self.assertIsNone(getattr(instance._metadata, "cluster_id", None))
-        self.assertIsNone(_extract_cluster_id(instance))
-
     def test_extract_cluster_id_from_producer_metadata(self) -> None:
         producer = mock.MagicMock()
         producer._metadata.cluster_id = "test-cluster-id"
@@ -315,31 +288,33 @@ class TestUtils(TestCase):
         instance = mock.MagicMock(spec=[])
         self.assertIsNone(_extract_cluster_id(instance))
 
-    def test_patch_cluster_id_capture_captures_and_is_idempotent(
-        self,
-    ) -> None:
-        class FakeCluster:
-            def __init__(self) -> None:
-                self.update_calls = 0
+    def test_extract_cluster_id_reads_what_the_client_resolved(self) -> None:
+        """The id comes from the client's own metadata, with no broker call.
 
-            def update_metadata(self, metadata) -> None:
-                self.update_calls += 1
+        Exercises the real ``ClusterMetadata`` rather than a fake, so this
+        fails if kafka-python stops persisting ``cluster_id`` or the attribute
+        is read from the wrong place. A v0/v1 response carries no cluster id,
+        which is the 2.0.x case, and must leave the attribute absent.
+        """
+        brokers = [(0, "broker1", 9092, None)]
 
-        class FakeMetadataResponse:
-            cluster_id = "test-cluster-id"
+        cluster = ClusterMetadata()
+        cluster.update_metadata(MetadataResponse[2](brokers, "real-cluster-id", 0, []))
+        producer = mock.MagicMock(spec=["_metadata"])
+        producer._metadata = cluster
+        if hasattr(cluster, "cluster_id"):
+            self.assertEqual(_extract_cluster_id(producer), "real-cluster-id")
+        else:
+            # kafka-python 2.0.x does not persist cluster_id at all, so the
+            # attribute is absent rather than wrong. Documented in
+            # _extract_cluster_id.
+            self.assertIsNone(_extract_cluster_id(producer))
 
-        cluster = FakeCluster()
-        instance = mock.MagicMock()
-        instance._metadata = cluster
-
-        _patch_cluster_id_capture(instance)
-        # Second call must not double-wrap update_metadata.
-        _patch_cluster_id_capture(instance)
-
-        cluster.update_metadata(FakeMetadataResponse())
-
-        self.assertEqual(cluster.update_calls, 1)
-        self.assertEqual(_extract_cluster_id(instance), "test-cluster-id")
+        older = ClusterMetadata()
+        older.update_metadata(MetadataResponse[1](brokers, 0, []))
+        consumer = mock.MagicMock(spec=["_client"])
+        consumer._client.cluster = older
+        self.assertIsNone(_extract_cluster_id(consumer))
 
 
 @mock.patch(

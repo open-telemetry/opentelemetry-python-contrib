@@ -91,7 +91,6 @@ from opentelemetry import trace
 from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
 from opentelemetry.instrumentation.kafka.package import _instruments
 from opentelemetry.instrumentation.kafka.utils import (
-    _patch_cluster_id_capture,
     _wrap_next,
     _wrap_send,
 )
@@ -129,11 +128,9 @@ class KafkaInstrumentor(BaseInstrumentor):
 
         def _wrap_producer_init(func, instance, args, kwargs):
             func(*args, **kwargs)
-            _patch_cluster_id_capture(instance)
 
         def _wrap_consumer_init(func, instance, args, kwargs):
             func(*args, **kwargs)
-            _patch_cluster_id_capture(instance)
 
         wrap_function_wrapper(kafka.KafkaProducer, "__init__", _wrap_producer_init)
         wrap_function_wrapper(kafka.KafkaConsumer, "__init__", _wrap_consumer_init)

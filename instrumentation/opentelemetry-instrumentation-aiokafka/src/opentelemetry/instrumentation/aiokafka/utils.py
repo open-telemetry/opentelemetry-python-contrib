@@ -87,6 +87,13 @@ def _extract_cluster_id_from_client(
 
 _CLUSTER_ID_FAILURE_BACKOFF_SECS = 300  # 5 minutes
 
+
+def _remember(client: aiokafka.AIOKafkaClient, name: str, value: object) -> None:
+    # setattr, because the cache lives on the client and the type does not
+    # declare these private attributes.
+    setattr(client, name, value)
+
+
 # Only a v2+ MetadataResponse carries a cluster id.
 _MIN_CLUSTER_ID_METADATA_VERSION = 2
 
@@ -117,8 +124,12 @@ def _build_metadata_request() -> Any | None:
     if request_api is None:
         return None
     if isinstance(request_api, list):
-        # Highest available version, so the response includes a cluster id.
-        for request_class in reversed(cast("list[Any]", request_api)):
+        # Lowest version that still carries a cluster id. Before 0.13 the
+        # connection writes the struct without negotiating a version, so a
+        # request newer than the broker gets an off-schema reply and the
+        # connection -- shared with the application -- is closed as out of
+        # sync. v2 needs only Kafka 0.10; v5 would need 1.0.
+        for request_class in cast("list[Any]", request_api):
             if getattr(request_class, "API_VERSION", -1) >= _MIN_CLUSTER_ID_METADATA_VERSION:
                 return request_class(topics=[])
         return None
@@ -141,7 +152,7 @@ async def _fetch_and_cache_cluster_id(
 
     # Stamped before the first await so every exit honours the backoff, including
     # the no-node path below. Cleared again only once an id actually arrives.
-    client._otel_cluster_id_failure_time = time.monotonic()  # type: ignore[attr-defined]
+    _remember(client, "_otel_cluster_id_failure_time", time.monotonic())
 
     try:
         node_id: int | None = cast(int | None, client.get_random_node())
@@ -153,8 +164,8 @@ async def _fetch_and_cache_cluster_id(
         response: object = await cast(Any, client).send(node_id, request)
         cluster_id: str = getattr(response, "cluster_id", "") or ""
         if cluster_id:
-            client._otel_cluster_id = cluster_id  # type: ignore[attr-defined]
-            client._otel_cluster_id_failure_time = None  # type: ignore[attr-defined]
+            _remember(client, "_otel_cluster_id", cluster_id)
+            _remember(client, "_otel_cluster_id_failure_time", None)
     except Exception:  # pylint: disable=broad-except
         pass
 

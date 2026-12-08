@@ -411,8 +411,12 @@ class TestUtils(IsolatedAsyncioTestCase):  # pylint: disable=too-many-public-met
 
         self.assertEqual(client._otel_cluster_id, "legacy-cluster-id")
         self.assertEqual(len(sent), 1)
-        # Only v2+ responses carry a cluster id, so an older version is useless.
-        self.assertGreaterEqual(sent[0].API_VERSION, 2)
+        # The lowest version that carries a cluster id, not the highest: before
+        # 0.13 the connection sends the struct without negotiating, so asking
+        # for a version the broker predates makes it answer off-schema and the
+        # connection -- the application's own -- is closed as out of sync. v2
+        # needs only Kafka 0.10, v5 needs 1.0.
+        self.assertEqual(sent[0].API_VERSION, 2)
 
     async def test_fetch_and_cache_cluster_id_skips_if_already_cached(
         self,

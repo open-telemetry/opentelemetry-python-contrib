@@ -30,36 +30,13 @@ def _get_cluster_metadata(instance):
     return getattr(getattr(instance, "_client", None), "cluster", None)
 
 
-def _patch_cluster_id_capture(instance) -> None:
-    """Capture the cluster id from the client's own metadata responses.
-
-    Reads from the client's already-resolved metadata; opens no extra broker
-    connection. ``ClusterMetadata`` only persists ``cluster_id`` from 2.1
-    onwards, so wrap ``update_metadata`` to store it from the
-    ``MetadataResponse``. Guarded so each client's metadata object is patched
-    at most once.
-
-    Only ``MetadataResponse`` v2+ carries a ``cluster_id``. 2.0.x caps its
-    request at v1, so the attribute is unavailable there and the span is left
-    without it; 2.1+ requests a new enough version.
-    """
-    cluster = _get_cluster_metadata(instance)
-    if cluster is None or getattr(cluster, "_otel_cluster_id_patched", False):
-        return
-    original_update = cluster.update_metadata
-
-    def _patched_update(metadata):
-        result = original_update(metadata)
-        cluster_id = getattr(metadata, "cluster_id", None)
-        if cluster_id:
-            cluster.cluster_id = cluster_id
-        return result
-
-    cluster.update_metadata = _patched_update
-    cluster._otel_cluster_id_patched = True
-
-
 def _extract_cluster_id(instance) -> str | None:
+    """Read the cluster id the client already resolved; no broker call.
+
+    ``ClusterMetadata`` persists ``cluster_id`` from kafka-python 2.1 onwards.
+    2.0.x caps its own metadata request at v1 and only v2+ responses carry the
+    field, so the attribute is simply absent there.
+    """
     cluster_id = getattr(_get_cluster_metadata(instance), "cluster_id", None)
     return cluster_id if cluster_id else None
 
@@ -167,7 +144,6 @@ def _wrap_send(tracer: Tracer, produce_hook: ProduceHookT) -> Callable:
         topic = KafkaPropertiesExtractor.extract_send_topic(args, kwargs)
         bootstrap_servers = KafkaPropertiesExtractor.extract_bootstrap_servers(instance)
         span_name = _get_span_name("send", topic)
-        _patch_cluster_id_capture(instance)
         attributes = _get_attributes(bootstrap_servers, topic, cluster_id=_extract_cluster_id(instance))
         with tracer.start_as_current_span(span_name, kind=trace.SpanKind.PRODUCER, attributes=attributes) as span:
             propagate.inject(
@@ -228,7 +204,6 @@ def _wrap_next(
 
         if record:
             bootstrap_servers = KafkaPropertiesExtractor.extract_bootstrap_servers(instance)
-            _patch_cluster_id_capture(instance)
 
             extracted_context = propagate.extract(record.headers, getter=_kafka_getter)
             _create_consumer_span(
