@@ -11,21 +11,51 @@ import threading
 import time
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any, Literal
+from urllib.error import HTTPError
 
-from http_contract import create_mock_server, drive, request
+from http_contract import REQUESTS, USER_PATH, create_mock_server, drive, request
 
+from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
+from opentelemetry.semconv.attributes.http_attributes import (
+    HTTP_REQUEST_METHOD,
+    HTTP_RESPONSE_STATUS_CODE,
+    HTTP_ROUTE,
+)
+from opentelemetry.semconv.attributes.url_attributes import URL_FULL, URL_PATH, URL_QUERY
 from opentelemetry.semconv.metrics import MetricInstruments
 from opentelemetry.semconv.metrics.http_metrics import (
     HTTP_CLIENT_REQUEST_DURATION,
     HTTP_SERVER_REQUEST_DURATION,
 )
+from opentelemetry.test.weaver_live_check import LiveCheckReport
 
 METRIC_EXPORT_INTERVAL_MILLIS = 1000
 METRIC_EXPORT_INTERVAL_SECONDS = METRIC_EXPORT_INTERVAL_MILLIS / 1000
 METRIC_EXPORT_GRACE_SECONDS = 0.2
+SPAN_EXPORT_INTERVAL_MILLIS = 100
 STARTUP_TIMEOUT_SECONDS = 5
 
 _TESTS_PATH = Path(__file__).resolve().parent
+
+_USER_ROUTE_TEMPLATES = {
+    "aiohttp-server": "/users/{user_id}",
+    "django": "users/<str:user_id>",
+    "falcon": "/users/{user_id}",
+    "fastapi": "/users/{user_id}",
+    "flask": "/users/<user_id>",
+    "pyramid": "/users/{user_id}",
+    "starlette": "/users/{user_id}",
+}
+
+# These instrumentations emit private span attributes outside the Weaver registry.
+_PRIVATE_SPAN_ATTRIBUTES = {
+    "asgi": "asgi.event.type",
+    "falcon": "falcon.resource",
+    "fastapi": "asgi.event.type",
+    "starlette": "asgi.event.type",
+    "tornado": "tornado.handler",
+}
 
 _INSTRUMENTATIONS = {
     "aiohttp-client",
@@ -58,6 +88,8 @@ def _telemetry_environment(otlp_endpoint: str, instrumentation: str) -> dict[str
         "OTEL_PYTHON_DISABLED_INSTRUMENTATIONS": ",".join(["system_metrics", *disabled]),
         "OTEL_SEMCONV_STABILITY_OPT_IN": "http",
         "OTEL_METRIC_EXPORT_INTERVAL": str(METRIC_EXPORT_INTERVAL_MILLIS),
+        # Export spans during the server's wait for the next metric collection.
+        "OTEL_BSP_SCHEDULE_DELAY": str(SPAN_EXPORT_INTERVAL_MILLIS),
         "PYTHONPATH": python_path,
     }
     if instrumentation == "django":
@@ -142,15 +174,79 @@ def exercise_server(port: int) -> None:
     drive(base_url)
 
 
-def assert_weaver_report(report: dict, signal: str, instrumentation: str) -> None:
-    assert [violation for violation in report.violations if not _is_known_violation(violation, instrumentation)] == []
+def assert_http_weaver_report(
+    report: LiveCheckReport,
+    kind: Literal["server", "client"],
+    instrumentation: str,
+    port: int,
+) -> None:
+    unexpected = [violation for violation in report.violations if not _is_known_violation(violation, instrumentation)]
+    assert not unexpected, unexpected
     seen_metrics = report["statistics"]["seen_registry_metrics"]
-    duration_metric = HTTP_SERVER_REQUEST_DURATION if signal == "server" else HTTP_CLIENT_REQUEST_DURATION
+    duration_metric = HTTP_SERVER_REQUEST_DURATION if kind == "server" else HTTP_CLIENT_REQUEST_DURATION
     assert seen_metrics.get(duration_metric, 0) > 0
-    if signal == "server":
+    if kind == "server":
         assert seen_metrics.get(MetricInstruments.HTTP_SERVER_ACTIVE_REQUESTS, 0) > 0
-    seen_attributes = report["statistics"]["seen_registry_attributes"]
-    assert sum(seen_attributes.values()) > 0
+
+    spans = [
+        (sample["span"], _sample_attributes(sample["span"]))
+        for sample in report["samples"]
+        if "span" in sample and sample["span"]["kind"] == kind
+    ]
+    duration_points = [
+        _sample_attributes(point)
+        for sample in report["samples"]
+        if "metric" in sample and sample["metric"]["name"] == duration_metric
+        for point in sample["metric"]["data_points"]
+        if point["count"] > 0
+    ]
+
+    for exchange in REQUESTS:
+        case = f"{instrumentation}: {exchange.method} {exchange.path}"
+        path, _, query = exchange.path.partition("?")
+        if kind == "server":
+            target = {URL_PATH: path, URL_QUERY: query or None}
+        else:
+            target = {URL_FULL: f"http://127.0.0.1:{port}{exchange.path}"}
+        matches = [
+            (span, attributes)
+            for span, attributes in spans
+            if all(attributes.get(key) == value for key, value in target.items())
+        ]
+        assert len(matches) == 1, (
+            f"{case}: expected one {kind} span sample with {target}, found {len(matches)}. "
+            f"Observed targets: {[{key: attrs.get(key) for key in target} for _, attrs in spans]}"
+        )
+        span, attributes = matches[0]
+        assert attributes.get(HTTP_REQUEST_METHOD) == exchange.method, case
+        status = attributes.get(HTTP_RESPONSE_STATUS_CODE)
+        assert type(status) is int and status == exchange.status, (case, status)
+
+        is_error = exchange.status >= (500 if kind == "server" else 400)
+        expected_status = "error" if is_error else "unset"
+        assert span["status"]["code"] == expected_status, (case, span["status"])
+        expected_error = None
+        if is_error:
+            expected_error = HTTPError.__name__ if instrumentation == "urllib" else str(exchange.status)
+        assert attributes.get(ERROR_TYPE) == expected_error, (case, attributes.get(ERROR_TYPE))
+
+        if kind == "server" and path == USER_PATH and instrumentation in _USER_ROUTE_TEMPLATES:
+            assert attributes.get(HTTP_ROUTE) == _USER_ROUTE_TEMPLATES[instrumentation], (
+                case,
+                attributes.get(HTTP_ROUTE),
+            )
+
+        # Duration uses method and status dimensions. Exchanges sharing both can share a data point.
+        assert any(
+            point.get(HTTP_REQUEST_METHOD) == exchange.method
+            and type(point.get(HTTP_RESPONSE_STATUS_CODE)) is int
+            and point[HTTP_RESPONSE_STATUS_CODE] == exchange.status
+            for point in duration_points
+        ), f"{case}: no {duration_metric} point for status {exchange.status}"
+
+
+def _sample_attributes(sample: dict[str, Any]) -> dict[str, Any]:
+    return {entry["name"]: entry["value"] for entry in sample["attributes"]}
 
 
 def _opentelemetry_instrument() -> str:
@@ -188,6 +284,15 @@ def _is_known_violation(violation: dict, instrumentation: str) -> bool:
         return True
 
     context = violation.get("context") or {}
+    attribute_key = context.get("attribute_key")
+    if (
+        violation.get("id") == "missing_attribute"
+        and violation.get("signal_type") == "span"
+        and instrumentation in _PRIVATE_SPAN_ATTRIBUTES
+        and attribute_key == _PRIVATE_SPAN_ATTRIBUTES[instrumentation]
+    ):
+        return True
+
     if instrumentation in {"falcon", "tornado"}:
         return (
             violation.get("id") == "unit_mismatch"
@@ -198,7 +303,6 @@ def _is_known_violation(violation: dict, instrumentation: str) -> bool:
     if instrumentation != "urllib":
         return False
 
-    attribute_key = context.get("attribute_key")
     return (
         violation.get("id") == "required_attribute_not_present"
         and violation.get("signal_type") == "metric"

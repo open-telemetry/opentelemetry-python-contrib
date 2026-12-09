@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from utils import (
     InstrumentedServer,
-    assert_weaver_report,
+    assert_http_weaver_report,
     exercise_server,
     run_instrumented_client,
 )
@@ -106,7 +106,7 @@ def test_http_server(
             exercise_server(server.port)
         report = weaver.end()
 
-    assert_weaver_report(report, "server", instrumentation)
+    assert_http_weaver_report(report, "server", instrumentation, free_tcp_port)
 
 
 @pytest.mark.parametrize(
@@ -128,4 +128,4 @@ def test_http_client(
         )
         report = weaver.end()
 
-    assert_weaver_report(report, "client", instrumentation)
+    assert_http_weaver_report(report, "client", instrumentation, free_tcp_port)
