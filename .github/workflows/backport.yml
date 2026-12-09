@@ -13,7 +13,7 @@ jobs:
   backport:
     permissions:
       contents: write # required for pushing branches
-      pull-requests: write # required for creating and editing pull requests
+      pull-requests: read # required for viewing the PR to backport
     runs-on: ubuntu-latest
     steps:
       - run: |
@@ -63,7 +63,7 @@ jobs:
       - name: Add backport label to PR
         if: steps.create_pr.outputs.pr_url != ''
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.otelbot-token.outputs.token }}
           PR_URL: ${{ steps.create_pr.outputs.pr_url }}
         run: |
           gh pr edit "$PR_URL" --add-label "backport"

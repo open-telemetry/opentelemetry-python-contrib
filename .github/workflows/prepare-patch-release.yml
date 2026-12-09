@@ -12,7 +12,6 @@ jobs:
   prepare-patch-release:
     permissions:
       contents: write # required for pushing branches
-      pull-requests: write # required for creating and editing pull requests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -103,7 +102,7 @@ jobs:
       - name: Add prepare-release label to PR
         if: steps.create_pr.outputs.pr_url != ''
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.otelbot-token.outputs.token }}
           PR_URL: ${{ steps.create_pr.outputs.pr_url }}
         run: |
           gh pr edit "$PR_URL" --add-label "prepare-release"
@@ -144,7 +143,7 @@ jobs:
       - name: Add Skip Changelog label to backport PR
         if: steps.backport_pr.outputs.pr_url != ''
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.otelbot-token.outputs.token }}
           PR_URL: ${{ steps.backport_pr.outputs.pr_url }}
         run: |
           gh pr edit "$PR_URL" --add-label "Skip Changelog"

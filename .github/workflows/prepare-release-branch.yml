@@ -43,7 +43,6 @@ jobs:
     needs: prereqs
     permissions:
       contents: write # required for pushing branches
-      pull-requests: write # required for creating and editing pull requests
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -130,7 +129,7 @@ jobs:
       - name: Add prepare-release label to PR
         if: steps.create_release_branch_pr.outputs.pr_url != ''
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.otelbot-token.outputs.token }}
           PR_URL: ${{ steps.create_release_branch_pr.outputs.pr_url }}
         run: |
           gh pr edit "$PR_URL" --add-label "prepare-release"
@@ -140,7 +139,6 @@ jobs:
     needs: prereqs
     permissions:
       contents: write # required for pushing branches
-      pull-requests: write # required for creating and editing pull requests
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -237,7 +235,7 @@ jobs:
       - name: Add prepare-release label to PR
         if: steps.create_main_pr.outputs.pr_url != ''
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.otelbot-token-main.outputs.token }}
           PR_URL: ${{ steps.create_main_pr.outputs.pr_url }}
         run: |
           gh pr edit "$PR_URL" --add-label "prepare-release" --add-label "Skip Changelog"

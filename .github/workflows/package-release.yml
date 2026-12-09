@@ -150,7 +150,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write # required for creating releases
-      pull-requests: write # required for creating pull requests
     env:
       CHANGELOG: ${{ needs.build.outputs.changelog }}
       PACKAGE_NAME: ${{ needs.build.outputs.package_name }}
