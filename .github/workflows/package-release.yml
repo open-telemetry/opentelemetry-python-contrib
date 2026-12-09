@@ -232,7 +232,7 @@ jobs:
 
       - name: Create pull request against main
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # not using secrets.GITHUB_TOKEN for pr create since pull requests from that token do not run workflows
           PR_TOKEN: ${{ steps.otelbot-token.outputs.token }}
         run: |
@@ -250,7 +250,7 @@ jobs:
           git commit -a -m "$message"
           gh auth setup-git
           git push origin HEAD:$branch
-          GH_TOKEN="${PR_TOKEN}" gh pr create --title "$message" \
+          GITHUB_TOKEN="${PR_TOKEN}" gh pr create --title "$message" \
                        --body "$body" \
                        --head $branch \
                        --base main

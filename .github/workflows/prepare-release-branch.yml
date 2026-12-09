@@ -50,7 +50,7 @@ jobs:
 
       - name: Create release branch
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PRERELEASE_VERSION: ${{ github.event.inputs.prerelease_version }}
         run: |
           if [[ -z $PRERELEASE_VERSION ]]; then
@@ -110,7 +110,7 @@ jobs:
       - name: Create pull request against the release branch
         id: create_release_branch_pr
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # not using secrets.GITHUB_TOKEN for pr create since pull requests from that token do not run workflows
           PR_TOKEN: ${{ steps.otelbot-token.outputs.token }}
         run: |
@@ -120,7 +120,7 @@ jobs:
           git commit -a -m "$message"
           gh auth setup-git
           git push origin HEAD:$branch
-          pr_url=$(GH_TOKEN="${PR_TOKEN}" gh pr create --title "[$RELEASE_BRANCH_NAME] $message" \
+          pr_url=$(GITHUB_TOKEN="${PR_TOKEN}" gh pr create --title "[$RELEASE_BRANCH_NAME] $message" \
                        --body "$message." \
                        --head $branch \
                        --base $RELEASE_BRANCH_NAME)
@@ -215,7 +215,7 @@ jobs:
       - name: Create pull request against main
         id: create_main_pr
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # not using secrets.GITHUB_TOKEN for pr create since pull requests from that token do not run workflows
           PR_TOKEN: ${{ steps.otelbot-token-main.outputs.token }}
         run: |
@@ -226,7 +226,7 @@ jobs:
           git commit -a -m "$message"
           gh auth setup-git
           git push origin HEAD:$branch
-          pr_url=$(GH_TOKEN="${PR_TOKEN}" gh pr create --title "$message" \
+          pr_url=$(GITHUB_TOKEN="${PR_TOKEN}" gh pr create --title "$message" \
                        --body "$body" \
                        --head $branch \
                        --base main)
