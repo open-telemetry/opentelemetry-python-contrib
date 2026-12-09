@@ -14,6 +14,7 @@ from typing import NamedTuple
 CONTENT_TYPE = "application/json"
 REQUEST_TIMEOUT_SECONDS = 10
 USER_AGENT = "otel-http-conformance/1"
+USER_PATH = "/users/123"
 
 
 class Exchange(NamedTuple):
@@ -29,14 +30,14 @@ EXCHANGES: Sequence[Exchange] = (
     Exchange("GET", "/health", None, 200, '{"ok": true}', True),
     Exchange(
         "GET",
-        "/users/123",
+        USER_PATH,
         None,
         200,
         '{"id": 123, "name": "Alice"}',
     ),
     Exchange(
         "GET",
-        "/users/123?fields=name&verbose=true",
+        f"{USER_PATH}?fields=name&verbose=true",
         None,
         200,
         '{"id": 123, "name": "Alice"}',
