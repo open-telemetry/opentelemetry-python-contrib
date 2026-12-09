@@ -293,18 +293,5 @@ def _is_known_violation(violation: dict, instrumentation: str) -> bool:
     ):
         return True
 
-    if instrumentation in {"falcon", "tornado"}:
-        return (
-            violation.get("id") == "unit_mismatch"
-            and violation.get("signal_name") == MetricInstruments.HTTP_SERVER_ACTIVE_REQUESTS
-            and context.get("unit") == "requests"
-        )
-
-    if instrumentation != "urllib":
-        return False
-
-    return (
-        violation.get("id") == "required_attribute_not_present"
-        and violation.get("signal_type") == "metric"
-        and attribute_key in {"server.address", "server.port"}
-    ) or (violation.get("id") in {"deprecated", "type_mismatch"} and attribute_key == "exception.escaped")
+    # it's deprecated but we send it as str when it should be a bool
+    return violation.get("id") in {"deprecated", "type_mismatch"} and attribute_key == "exception.escaped"
