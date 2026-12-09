@@ -308,9 +308,32 @@ chunks from the response object instead of reading the hook's stream directly:
         response = client.get("https://example.com")
         response.read()
 
-For request payloads, prefer logging or redacting the body before it is passed
-to HTTPX. Avoid recording secrets, credentials, or personally identifiable
-information in span attributes or logs.
+To log request payloads, read the ``request_hook`` stream only when it is an
+``httpx.ByteStream``, which is the case for requests sent with ``content=``,
+``data=``, or ``json=``. ByteStream can be iterated again, so HTTPX still sends
+the body. Streaming uploads are generators and are consumed by reading them, so
+do not read those in the hook.
+
+.. code-block:: python
+
+    def request_hook(span, request):
+        method, url, headers, stream, extensions = request
+        if isinstance(stream, httpx.ByteStream):
+            body = b"".join(stream)
+            # Redact or truncate the body before logging it.
+            print("request body:", body)
+
+    telemetry_transport = SyncOpenTelemetryTransport(
+        transport,
+        request_hook=request_hook,
+        response_hook=response_hook,
+    )
+
+    with httpx.Client(transport=telemetry_transport) as client:
+        client.post("https://example.com", json={"name": "value"})
+
+Avoid recording secrets, credentials, or personally identifiable information in
+span attributes or logs.
 
 
 References
