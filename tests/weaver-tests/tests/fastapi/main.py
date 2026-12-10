@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import FastAPI, Request, Response
-from http_contract import CONTENT_TYPE, respond
+from http_contract import CONTENT_TYPE, SERVER_ERROR_PATH, respond
 
 
 async def answer(request: Request) -> Response:
@@ -16,4 +16,4 @@ app = FastAPI()
 app.add_api_route("/health", answer, methods=["GET"])
 app.add_api_route("/users/{user_id}", answer, methods=["GET"])
 app.add_api_route("/items", answer, methods=["POST"])
-app.add_api_route("/status/{code}", answer, methods=["GET"])
+app.add_api_route(SERVER_ERROR_PATH, answer, methods=["GET"])

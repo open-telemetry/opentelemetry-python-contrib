@@ -6,7 +6,7 @@ from __future__ import annotations
 import sys
 
 from aiohttp import web
-from http_contract import CONTENT_TYPE, respond
+from http_contract import CONTENT_TYPE, SERVER_ERROR_PATH, respond
 
 
 async def answer(request: web.Request) -> web.Response:
@@ -19,7 +19,7 @@ app = web.Application()
 app.router.add_get("/health", answer)
 app.router.add_get("/users/{user_id}", answer)
 app.router.add_post("/items", answer)
-app.router.add_get("/status/{code}", answer)
+app.router.add_get(SERVER_ERROR_PATH, answer)
 
 if __name__ == "__main__":
     web.run_app(app, host="127.0.0.1", port=int(sys.argv[1]))

@@ -8,7 +8,7 @@ import signal
 import sys
 
 import tornado.web
-from http_contract import CONTENT_TYPE, respond
+from http_contract import CONTENT_TYPE, SERVER_ERROR_PATH, respond
 
 
 class BaseHandler(tornado.web.RequestHandler):
@@ -37,8 +37,7 @@ class ItemsHandler(BaseHandler):
 
 
 class StatusHandler(BaseHandler):
-    def get(self, code: str) -> None:
-        del code
+    def get(self) -> None:
         self._answer()
 
 
@@ -47,7 +46,7 @@ app = tornado.web.Application(
         (r"/health", HealthHandler),
         (r"/users/([^/]+)", UserHandler),
         (r"/items", ItemsHandler),
-        (r"/status/([^/]+)", StatusHandler),
+        (SERVER_ERROR_PATH, StatusHandler),
     ]
 )
 

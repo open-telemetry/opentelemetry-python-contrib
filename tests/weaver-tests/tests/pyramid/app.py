@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from http_contract import CONTENT_TYPE, respond
+from http_contract import CONTENT_TYPE, SERVER_ERROR_PATH, respond
 from pyramid.config import Configurator
 from pyramid.request import Request
 from pyramid.response import Response
@@ -19,7 +19,7 @@ config = Configurator()
 config.add_route("health", "/health")
 config.add_route("user", "/users/{user_id}")
 config.add_route("items", "/items")
-config.add_route("status", "/status/{code}")
+config.add_route("status", SERVER_ERROR_PATH)
 config.add_view(answer, route_name="health", request_method="GET")
 config.add_view(answer, route_name="user", request_method="GET")
 config.add_view(answer, route_name="items", request_method="POST")

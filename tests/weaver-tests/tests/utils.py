@@ -16,7 +16,7 @@ from types import TracebackType
 from typing import Any, Literal
 from urllib.error import HTTPError
 
-from http_contract import REQUESTS, USER_PATH, create_mock_server, drive, request
+from http_contract import NOT_FOUND_PATH, REQUESTS, USER_PATH, create_mock_server, drive, request
 
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.semconv.attributes.http_attributes import (
@@ -46,6 +46,9 @@ _USER_ROUTE_TEMPLATES = {
     "pyramid": "/users/{user_id}",
     "starlette": "/users/{user_id}",
 }
+
+# These instrumentations still fall back to the request path on an unmatched route.
+_UNMATCHED_PATH_SPAN_NAMES = {"asgi", "flask", "pyramid", "wsgi"}
 
 # These instrumentations emit private span attributes outside the Weaver registry.
 _PRIVATE_SPAN_ATTRIBUTES = {
@@ -248,12 +251,21 @@ def assert_http_weaver_report(
             )
 
         # Duration uses method and status dimensions. Exchanges sharing both can share a data point.
-        assert any(
-            point.get(HTTP_REQUEST_METHOD) == exchange.method
+        matching_points = [
+            point
+            for point in duration_points
+            if point.get(HTTP_REQUEST_METHOD) == exchange.method
             and type(point.get(HTTP_RESPONSE_STATUS_CODE)) is int
             and point[HTTP_RESPONSE_STATUS_CODE] == exchange.status
-            for point in duration_points
-        ), f"{case}: no {duration_metric} point for status {exchange.status}"
+        ]
+        assert matching_points, f"{case}: no {duration_metric} point for status {exchange.status}"
+        if kind == "server" and path == NOT_FOUND_PATH:
+            assert HTTP_ROUTE not in attributes, (case, attributes[HTTP_ROUTE])
+            assert all(HTTP_ROUTE not in point for point in matching_points), (case, matching_points)
+            expected_names = {exchange.method}
+            if instrumentation in _UNMATCHED_PATH_SPAN_NAMES:
+                expected_names.add(f"{exchange.method} {path}")
+            assert span["name"] in expected_names, (case, span["name"])
 
 
 def _sample_attributes(sample: dict[str, Any]) -> dict[str, Any]:

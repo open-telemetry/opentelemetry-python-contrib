@@ -15,6 +15,8 @@ CONTENT_TYPE = "application/json"
 REQUEST_TIMEOUT_SECONDS = 10
 USER_AGENT = "otel-http-conformance/1"
 USER_PATH = "/users/123"
+NOT_FOUND_PATH = "/not-found"
+SERVER_ERROR_PATH = "/status/500"
 
 
 class Exchange(NamedTuple):
@@ -22,7 +24,7 @@ class Exchange(NamedTuple):
     path: str
     body: str | None
     status: int
-    response_body: str
+    response_body: str | None
     readiness: bool = False
 
 
@@ -51,14 +53,14 @@ EXCHANGES: Sequence[Exchange] = (
     ),
     Exchange(
         "GET",
-        "/status/404",
+        NOT_FOUND_PATH,
         None,
         404,
-        '{"message": "status 404"}',
+        None,  # The response body comes from the framework's default 404 handler.
     ),
     Exchange(
         "GET",
-        "/status/500",
+        SERVER_ERROR_PATH,
         None,
         500,
         '{"message": "status 500"}',
@@ -84,7 +86,7 @@ def respond(method: str, path: str, body: str | None = None) -> tuple[int, str]:
         ),
         None,
     )
-    if exchange is None:
+    if exchange is None or exchange.response_body is None:
         return 404, '{"message": "no such route"}'
     return exchange.status, exchange.response_body.replace("${requestBody}", body or "{}")
 
@@ -130,8 +132,10 @@ async def drive_async(
 
 
 def verify(exchange: Exchange, status: int, payload: str) -> None:
-    expected = exchange.response_body.replace("${requestBody}", exchange.body or "{}")
     assert status == exchange.status
+    if exchange.response_body is None:
+        return
+    expected = exchange.response_body.replace("${requestBody}", exchange.body or "{}")
     assert json.loads(payload) == json.loads(expected)
 
 

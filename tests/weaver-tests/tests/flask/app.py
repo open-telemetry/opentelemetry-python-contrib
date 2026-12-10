@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from flask import Flask, Response, request
-from http_contract import CONTENT_TYPE, respond
+from http_contract import CONTENT_TYPE, SERVER_ERROR_PATH, respond
 
 
 def create_app() -> Flask:
@@ -12,7 +12,7 @@ def create_app() -> Flask:
     application.add_url_rule("/health", view_func=_answer, endpoint="health")
     application.add_url_rule("/users/<user_id>", view_func=_answer, endpoint="user")
     application.add_url_rule("/items", view_func=_answer, endpoint="items", methods=["POST"])
-    application.add_url_rule("/status/<code>", view_func=_answer, endpoint="status")
+    application.add_url_rule(SERVER_ERROR_PATH, view_func=_answer, endpoint="status")
     return application
 
 

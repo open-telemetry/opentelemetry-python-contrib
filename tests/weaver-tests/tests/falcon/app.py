@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import falcon
-from http_contract import CONTENT_TYPE, respond
+from http_contract import CONTENT_TYPE, SERVER_ERROR_PATH, respond
 
 
 class Resource:
@@ -30,4 +30,4 @@ resource = Resource()
 app.add_route("/health", resource)
 app.add_route("/users/{user_id}", resource)
 app.add_route("/items", resource)
-app.add_route("/status/{code}", resource)
+app.add_route(SERVER_ERROR_PATH, resource)

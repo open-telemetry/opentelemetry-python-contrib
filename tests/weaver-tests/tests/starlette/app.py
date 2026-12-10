@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from http_contract import CONTENT_TYPE, respond
+from http_contract import CONTENT_TYPE, SERVER_ERROR_PATH, respond
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import Response
@@ -21,6 +21,6 @@ app = Starlette(
         Route("/health", answer, methods=["GET"]),
         Route("/users/{user_id}", answer, methods=["GET"]),
         Route("/items", answer, methods=["POST"]),
-        Route("/status/{code}", answer, methods=["GET"]),
+        Route(SERVER_ERROR_PATH, answer, methods=["GET"]),
     ]
 )
