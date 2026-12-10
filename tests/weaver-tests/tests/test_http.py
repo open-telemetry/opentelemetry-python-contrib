@@ -17,6 +17,7 @@ from utils import (
 from opentelemetry.test.weaver_live_check import WeaverLiveCheck
 
 TESTS_PATH = Path(__file__).resolve().parent
+SEMCONV_SCHEMA_VERSION = "1.44.0"
 
 SERVER_APPLICATIONS = (
     pytest.param(
@@ -123,7 +124,7 @@ def test_http_server(
     command: tuple[str, ...],
     free_tcp_port: int,
 ) -> None:
-    with WeaverLiveCheck() as weaver:
+    with WeaverLiveCheck(schema_version=SEMCONV_SCHEMA_VERSION) as weaver:
         with InstrumentedServer(
             otlp_endpoint=weaver.otlp_endpoint,
             instrumentation=instrumentation,
@@ -146,7 +147,7 @@ def test_http_client(
     instrumentation: str,
     free_tcp_port: int,
 ) -> None:
-    with WeaverLiveCheck() as weaver:
+    with WeaverLiveCheck(schema_version=SEMCONV_SCHEMA_VERSION) as weaver:
         run_instrumented_client(
             otlp_endpoint=weaver.otlp_endpoint,
             instrumentation=instrumentation,
