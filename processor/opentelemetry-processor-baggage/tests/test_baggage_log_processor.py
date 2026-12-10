@@ -55,6 +55,9 @@ class BaggageLogProcessorTest(unittest.TestCase):
     def test_check_the_baggage(self):
         self.assertIsInstance(BaggageLogProcessor(ALLOW_ALL_BAGGAGE_KEYS), LogRecordProcessor)
 
+    def test_logger_provider_shutdown(self) -> None:
+        self.logger_provider.shutdown()
+
     def test_baggage_added_to_log_record(self):
         token = attach(set_baggage("queen", "bee"))
         self.logger.emit(None)

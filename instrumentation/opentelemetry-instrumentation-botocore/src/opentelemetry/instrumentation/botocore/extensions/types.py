@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from opentelemetry._logs import Logger
+from opentelemetry.logs import Logger
 from opentelemetry.metrics import Instrument, Meter
 from opentelemetry.trace import SpanKind
 from opentelemetry.trace.span import Span

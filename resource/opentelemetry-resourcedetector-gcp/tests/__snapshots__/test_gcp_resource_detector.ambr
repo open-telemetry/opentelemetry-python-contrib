@@ -5,6 +5,7 @@
     'cloud.platform': 'gcp_cloud_functions',
     'cloud.provider': 'gcp',
     'cloud.region': 'us-east4',
+    'cloud.resource_id': '//cloudfunctions.googleapis.com/projects/fakeProject/locations/us-east4/functions/fake-service',
     'faas.instance': '0087244a',
     'faas.name': 'fake-service',
     'faas.version': 'fake-revision',
@@ -16,9 +17,46 @@
     'cloud.platform': 'gcp_cloud_run',
     'cloud.provider': 'gcp',
     'cloud.region': 'us-east4',
+    'cloud.resource_id': '//run.googleapis.com/projects/fakeProject/locations/us-east4/services/fake-service',
     'faas.instance': '0087244a',
     'faas.name': 'fake-service',
     'faas.version': 'fake-revision',
+  })
+# ---
+# name: test_detects_cloud_run_instance
+  dict({
+    'cloud.account.id': 'fakeProject',
+    'cloud.platform': 'gcp_cloud_run',
+    'cloud.provider': 'gcp',
+    'cloud.region': 'us-east4',
+    'cloud.resource_id': '//run.googleapis.com/projects/fakeProject/locations/us-east4/instances/fake-instance',
+    'faas.instance': '0087244a',
+    'faas.name': 'fake-instance',
+  })
+# ---
+# name: test_detects_cloud_run_job
+  dict({
+    'cloud.account.id': 'fakeProject',
+    'cloud.platform': 'gcp_cloud_run',
+    'cloud.provider': 'gcp',
+    'cloud.region': 'us-east4',
+    'cloud.resource_id': '//run.googleapis.com/projects/fakeProject/locations/us-east4/jobs/fake-job',
+    'faas.instance': '0087244a',
+    'faas.name': 'fake-job',
+    'gcp.cloud_run.job.execution': 'fake-job-exec',
+    'gcp.cloud_run.job.task_index': 0,
+  })
+# ---
+# name: test_detects_cloud_run_worker_pool
+  dict({
+    'cloud.account.id': 'fakeProject',
+    'cloud.platform': 'gcp_cloud_run',
+    'cloud.provider': 'gcp',
+    'cloud.region': 'us-east4',
+    'cloud.resource_id': '//run.googleapis.com/projects/fakeProject/locations/us-east4/workerPools/fake-worker-pool',
+    'faas.instance': '0087244a',
+    'faas.name': 'fake-worker-pool',
+    'faas.version': 'fake-worker-pool-00001',
   })
 # ---
 # name: test_detects_empty_as_fallback
@@ -60,6 +98,8 @@
     'cloud.platform': 'gcp_compute_engine',
     'cloud.provider': 'gcp',
     'cloud.region': 'us-east4',
+    'gcp.gce.instance.hostname': 'fakeName.c.fakeProject.internal',
+    'gcp.gce.instance.name': 'fakeName',
     'host.id': '0087244a',
     'host.name': 'fakeName',
     'host.type': 'fakeMachineType',
