@@ -90,6 +90,7 @@ def _telemetry_environment(otlp_endpoint: str, instrumentation: str) -> dict[str
     environment = {
         **{key: value for key, value in os.environ.items() if not key.upper().startswith("OTEL_")},
         "OTEL_EXPORTER_OTLP_ENDPOINT": otlp_endpoint,
+        "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
         "OTEL_PYTHON_DISABLED_INSTRUMENTATIONS": ",".join(["system_metrics", *disabled]),
         "OTEL_SEMCONV_STABILITY_OPT_IN": "http",
         "PYTHONPATH": python_path,

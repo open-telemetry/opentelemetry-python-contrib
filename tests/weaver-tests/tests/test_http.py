@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import re
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -116,12 +118,20 @@ CLIENT_APPLICATIONS = (
 
 
 @pytest.fixture
-def weaver() -> Iterator[WeaverLiveCheck]:
+def weaver_http() -> Iterator[tuple[WeaverLiveCheck, str]]:
     with WeaverLiveCheck(
         schema_version=SEMCONV_SCHEMA_VERSION,
         extra_args=["--otlp-http-port=0"],
     ) as live_check:
-        yield live_check
+        # Weaver may finish logging the listeners just after its admin endpoint becomes ready.
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            match = re.search(r"OTLP HTTP listener started on (127\.0\.0\.1:\d+)", live_check.stderr)
+            if match is not None:
+                yield live_check, f"http://{match[1]}"
+                return
+            time.sleep(0.05)
+        raise RuntimeError(f"Weaver did not report its OTLP/HTTP address:\n{live_check.stderr}")
 
 
 @pytest.mark.parametrize(
@@ -133,10 +143,11 @@ def test_http_server(
     instrumentation: str,
     command: tuple[str, ...],
     free_tcp_port: int,
-    weaver: WeaverLiveCheck,
+    weaver_http: tuple[WeaverLiveCheck, str],
 ) -> None:
+    weaver, endpoint = weaver_http
     with InstrumentedServer(
-        otlp_endpoint=weaver.otlp_endpoint,
+        otlp_endpoint=endpoint,
         instrumentation=instrumentation,
         application_path=TESTS_PATH / directory,
         command=command,
@@ -155,10 +166,11 @@ def test_http_client(
     script: str,
     instrumentation: str,
     free_tcp_port: int,
-    weaver: WeaverLiveCheck,
+    weaver_http: tuple[WeaverLiveCheck, str],
 ) -> None:
+    weaver, endpoint = weaver_http
     run_instrumented_client(
-        otlp_endpoint=weaver.otlp_endpoint,
+        otlp_endpoint=endpoint,
         instrumentation=instrumentation,
         script=TESTS_PATH / script,
         port=free_tcp_port,
