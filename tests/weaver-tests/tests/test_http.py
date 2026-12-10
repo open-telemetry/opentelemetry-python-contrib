@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -114,6 +115,15 @@ CLIENT_APPLICATIONS = (
 )
 
 
+@pytest.fixture
+def weaver() -> Iterator[WeaverLiveCheck]:
+    with WeaverLiveCheck(
+        schema_version=SEMCONV_SCHEMA_VERSION,
+        extra_args=["--otlp-http-port=0"],
+    ) as live_check:
+        yield live_check
+
+
 @pytest.mark.parametrize(
     ("directory", "instrumentation", "command"),
     SERVER_APPLICATIONS,
@@ -123,19 +133,18 @@ def test_http_server(
     instrumentation: str,
     command: tuple[str, ...],
     free_tcp_port: int,
+    weaver: WeaverLiveCheck,
 ) -> None:
-    with WeaverLiveCheck(schema_version=SEMCONV_SCHEMA_VERSION) as weaver:
-        with InstrumentedServer(
-            otlp_endpoint=weaver.otlp_endpoint,
-            instrumentation=instrumentation,
-            application_path=TESTS_PATH / directory,
-            command=command,
-            port=free_tcp_port,
-        ) as server:
-            exercise_server(server.port)
-        report = weaver.end()
+    with InstrumentedServer(
+        otlp_endpoint=weaver.otlp_endpoint,
+        instrumentation=instrumentation,
+        application_path=TESTS_PATH / directory,
+        command=command,
+        port=free_tcp_port,
+    ) as server:
+        exercise_server(server.port)
 
-    assert_http_weaver_report(report, "server", instrumentation, free_tcp_port)
+    assert_http_weaver_report(weaver.end(), "server", instrumentation, free_tcp_port)
 
 
 @pytest.mark.parametrize(
@@ -146,14 +155,13 @@ def test_http_client(
     script: str,
     instrumentation: str,
     free_tcp_port: int,
+    weaver: WeaverLiveCheck,
 ) -> None:
-    with WeaverLiveCheck(schema_version=SEMCONV_SCHEMA_VERSION) as weaver:
-        run_instrumented_client(
-            otlp_endpoint=weaver.otlp_endpoint,
-            instrumentation=instrumentation,
-            script=TESTS_PATH / script,
-            port=free_tcp_port,
-        )
-        report = weaver.end()
+    run_instrumented_client(
+        otlp_endpoint=weaver.otlp_endpoint,
+        instrumentation=instrumentation,
+        script=TESTS_PATH / script,
+        port=free_tcp_port,
+    )
 
-    assert_http_weaver_report(report, "client", instrumentation, free_tcp_port)
+    assert_http_weaver_report(weaver.end(), "client", instrumentation, free_tcp_port)
