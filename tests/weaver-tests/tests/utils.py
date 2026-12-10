@@ -69,6 +69,7 @@ _INSTRUMENTATIONS = {
     "fastapi",
     "flask",
     "httpx",
+    "httpx2",
     "pyramid",
     "requests",
     "starlette",
@@ -159,7 +160,7 @@ class InstrumentedServer:
 def run_instrumented_client(
     otlp_endpoint: str,
     instrumentation: str,
-    application_path: Path,
+    script: Path,
     port: int,
 ) -> None:
     server = create_mock_server(port)
@@ -167,8 +168,8 @@ def run_instrumented_client(
     thread.start()
     try:
         subprocess.run(
-            [_opentelemetry_instrument(), sys.executable, "client.py"],
-            cwd=application_path,
+            [_opentelemetry_instrument(), sys.executable, script.name],
+            cwd=script.parent,
             env={
                 **_telemetry_environment(otlp_endpoint, instrumentation),
                 "MOCK_SERVER_URL": f"http://127.0.0.1:{port}",

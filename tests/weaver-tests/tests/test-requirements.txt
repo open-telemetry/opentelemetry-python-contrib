@@ -5,6 +5,7 @@ fastapi
 fastapi-cli
 flask
 httpx
+httpx2>=2.0.0
 pyramid
 pytest
 requests

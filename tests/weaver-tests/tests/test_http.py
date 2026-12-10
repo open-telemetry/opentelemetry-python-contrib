@@ -76,11 +76,13 @@ SERVER_APPLICATIONS = (
 )
 
 CLIENT_APPLICATIONS = (
-    ("requests", "requests"),
-    ("httpx", "httpx"),
-    ("urllib", "urllib"),
-    ("urllib3", "urllib3"),
-    ("aiohttp_client", "aiohttp-client"),
+    pytest.param("requests/client.py", "requests", id="requests"),
+    pytest.param("httpx/client.py", "httpx", id="httpx"),
+    pytest.param("httpx2/client.py", "httpx2", id="httpx2-sync"),
+    pytest.param("httpx2/async_client.py", "httpx2", id="httpx2-async"),
+    pytest.param("urllib/client.py", "urllib", id="urllib"),
+    pytest.param("urllib3/client.py", "urllib3", id="urllib3"),
+    pytest.param("aiohttp_client/client.py", "aiohttp-client", id="aiohttp_client"),
 )
 
 
@@ -110,12 +112,11 @@ def test_http_server(
 
 
 @pytest.mark.parametrize(
-    ("directory", "instrumentation"),
+    ("script", "instrumentation"),
     CLIENT_APPLICATIONS,
-    ids=[application[0] for application in CLIENT_APPLICATIONS],
 )
 def test_http_client(
-    directory: str,
+    script: str,
     instrumentation: str,
     free_tcp_port: int,
 ) -> None:
@@ -123,7 +124,7 @@ def test_http_client(
         run_instrumented_client(
             otlp_endpoint=weaver.otlp_endpoint,
             instrumentation=instrumentation,
-            application_path=TESTS_PATH / directory,
+            script=TESTS_PATH / script,
             port=free_tcp_port,
         )
         report = weaver.end()
