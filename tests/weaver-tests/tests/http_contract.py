@@ -108,8 +108,10 @@ def request(method: str, url: str, body: str | None = None) -> tuple[int, str]:
 def drive(
     base_url: str,
     send: Callable[[str, str, str | None], tuple[int, str]] = request,
+    *,
+    exchanges: Sequence[Exchange] = REQUESTS,
 ) -> None:
-    for exchange in REQUESTS:
+    for exchange in exchanges:
         status, payload = send(
             exchange.method,
             f"{base_url}{exchange.path}",

@@ -10,13 +10,15 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from collections.abc import Sequence
+from http import HTTPStatus
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Literal
 from urllib.error import HTTPError
 
-from http_contract import NOT_FOUND_PATH, REQUESTS, USER_PATH, create_mock_server, drive, request
+from http_contract import EXCHANGES, NOT_FOUND_PATH, REQUESTS, USER_PATH, create_mock_server, drive
 
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.semconv.attributes.http_attributes import (
@@ -181,11 +183,7 @@ def run_instrumented_client(
 
 
 def exercise_server(port: int) -> None:
-    base_url = f"http://127.0.0.1:{port}"
-    status, payload = request("GET", f"{base_url}/health")
-    assert status == 200
-    assert payload == '{"ok": true}'
-    drive(base_url)
+    drive(f"http://127.0.0.1:{port}", exchanges=EXCHANGES)
 
 
 def assert_http_weaver_report(
@@ -196,23 +194,14 @@ def assert_http_weaver_report(
 ) -> None:
     unexpected = [violation for violation in report.violations if not _is_known_violation(violation, instrumentation)]
     assert not unexpected, unexpected
-    seen_metrics = report["statistics"]["seen_registry_metrics"]
-    duration_metric = HTTP_SERVER_REQUEST_DURATION if kind == "server" else HTTP_CLIENT_REQUEST_DURATION
-    assert seen_metrics.get(duration_metric, 0) > 0
     if kind == "server":
+        seen_metrics = report["statistics"]["seen_registry_metrics"]
         assert seen_metrics.get(MetricInstruments.HTTP_SERVER_ACTIVE_REQUESTS, 0) > 0
 
     spans = [
         (sample["span"], _sample_attributes(sample["span"]))
         for sample in report["samples"]
         if "span" in sample and sample["span"]["kind"] == kind
-    ]
-    duration_points = [
-        _sample_attributes(point)
-        for sample in report["samples"]
-        if "metric" in sample and sample["metric"]["name"] == duration_metric
-        for point in sample["metric"]["data_points"]
-        if point["count"] > 0
     ]
 
     for exchange in REQUESTS:
@@ -250,22 +239,44 @@ def assert_http_weaver_report(
                 attributes.get(HTTP_ROUTE),
             )
 
-        # Duration uses method and status dimensions. Exchanges sharing both can share a data point.
-        matching_points = [
-            point
-            for point in duration_points
-            if point.get(HTTP_REQUEST_METHOD) == exchange.method
-            and type(point.get(HTTP_RESPONSE_STATUS_CODE)) is int
-            and point[HTTP_RESPONSE_STATUS_CODE] == exchange.status
-        ]
-        assert matching_points, f"{case}: no {duration_metric} point for status {exchange.status}"
         if kind == "server" and path == NOT_FOUND_PATH:
             assert HTTP_ROUTE not in attributes, (case, attributes[HTTP_ROUTE])
-            assert all(HTTP_ROUTE not in point for point in matching_points), (case, matching_points)
             expected_names = {exchange.method}
             if instrumentation in _UNMATCHED_PATH_SPAN_NAMES:
                 expected_names.add(f"{exchange.method} {path}")
             assert span["name"] in expected_names, (case, span["name"])
+
+    _assert_duration_metrics(report, kind, instrumentation)
+
+
+def _assert_duration_metrics(report: LiveCheckReport, kind: Literal["server", "client"], instrumentation: str) -> None:
+    metric_name = HTTP_SERVER_REQUEST_DURATION if kind == "server" else HTTP_CLIENT_REQUEST_DURATION
+    # Server traffic includes the readiness exchange. The mock server is uninstrumented.
+    exchanges = EXCHANGES if kind == "server" else REQUESTS
+    expected = Counter((exchange.method, exchange.status) for exchange in exchanges)
+    observed: Counter[tuple[str, int]] = Counter()
+    for sample in report["samples"]:
+        metric = sample.get("metric")
+        if metric is None or metric["name"] != metric_name:
+            continue
+
+        counts: Counter[tuple[str, int]] = Counter()
+        for point in metric["data_points"]:
+            attributes = _sample_attributes(point)
+            method = attributes.get(HTTP_REQUEST_METHOD)
+            status = attributes.get(HTTP_RESPONSE_STATUS_CODE)
+            assert isinstance(method, str) and type(status) is int, (instrumentation, metric_name, attributes)
+            if kind == "server" and status == HTTPStatus.NOT_FOUND:
+                assert HTTP_ROUTE not in attributes, (instrumentation, metric_name, attributes)
+            counts[method, status] += point["count"]
+
+        # Sum separate series within one export and take the maximum across cumulative exports.
+        observed |= counts
+
+    assert observed == expected, (
+        f"{instrumentation}: {metric_name} observations by method and status: "
+        f"expected {dict(expected)}, observed {dict(observed)}"
+    )
 
 
 def _sample_attributes(sample: dict[str, Any]) -> dict[str, Any]:
