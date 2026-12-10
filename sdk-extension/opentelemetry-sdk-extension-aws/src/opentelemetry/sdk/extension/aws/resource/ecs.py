@@ -72,6 +72,8 @@ class AwsEcsResourceDetector(ResourceDetector):
                     Resource({ResourceAttributes.CONTAINER_ID: metadata_container["DockerId"]})
                 )
 
+            base_resource = base_resource.merge(_get_container_name_resource(metadata_container))
+
             task_arn = metadata_task["TaskARN"]
             base_arn = task_arn[0 : task_arn.rindex(":")]
             cluster: str = metadata_task["Cluster"]
@@ -98,6 +100,15 @@ class AwsEcsResourceDetector(ResourceDetector):
 
             logger.warning("%s failed: %s", self.__class__.__name__, exception)
             return Resource.get_empty()
+
+
+def _get_container_name_resource(metadata_container):
+    # v4 responses without a Name keep the hostname set on the base resource.
+    container_name = metadata_container.get("Name")
+    if container_name:
+        return Resource({ResourceAttributes.CONTAINER_NAME: container_name})
+
+    return Resource.get_empty()
 
 
 def _get_logs_resource(metadata_container):
