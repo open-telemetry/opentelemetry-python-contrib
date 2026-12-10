@@ -3,9 +3,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import signal
 import sys
 
-import tornado.ioloop
 import tornado.web
 from http_contract import CONTENT_TYPE, respond
 
@@ -50,6 +51,15 @@ app = tornado.web.Application(
     ]
 )
 
+
+async def serve(port: int) -> None:
+    stopping = asyncio.Event()
+    asyncio.get_running_loop().add_signal_handler(signal.SIGINT, stopping.set)
+    server = app.listen(port, address="127.0.0.1")
+    await stopping.wait()
+    server.stop()
+    await server.close_all_connections()
+
+
 if __name__ == "__main__":
-    app.listen(int(sys.argv[1]), address="127.0.0.1")
-    tornado.ioloop.IOLoop.current().start()
+    asyncio.run(serve(int(sys.argv[1])))
