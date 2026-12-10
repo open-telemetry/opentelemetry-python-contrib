@@ -84,6 +84,7 @@ CLIENT_APPLICATIONS = (
     pytest.param("urllib/client.py", "urllib", id="urllib"),
     pytest.param("urllib3/client.py", "urllib3", id="urllib3"),
     pytest.param("aiohttp_client/client.py", "aiohttp-client", id="aiohttp_client"),
+    pytest.param("tornado/client.py", "tornado", id="tornado"),
 )
 
 
