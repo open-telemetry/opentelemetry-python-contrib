@@ -20,7 +20,7 @@ waitress
 -e instrumentation/opentelemetry-instrumentation-aiohttp-client
 -e instrumentation/opentelemetry-instrumentation-aiohttp-server
 -e instrumentation/opentelemetry-instrumentation-asgi
--e instrumentation/opentelemetry-instrumentation-django
+-e instrumentation/opentelemetry-instrumentation-django[asgi]
 -e instrumentation/opentelemetry-instrumentation-falcon
 -e instrumentation/opentelemetry-instrumentation-fastapi
 -e instrumentation/opentelemetry-instrumentation-flask

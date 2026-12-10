@@ -19,59 +19,84 @@ from opentelemetry.test.weaver_live_check import WeaverLiveCheck
 TESTS_PATH = Path(__file__).resolve().parent
 
 SERVER_APPLICATIONS = (
-    (
+    pytest.param(
         "wsgi",
         "wsgi",
         ("waitress-serve", "--listen=127.0.0.1:{port}", "app:application"),
+        id="wsgi",
     ),
-    (
+    pytest.param(
         "asgi",
         "asgi",
         ("uvicorn", "app:application", "--port", "{port}"),
+        id="asgi",
     ),
-    (
+    pytest.param(
         "flask",
         "flask",
         ("flask", "--app", "app", "run", "--port", "{port}"),
+        id="flask",
     ),
-    (
+    pytest.param(
         "django",
         "django",
         (
             "waitress-serve",
+            "--call",
             "--listen=127.0.0.1:{port}",
-            "app:application",
+            "django.core.wsgi:get_wsgi_application",
         ),
+        id="django",
     ),
-    (
+    pytest.param(
+        "django",
+        "django",
+        (
+            "uvicorn",
+            "--factory",
+            "--lifespan",
+            "off",
+            "--port",
+            "{port}",
+            "django.core.asgi:get_asgi_application",
+        ),
+        id="django-asgi",
+    ),
+    pytest.param(
         "falcon",
         "falcon",
         ("waitress-serve", "--listen=127.0.0.1:{port}", "app:app"),
+        id="falcon",
     ),
-    (
+    pytest.param(
         "pyramid",
         "pyramid",
         ("waitress-serve", "--listen=127.0.0.1:{port}", "app:app"),
+        id="pyramid",
     ),
-    (
+    pytest.param(
         "tornado",
         "tornado",
         (sys.executable, "app.py", "{port}"),
+        id="tornado",
     ),
-    (
+    pytest.param(
         "starlette",
         "starlette",
         ("uvicorn", "app:app", "--port", "{port}"),
+        id="starlette",
     ),
-    (
+    pytest.param(
         "fastapi",
         "fastapi",
         ("fastapi", "run", "main.py", "--port", "{port}"),
+        id="fastapi",
     ),
-    (
+    pytest.param(
         "aiohttp_server",
         "aiohttp-server",
         (sys.executable, "app.py", "{port}"),
+        id="aiohttp_server",
     ),
 )
 
@@ -91,7 +116,6 @@ CLIENT_APPLICATIONS = (
 @pytest.mark.parametrize(
     ("directory", "instrumentation", "command"),
     SERVER_APPLICATIONS,
-    ids=[application[0] for application in SERVER_APPLICATIONS],
 )
 def test_http_server(
     directory: str,

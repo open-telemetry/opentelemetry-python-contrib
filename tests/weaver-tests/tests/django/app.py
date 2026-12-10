@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-from django.core.wsgi import get_wsgi_application
 from django.http import HttpRequest, HttpResponse
 from django.urls import path
 from http_contract import CONTENT_TYPE, SERVER_ERROR_PATH, respond
@@ -22,5 +21,3 @@ urlpatterns = [
     path("items", answer),
     path(SERVER_ERROR_PATH.removeprefix("/"), answer),
 ]
-
-application = get_wsgi_application()
