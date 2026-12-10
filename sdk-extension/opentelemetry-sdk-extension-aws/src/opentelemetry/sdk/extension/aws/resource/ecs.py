@@ -47,15 +47,14 @@ class AwsEcsResourceDetector(ResourceDetector):
             if not _CONTAINER_ID_PATTERN.fullmatch(container_id):
                 container_id = ""
 
-            base_resource = Resource(
-                {
-                    ResourceAttributes.CLOUD_PROVIDER: CloudProviderValues.AWS.value,
-                    ResourceAttributes.CLOUD_PLATFORM: CloudPlatformValues.AWS_ECS.value,
-                    ResourceAttributes.CONTAINER_NAME: socket.gethostname(),
-                }
-            )
+            attributes = {
+                ResourceAttributes.CLOUD_PROVIDER: CloudProviderValues.AWS.value,
+                ResourceAttributes.CLOUD_PLATFORM: CloudPlatformValues.AWS_ECS.value,
+                ResourceAttributes.CONTAINER_NAME: socket.gethostname(),
+            }
             if container_id:
-                base_resource = base_resource.merge(Resource({ResourceAttributes.CONTAINER_ID: container_id}))
+                attributes[ResourceAttributes.CONTAINER_ID] = container_id
+            base_resource = Resource(attributes)
 
             metadata_v4_endpoint = os.environ.get("ECS_CONTAINER_METADATA_URI_V4")
 
