@@ -6,11 +6,14 @@ import os
 import unittest
 from unittest.mock import Mock, patch
 
+from typing_extensions import Never
+
 from opentelemetry._logs import NoOpLoggerProvider, SeverityNumber
 from opentelemetry._logs import get_logger as APIGetLogger
 from opentelemetry.attributes import BoundedAttributes
-from opentelemetry.instrumentation.logging import _get_log_level
+from opentelemetry.instrumentation.logging import LoggingInstrumentor, _get_log_level
 from opentelemetry.instrumentation.logging.handler import (
+    _TRACE_CONTEXT_ATTRS,
     LoggingHandler,
     _setup_logging_handler,
 )
@@ -205,6 +208,27 @@ class TestLoggingHandler(unittest.TestCase):
 
         logger.removeHandler(handler)
 
+    def test_log_record_exception_message_uses_str_of_exception(self):
+        """exception.message is str(exception), as Span.record_exception exports"""
+        for exc, expected in (
+            (OSError(2, "No such file or directory"), "[Errno 2] No such file or directory"),
+            (ValueError("bad value", 42), "('bad value', 42)"),
+        ):
+            with self.subTest(exception=repr(exc)):
+                processor, logger, handler = set_up_test_logging(logging.ERROR)
+                try:
+                    raise exc
+                except type(exc):
+                    with self.assertLogs(level=logging.ERROR):
+                        logger.exception("failed")
+
+                record = processor.get_log_record(0)
+                self.assertEqual(
+                    record.log_record.attributes[exception_attributes.EXCEPTION_MESSAGE],
+                    expected,
+                )
+                logger.removeHandler(handler)
+
     def test_log_record_recursive_exception(self):
         """Exception information will be included in attributes even though it is recursive"""
         processor, logger, handler = set_up_test_logging(logging.ERROR)
@@ -289,7 +313,7 @@ class TestLoggingHandler(unittest.TestCase):
         )
         self.assertEqual(
             record.log_record.attributes[exception_attributes.EXCEPTION_MESSAGE],
-            "CustomException message",
+            "CustomException stringified",
         )
         stack_trace = record.log_record.attributes[exception_attributes.EXCEPTION_STACKTRACE]
         self.assertIsInstance(stack_trace, str)
@@ -561,6 +585,101 @@ class TestLoggingHandler(unittest.TestCase):
             f"Should have 22 dropped attributes, got {record.dropped_attributes}",
         )
 
+    # --- trace context duplication tests (issue #5071) ---
+
+    def test_injected_trace_context_not_duplicated_in_attributes(self):
+        """The injected otel* attributes stay off the emitted LogRecord.
+
+        The context is already carried by the first-class trace_id, span_id and
+        trace_flags fields, so exporting the copies duplicates it.
+        """
+        LoggingInstrumentor().instrument(inject_trace_context=True, enable_log_auto_instrumentation=False)
+        processor, logger, handler = set_up_test_logging(logging.WARNING)
+        try:
+            tracer = trace.TracerProvider().get_tracer(__name__)
+            with self.assertLogs(level=logging.WARNING):
+                with tracer.start_as_current_span("test"):
+                    logger.warning("Warning message")
+
+            record = processor.get_log_record(0)
+            for name in _TRACE_CONTEXT_ATTRS:
+                self.assertNotIn(name, record.log_record.attributes)
+        finally:
+            logger.removeHandler(handler)
+            LoggingInstrumentor().uninstrument()
+
+    def test_first_class_trace_context_still_populated(self):
+        """Dropping the copies must not affect the fields that replace them."""
+        LoggingInstrumentor().instrument(inject_trace_context=True, enable_log_auto_instrumentation=False)
+        processor, logger, handler = set_up_test_logging(logging.WARNING)
+        try:
+            tracer = trace.TracerProvider().get_tracer(__name__)
+            with self.assertLogs(level=logging.WARNING):
+                with tracer.start_as_current_span("test") as span:
+                    logger.warning("Warning message")
+                    span_context = span.get_span_context()
+
+            record = processor.get_log_record(0)
+            self.assertEqual(record.log_record.trace_id, span_context.trace_id)
+            self.assertEqual(record.log_record.span_id, span_context.span_id)
+        finally:
+            logger.removeHandler(handler)
+            LoggingInstrumentor().uninstrument()
+
+    def test_injected_attributes_remain_on_the_stdlib_record(self):
+        """Formatters keep reading them; only the exported copy is dropped."""
+        LoggingInstrumentor().instrument(inject_trace_context=True, enable_log_auto_instrumentation=False)
+        seen = {}
+
+        class CaptureHandler(logging.Handler):
+            def emit(self, record):
+                seen.update(vars(record))
+
+        logger = logging.getLogger("test-issue-5071")
+        logger.propagate = False
+        logger.setLevel(logging.WARNING)
+        capture = CaptureHandler()
+        logger.addHandler(capture)
+        try:
+            tracer = trace.TracerProvider().get_tracer(__name__)
+            with tracer.start_as_current_span("test") as span:
+                logger.warning("Warning message")
+                span_context = span.get_span_context()
+
+            for name in _TRACE_CONTEXT_ATTRS:
+                self.assertIn(name, seen)
+
+            # Present is not enough: the values have to be the active span's, or
+            # a formatter would render placeholder context and look correct.
+            self.assertEqual(seen["otelSpanID"], format(span_context.span_id, "016x"))
+            self.assertEqual(seen["otelTraceID"], format(span_context.trace_id, "032x"))
+            self.assertEqual(seen["otelTraceSampled"], span_context.trace_flags.sampled)
+            # This tracer provider carries no resource, so the instrumentor records
+            # an empty service name -- the same expectation test_logging.py holds
+            # for a provider without one.
+            self.assertEqual(seen["otelServiceName"], "")
+        finally:
+            logger.removeHandler(capture)
+            LoggingInstrumentor().uninstrument()
+
+    def test_unrelated_extra_attributes_unaffected(self):
+        """Only the four injected names are dropped, nothing else."""
+        LoggingInstrumentor().instrument(inject_trace_context=True, enable_log_auto_instrumentation=False)
+        processor, logger, handler = set_up_test_logging(logging.WARNING)
+        try:
+            tracer = trace.TracerProvider().get_tracer(__name__)
+            with self.assertLogs(level=logging.WARNING):
+                with tracer.start_as_current_span("test"):
+                    logger.warning("Warning message", extra={"http.status_code": 200})
+
+            record = processor.get_log_record(0)
+            self.assertEqual(record.log_record.attributes["http.status_code"], 200)
+            for name in _TRACE_CONTEXT_ATTRS:
+                self.assertNotIn(name, record.log_record.attributes)
+        finally:
+            logger.removeHandler(handler)
+            LoggingInstrumentor().uninstrument()
+
     # --- event_name promotion tests (issue #4743) ---
 
     def test_otel_event_name_promoted_to_event_name_field(self):
@@ -796,7 +915,7 @@ class FakeProcessor(LogRecordProcessor):
     def on_emit(self, log_record: ReadableLogRecord):
         self.log_data_emitted.append(log_record)
 
-    def shutdown(self):
+    def shutdown(self, timeout_millis: float = 30_000, **_kwargs: Never) -> None:
         pass
 
     def force_flush(self, timeout_millis: int = 30000):
