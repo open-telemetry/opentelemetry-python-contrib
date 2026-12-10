@@ -78,6 +78,7 @@ SERVER_APPLICATIONS = (
 CLIENT_APPLICATIONS = (
     pytest.param("requests/client.py", "requests", id="requests"),
     pytest.param("httpx/client.py", "httpx", id="httpx"),
+    pytest.param("httpx/async_client.py", "httpx", id="httpx-async"),
     pytest.param("httpx2/client.py", "httpx2", id="httpx2-sync"),
     pytest.param("httpx2/async_client.py", "httpx2", id="httpx2-async"),
     pytest.param("urllib/client.py", "urllib", id="urllib"),
