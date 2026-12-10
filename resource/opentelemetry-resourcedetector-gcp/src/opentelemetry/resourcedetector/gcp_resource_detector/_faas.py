@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Implementation in this file adapted from
-# https://github.com/open-telemetry/opentelemetry-go-contrib/blob/main/detectors/gcp/internal/faas.go
+# https://github.com/open-telemetry/opentelemetry-go-contrib/blob/cd1f7efe702b5d3c5a325c23983fefb19c89939b/detectors/gcp/internal/faas.go
 
 import logging
 import os
