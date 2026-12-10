@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -11,6 +12,7 @@ import threading
 import time
 from collections.abc import Sequence
 from pathlib import Path
+from types import TracebackType
 from typing import Any, Literal
 from urllib.error import HTTPError
 
@@ -30,11 +32,8 @@ from opentelemetry.semconv.metrics.http_metrics import (
 )
 from opentelemetry.test.weaver_live_check import LiveCheckReport
 
-METRIC_EXPORT_INTERVAL_MILLIS = 1000
-METRIC_EXPORT_INTERVAL_SECONDS = METRIC_EXPORT_INTERVAL_MILLIS / 1000
-METRIC_EXPORT_GRACE_SECONDS = 0.2
-SPAN_EXPORT_INTERVAL_MILLIS = 100
 STARTUP_TIMEOUT_SECONDS = 5
+SHUTDOWN_TIMEOUT_SECONDS = 10
 
 _TESTS_PATH = Path(__file__).resolve().parent
 
@@ -83,13 +82,10 @@ def _telemetry_environment(otlp_endpoint: str, instrumentation: str) -> dict[str
         )
     )
     environment = {
-        **os.environ,
+        **{key: value for key, value in os.environ.items() if not key.upper().startswith("OTEL_")},
         "OTEL_EXPORTER_OTLP_ENDPOINT": otlp_endpoint,
         "OTEL_PYTHON_DISABLED_INSTRUMENTATIONS": ",".join(["system_metrics", *disabled]),
         "OTEL_SEMCONV_STABILITY_OPT_IN": "http",
-        "OTEL_METRIC_EXPORT_INTERVAL": str(METRIC_EXPORT_INTERVAL_MILLIS),
-        # Export spans during the server's wait for the next metric collection.
-        "OTEL_BSP_SCHEDULE_DELAY": str(SPAN_EXPORT_INTERVAL_MILLIS),
         "PYTHONPATH": python_path,
     }
     if instrumentation == "django":
@@ -121,23 +117,38 @@ class InstrumentedServer:
             env=self.environment,
         )
         try:
-            _wait_for_port("127.0.0.1", self.port, STARTUP_TIMEOUT_SECONDS)
+            _wait_for_port("127.0.0.1", self.port, STARTUP_TIMEOUT_SECONDS, self.handler)
         except TimeoutError:
-            self._terminate()
+            self.handler.kill()
+            self.handler.wait(timeout=SHUTDOWN_TIMEOUT_SECONDS)
             raise
         return self
 
-    def __exit__(self, exc_type, exc_value, exc_traceback) -> None:
-        time.sleep(METRIC_EXPORT_INTERVAL_SECONDS + METRIC_EXPORT_GRACE_SECONDS)
-        self._terminate()
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        exc_traceback: TracebackType | None,
+    ) -> None:
+        returncode = self.handler.poll()
+        if returncode is not None:
+            if exc_type is None:
+                raise RuntimeError(f"{self.command} exited before shutdown with status {returncode}")
+            return
 
-    def _terminate(self) -> None:
-        self.handler.terminate()
+        # Interrupt the server so Python runs the SDK shutdown hooks and exports pending telemetry.
+        self.handler.send_signal(signal.SIGINT)
         try:
-            self.handler.wait(timeout=5)
+            returncode = self.handler.wait(timeout=SHUTDOWN_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
             self.handler.kill()
-            self.handler.wait(timeout=5)
+            self.handler.wait(timeout=SHUTDOWN_TIMEOUT_SECONDS)
+            if exc_type is None:
+                raise
+            return
+
+        if exc_type is None and returncode not in (0, -signal.SIGINT):
+            raise subprocess.CalledProcessError(returncode, self.command)
 
 
 def run_instrumented_client(
@@ -256,10 +267,12 @@ def _opentelemetry_instrument() -> str:
     return wrapper
 
 
-def _wait_for_port(host: str, port: int, timeout: float) -> None:
+def _wait_for_port(host: str, port: int, timeout: float, process: subprocess.Popen[bytes] | None = None) -> None:
     deadline = time.monotonic() + timeout
 
     while time.monotonic() < deadline:
+        if process is not None and (returncode := process.poll()) is not None:
+            raise RuntimeError(f"{process.args} exited before listening on {host}:{port} with status {returncode}")
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.settimeout(0.2)
             if sock.connect_ex((host, port)) == 0:
