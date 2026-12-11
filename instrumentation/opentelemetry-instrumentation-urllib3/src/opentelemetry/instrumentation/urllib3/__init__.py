@@ -187,6 +187,7 @@ from timeit import default_timer
 
 import urllib3.connectionpool
 import wrapt
+from urllib3._collections import HTTPHeaderDict
 
 from opentelemetry.instrumentation._semconv import (
     HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
@@ -441,8 +442,11 @@ def _instrument(
         if excluded_urls and excluded_urls.url_disabled(url):
             return wrapped(*args, **kwargs)
 
-        # avoid modifying original headers on inject
-        headers = headers.copy() if headers is not None else instance.headers.copy()
+        if headers is None:
+            headers = instance.headers
+        # avoid modifying original headers on inject; urllib3 accepts any
+        # Mapping here, so don't rely on it having a copy() method
+        headers = headers.copy() if hasattr(headers, "copy") else HTTPHeaderDict(headers)
 
         sanitized_method = sanitize_method(method)
         span_name = _get_span_name(sanitized_method)

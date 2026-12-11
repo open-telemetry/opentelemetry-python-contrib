@@ -1,6 +1,7 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 
+import collections.abc
 import json
 import typing
 from unittest import mock
@@ -9,6 +10,7 @@ import urllib3
 import urllib3.exceptions
 from mocket import Mocket, Mocketizer
 from mocket.mocks.mockhttp import Entry
+from urllib3._collections import HTTPHeaderDict
 
 from opentelemetry import trace
 from opentelemetry.instrumentation._semconv import (
@@ -973,3 +975,51 @@ class TestURLLib3Instrumentor(TestBase):
         self.assertIn("traceparent", headers)
         self.assertEqual(span.attributes["http.request.header.x_test"], ("Value",))
         self.assertEqual(pool.headers, {"X-Test": "Value"})
+
+    def test_urlopen_pool_headers_mapping_without_copy(self):
+        class Headers(collections.abc.Mapping):
+            def __init__(self, data):
+                self._data = data
+
+            def __getitem__(self, key):
+                return self._data[key]
+
+            def __iter__(self):
+                return iter(self._data)
+
+            def __len__(self):
+                return len(self._data)
+
+        URLLib3Instrumentor().uninstrument()
+        URLLib3Instrumentor().instrument(captured_request_headers=["X-Test"])
+        pool = urllib3.HTTPConnectionPool("mock", headers=Headers({"X-Test": "Value"}))
+        response = pool.urlopen("GET", "/status/200")
+        self.assertEqual(b"Hello!", response.data)
+        span = self.assert_span()
+        headers = dict(Mocket.last_request().headers)
+        self.assertEqual(headers.get("x-test"), "Value")
+        self.assertIn("traceparent", headers)
+        self.assertEqual(span.attributes["http.request.header.x_test"], ("Value",))
+        self.assertEqual(dict(pool.headers), {"X-Test": "Value"})
+
+    def test_urlopen_pool_headers_repeated_values(self):
+        URLLib3Instrumentor().uninstrument()
+        URLLib3Instrumentor().instrument()
+        pool_headers = HTTPHeaderDict()
+        pool_headers.add("X-Test", "one")
+        pool_headers.add("X-Test", "two")
+        pool = urllib3.HTTPConnectionPool("mock", headers=pool_headers)
+        make_request = urllib3.HTTPConnectionPool._make_request
+        with mock.patch.object(
+            urllib3.HTTPConnectionPool,
+            "_make_request",
+            autospec=True,
+            side_effect=make_request,
+        ) as mock_make_request:
+            pool.urlopen("GET", "/status/200")
+        self.assert_span()
+        sent_headers = mock_make_request.call_args.kwargs["headers"]
+        self.assertEqual(sent_headers.getlist("X-Test"), ["one", "two"])
+        self.assertIn("traceparent", sent_headers)
+        self.assertEqual(pool_headers.getlist("X-Test"), ["one", "two"])
+        self.assertNotIn("traceparent", pool_headers)
