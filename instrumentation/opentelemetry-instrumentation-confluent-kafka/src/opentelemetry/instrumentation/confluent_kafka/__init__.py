@@ -117,6 +117,7 @@ from .utils import (
     KafkaPropertiesExtractor,
     _create_new_consume_span,
     _end_current_consume_span,
+    _extract_batch_topic,
     _get_attributes,
     _get_span_name,
     _kafka_setter,
@@ -411,8 +412,9 @@ class ConfluentKafkaInstrumentor(BaseInstrumentor):
         records = func(*args, **kwargs)
         if len(records) > 0:
             bootstrap_servers = KafkaPropertiesExtractor.extract_bootstrap_servers(instance)
+            topic = _extract_batch_topic(records)
             attributes = _get_attributes(
-                records[0].topic(),
+                topic,
                 operation=MessagingOperationTypeValues.PROCESS,
                 bootstrap_servers=bootstrap_servers,
             )
