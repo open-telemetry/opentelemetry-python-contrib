@@ -212,7 +212,7 @@ def _create_metric_attributes_new(response):
         metric_attributes[SERVER_ADDRESS] = parsed_url.hostname
     if port is None:
         port = {"http": 80, "https": 443}.get(parsed_url.scheme)
-    if port:
+    if port is not None:
         metric_attributes[SERVER_PORT] = port
 
     return metric_attributes
