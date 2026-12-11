@@ -1478,13 +1478,13 @@ class TestWsgiRequestBodyCapture(WsgiTestBase):
         self.assertIs(self.environ["wsgi.input"], original_input)
 
     def test_sem_conv_modes(self):
-        for mode, captured in (("http", False), ("http/dup", True)):
+        for mode in ("http", "http/dup"):
             with self.subTest(mode=mode):
                 self.memory_exporter.clear()
                 self.set_sem_conv_mode(mode)
                 self.set_body(b"hello", "text/plain")
                 span = self.get_span(read_body_wsgi, capture_request_body=True)
-                self.assertEqual(HTTP_REQUEST_BODY_CONTENT in span.attributes, captured)
+                self.assertEqual(span.attributes[HTTP_REQUEST_BODY_CONTENT], "hello")
 
 
 if __name__ == "__main__":

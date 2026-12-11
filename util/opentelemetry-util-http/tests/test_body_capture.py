@@ -5,7 +5,7 @@ import io
 import unittest
 import zlib
 
-from opentelemetry.util.http.body_capture import (
+from opentelemetry.util.http._body_capture import (
     BodyBuffer,
     CapturingStream,
     create_body_buffer,

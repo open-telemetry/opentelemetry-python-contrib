@@ -222,8 +222,6 @@ capture and must be positive. Default is ``1024``.
 Only the bytes the application reads from ``wsgi.input`` are captured, and only on SERVER spans. The body is
 recorded as a string for textual content types, else as bytes. Bodies with a ``Content-Encoding`` are not captured.
 
-The body is not captured when ``OTEL_SEMCONV_STABILITY_OPT_IN`` is set to ``http``, since the attribute is not stable.
-
 Note:
     The request body may contain sensitive data. This feature and the attribute are experimental, and thus are
     subject to change.
@@ -308,7 +306,7 @@ from opentelemetry.util.http import (
     redact_url,
     sanitize_method,
 )
-from opentelemetry.util.http.body_capture import (
+from opentelemetry.util.http._body_capture import (
     BodyBuffer,
     CapturingStream,
     create_body_buffer,
@@ -663,7 +661,7 @@ class OpenTelemetryMiddleware:
         self.request_hook = request_hook
         self.response_hook = response_hook
         self._sem_conv_opt_in_mode = sem_conv_opt_in_mode
-        self._capture_request_body = capture_request_body and sem_conv_opt_in_mode != _StabilityMode.HTTP
+        self._capture_request_body = capture_request_body
         self._captured_request_body_size = captured_request_body_size
 
     def _wrap_request_body(self, span: trace.Span, environ: WSGIEnvironment) -> BodyBuffer | None:
