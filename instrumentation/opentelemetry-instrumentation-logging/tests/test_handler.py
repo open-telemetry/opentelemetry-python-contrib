@@ -309,7 +309,7 @@ class TestLoggingHandler(unittest.TestCase):
         self.assertEqual(record.log_record.body, "CustomException stringified")
         self.assertEqual(
             record.log_record.attributes[exception_attributes.EXCEPTION_TYPE],
-            CustomException.__name__,
+            f"{CustomException.__module__}.{CustomException.__qualname__}",
         )
         self.assertEqual(
             record.log_record.attributes[exception_attributes.EXCEPTION_MESSAGE],
@@ -319,6 +319,36 @@ class TestLoggingHandler(unittest.TestCase):
         self.assertIsInstance(stack_trace, str)
         self.assertTrue("Traceback" in stack_trace)
         self.assertTrue("CustomException" in stack_trace)
+        self.assertTrue(__file__ in stack_trace)
+
+        logger.removeHandler(handler)
+
+    def test_log_record_builtin_exception_with_object_payload(self):
+        processor, logger, handler = set_up_test_logging(logging.ERROR)
+
+        try:
+            raise RuntimeError("RuntimeError message")
+        except RuntimeError as exception:
+            with self.assertLogs(level=logging.ERROR):
+                logger.exception(exception)
+
+        record = processor.get_log_record(0)
+
+        self.assertIsNotNone(record)
+        self.assertTrue(isinstance(record.log_record.body, str))
+        self.assertEqual(record.log_record.body, "RuntimeError message")
+        self.assertEqual(
+            record.log_record.attributes[exception_attributes.EXCEPTION_TYPE],
+            RuntimeError.__qualname__,
+        )
+        self.assertEqual(
+            record.log_record.attributes[exception_attributes.EXCEPTION_MESSAGE],
+            "RuntimeError message",
+        )
+        stack_trace = record.log_record.attributes[exception_attributes.EXCEPTION_STACKTRACE]
+        self.assertIsInstance(stack_trace, str)
+        self.assertTrue("Traceback" in stack_trace)
+        self.assertTrue("RuntimeError" in stack_trace)
         self.assertTrue(__file__ in stack_trace)
 
         logger.removeHandler(handler)
