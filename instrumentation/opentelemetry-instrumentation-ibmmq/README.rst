@@ -18,5 +18,5 @@ Installation
 References
 ----------
 
-* `OpenTelemetry ibmmq/ Tracing <https://opentelemetry-python-contrib.readthedocs.io/en/latest/instrumentation/ibmmq/ibmmq.html>`_
+* `OpenTelemetry IBM MQ Tracing <https://opentelemetry-python-contrib.readthedocs.io/en/latest/instrumentation/ibmmq/ibmmq.html>`_
 * `OpenTelemetry Project <https://opentelemetry.io/>`_

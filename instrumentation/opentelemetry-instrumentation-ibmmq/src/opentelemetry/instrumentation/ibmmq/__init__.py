@@ -20,17 +20,23 @@ Usage
     qmgr.disconnect()
 
 Whichever of ``ibmmq`` (IBM's official client) or ``pymqi`` is installed gets
-instrumented; both get instrumented if both are installed. Producer spans are
-created for ``QueueManager.put1`` and ``Queue.put``, consumer spans for
-``Queue.get`` and, on ``ibmmq`` only, for callbacks registered through the
-async MQCB API.
+instrumented; both get instrumented if both are installed. Spans are named
+``{operation} {queue}`` and report ``messaging.system`` as ``ibm.mq``:
 
-Two extra attributes are available but off by default, because neither is a
-ratified OpenTelemetry semantic convention yet:
-``messaging.ibmmq.queue_manager.id``, the identifier IBM MQ assigns to a
-queue manager and which is unique across every queue manager anywhere, and
-``messaging.ibmmq.browse``, which marks a get that only browsed a message
-instead of consuming it. Set the environment variable
+* ``send`` (``PRODUCER``) for ``QueueManager.put1`` and ``Queue.put``.
+* ``receive`` (``CLIENT``) for ``Queue.get``.
+* ``process`` (``CONSUMER``) for callbacks registered through the async MQCB
+  API, on ``ibmmq`` only.
+
+A failed call sets ``error.type`` to the ``MQRC_*`` name of the MQI reason
+code, for example ``MQRC_Q_FULL``, or to the exception class name when the
+error carries no known reason code.
+
+Two extra attributes are available but off by default, because they are not
+part of a released OpenTelemetry semantic conventions version yet:
+``ibm.mq.queue_manager.id``, the opaque identifier IBM MQ assigns to a
+queue manager, and ``ibm.mq.browse``, set to ``true`` on a receive that only
+browsed a message instead of consuming it. Set the environment variable
 ``OTEL_PYTHON_IBMMQ_EXPERIMENTAL_SPAN_ATTRIBUTES`` to ``true`` or ``1`` to
 enable both:
 
@@ -59,6 +65,7 @@ from opentelemetry.instrumentation.ibmmq.package import (
 from opentelemetry.instrumentation.ibmmq.version import __version__
 from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
 from opentelemetry.instrumentation.utils import unwrap
+from opentelemetry.semconv.schemas import Schemas
 from opentelemetry.trace import Tracer
 
 # Clients this package knows how to instrument, tried in order at
@@ -85,10 +92,10 @@ def _wrap_client(client: Any, tracer: Tracer) -> list[tuple[Any, str]]:
         wrapt.wrap_function_wrapper(qmgr_cls, method_name, connect_wrapper)
         wrapped.append((qmgr_cls, method_name))
 
-    wrapt.wrap_function_wrapper(qmgr_cls, "put1", utils.make_put1_wrapper(tracer))
+    wrapt.wrap_function_wrapper(qmgr_cls, "put1", utils.make_put1_wrapper(tracer, cmqc))
     wrapped.append((qmgr_cls, "put1"))
 
-    wrapt.wrap_function_wrapper(queue_cls, "put", utils.make_queue_put_wrapper(tracer))
+    wrapt.wrap_function_wrapper(queue_cls, "put", utils.make_queue_put_wrapper(tracer, cmqc))
     wrapped.append((queue_cls, "put"))
 
     wrapt.wrap_function_wrapper(queue_cls, "get", utils.make_queue_get_wrapper(tracer, cmqc))
@@ -129,7 +136,7 @@ class IbmMqInstrumentor(BaseInstrumentor):
             __name__,
             __version__,
             tracer_provider,
-            schema_url="https://opentelemetry.io/schemas/1.11.0",
+            schema_url=Schemas.V1_27_0.value,
         )
         utils.configure_experimental_attributes()
 

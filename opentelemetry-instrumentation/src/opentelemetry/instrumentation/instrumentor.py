@@ -1,6 +1,5 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
-# type: ignore
 
 """
 OpenTelemetry Base Instrumentor
@@ -11,7 +10,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Collection
 from logging import getLogger
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from opentelemetry.instrumentation._semconv import (
     _OpenTelemetrySemanticConventionStability,
@@ -21,6 +20,9 @@ from opentelemetry.instrumentation.dependencies import (
     DependencyConflictError,
     get_dependency_conflicts,
 )
+
+if TYPE_CHECKING:
+    from typing_extensions import Self
 
 _LOG = getLogger(__name__)
 
@@ -38,14 +40,14 @@ class BaseInstrumentor(ABC):
     needed to provide practical instrumentation to the end user.
     """
 
-    _instance = None
+    _instance: BaseInstrumentor | None = None
     _is_instrumented_by_opentelemetry = False
 
-    def __new__(cls, *args, **kwargs):
+    def __new__(cls, *args: Any, **kwargs: Any) -> Self:
         if cls._instance is None:
             cls._instance = object.__new__(cls)
 
-        return cls._instance
+        return cast("Self", cls._instance)
 
     @property
     def is_instrumented_by_opentelemetry(self):

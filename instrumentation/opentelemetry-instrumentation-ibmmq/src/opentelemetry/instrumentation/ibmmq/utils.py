@@ -9,17 +9,19 @@ from typing import Any
 from opentelemetry import context, trace
 from opentelemetry.instrumentation.utils import is_instrumentation_enabled
 from opentelemetry.semconv._incubating.attributes import messaging_attributes
+from opentelemetry.semconv.attributes import error_attributes
 from opentelemetry.trace import SpanKind, Status, StatusCode, Tracer
 from opentelemetry.trace.span import Span
+from opentelemetry.util.types import AttributeValue
 
 _LOG = getLogger(__name__)
 
-# messaging.ibmmq.queue_manager.id is not a ratified semantic convention yet.
-# Gate it behind this env var, default off, same as the Java/.NET agents do
-# for the identical attribute.
+# ibm.mq.queue_manager.id and ibm.mq.browse are defined by the IBM MQ semantic
+# conventions, which are not in a released semconv package yet, so there is no
+# generated constant to import. Gate both behind this env var, default off.
 _EXPERIMENTAL_ENV_VAR = "OTEL_PYTHON_IBMMQ_EXPERIMENTAL_SPAN_ATTRIBUTES"
-_ATTR_QMID = "messaging.ibmmq.queue_manager.id"
-_ATTR_BROWSE = "messaging.ibmmq.browse"
+_ATTR_QMID = "ibm.mq.queue_manager.id"
+_ATTR_BROWSE = "ibm.mq.browse"
 
 # Read once at instrument() time, never per span.
 _experimental_attributes_enabled = False
@@ -154,13 +156,19 @@ def _is_browse(gmo: Any, browse_mask: int) -> bool:
     return bool(options & browse_mask)
 
 
-def _span_name(destination: str | None, operation: str) -> str:
+_SEND = messaging_attributes.MessagingOperationTypeValues.SEND
+_RECEIVE = messaging_attributes.MessagingOperationTypeValues.RECEIVE
+_PROCESS = messaging_attributes.MessagingOperationTypeValues.PROCESS
+
+
+def _span_name(destination: str | None, operation: messaging_attributes.MessagingOperationTypeValues) -> str:
+    """``{messaging.operation.name} {destination}``, the messaging span name."""
     if destination:
-        return f"{destination} {operation}"
-    return operation
+        return f"{operation.value} {destination}"
+    return operation.value
 
 
-def _name_after_open(span: Span, queue: Any, operation: str) -> None:
+def _name_after_open(span: Span, queue: Any, operation: messaging_attributes.MessagingOperationTypeValues) -> None:
     """Re-read the queue's name after a put()/get() call that may have just
     opened it.
 
@@ -175,36 +183,49 @@ def _name_after_open(span: Span, queue: Any, operation: str) -> None:
         span.set_attribute(messaging_attributes.MESSAGING_DESTINATION_NAME, destination)
 
 
-# messaging.operation.type is a closed semconv enum, so the type comes from
-# it while messaging.operation.name keeps the human operation word used by
-# the Java IBM MQ instrumentation.
-_OPERATION_TYPES = {
-    "publish": messaging_attributes.MessagingOperationTypeValues.SEND.value,
-    "receive": messaging_attributes.MessagingOperationTypeValues.RECEIVE.value,
-}
-
-
-def _enrich_span(
-    span: Span,
+def _span_attributes(
     destination: str | None,
-    operation: str,
+    operation: messaging_attributes.MessagingOperationTypeValues,
     qmid: str | None,
     browse: bool = False,
-) -> None:
-    # MessagingSystemValues is a closed enum with no IBM MQ member, so a
-    # literal string is intentional here.
-    span.set_attribute(messaging_attributes.MESSAGING_SYSTEM, "ibmmq")
-    span.set_attribute(messaging_attributes.MESSAGING_OPERATION_NAME, operation)
-    span.set_attribute(messaging_attributes.MESSAGING_OPERATION_TYPE, _OPERATION_TYPES[operation])
+) -> dict[str, AttributeValue]:
+    """Attributes known before the call, passed at span creation so samplers see them.
+
+    For every operation here the semconv operation name and operation type are
+    the same word (send, receive, process).
+    """
+    attributes: dict[str, AttributeValue] = {
+        # Like kafka-python, pika and the other messaging instrumentations here,
+        # this emits messaging.system, not the newer messaging.system.name.
+        messaging_attributes.MESSAGING_SYSTEM: "ibm.mq",
+        messaging_attributes.MESSAGING_OPERATION_NAME: operation.value,
+        messaging_attributes.MESSAGING_OPERATION_TYPE: operation.value,
+    }
     if destination is not None:
-        span.set_attribute(messaging_attributes.MESSAGING_DESTINATION_NAME, destination)
+        attributes[messaging_attributes.MESSAGING_DESTINATION_NAME] = destination
     if _experimental_attributes_enabled:
-        # Neither of these is a ratified convention yet, so both are off by
-        # default and travel together behind the one flag.
         if qmid is not None:
-            span.set_attribute(_ATTR_QMID, qmid)
+            attributes[_ATTR_QMID] = qmid
         if browse:
-            span.set_attribute(_ATTR_BROWSE, True)
+            attributes[_ATTR_BROWSE] = True
+    return attributes
+
+
+def _reason_names(cmqc: Any) -> dict[int, str]:
+    """Map MQI reason codes to their MQRC_* constant names, from the client's CMQC."""
+    names: dict[int, str] = {}
+    for name, value in vars(cmqc).items():
+        if name.startswith("MQRC_") and isinstance(value, int):
+            names.setdefault(value, name)
+    return names
+
+
+def _error_type(exc: Exception, reason_names: dict[int, str]) -> str:
+    """The MQRC_* name of an MQI error's reason code, else the exception class."""
+    reason = getattr(exc, "reason", None)
+    if isinstance(reason, int) and reason in reason_names:
+        return reason_names[reason]
+    return type(exc).__qualname__
 
 
 def make_connect_wrapper(cmqc: Any) -> CallableWrapper:
@@ -236,6 +257,7 @@ def make_connect_wrapper(cmqc: Any) -> CallableWrapper:
 
 def _make_produce_wrapper(
     tracer: Tracer,
+    cmqc: Any,
     resolve: Callable[[Any, tuple, dict], tuple[str | None, str | None]],
     reread_name: bool,
 ) -> CallableWrapper:
@@ -246,45 +268,50 @@ def _make_produce_wrapper(
     (put1's destination always comes from its own argument, so it never
     needs the post-call re-read that Queue.put does).
     """
+    reason_names = _reason_names(cmqc)
 
     def wrapper(wrapped: Callable, instance: Any, args: tuple, kwargs: dict) -> Any:
         if not is_instrumentation_enabled():
             return wrapped(*args, **kwargs)
         destination, qmid = resolve(instance, args, kwargs)
         span = tracer.start_span(
-            name=_span_name(destination, "publish"),
+            name=_span_name(destination, _SEND),
             kind=SpanKind.PRODUCER,
+            attributes=_span_attributes(destination, _SEND, qmid),
         )
-        if span.is_recording():
-            _enrich_span(span, destination, "publish", qmid)
         with trace.use_span(span, end_on_exit=True):
-            result = wrapped(*args, **kwargs)
-            if reread_name and destination is None:
-                # The queue may have just been opened lazily inside this
-                # call; the name is unreadable before that.
-                _name_after_open(span, instance, "publish")
-            return result
+            try:
+                return wrapped(*args, **kwargs)
+            except Exception as exc:
+                span.set_attribute(error_attributes.ERROR_TYPE, _error_type(exc, reason_names))
+                raise
+            finally:
+                if reread_name and destination is None:
+                    # The queue may have just been opened lazily inside this
+                    # call; the name is unreadable before that.
+                    _name_after_open(span, instance, _SEND)
 
     return wrapper
 
 
-def make_put1_wrapper(tracer: Tracer) -> CallableWrapper:
+def make_put1_wrapper(tracer: Tracer, cmqc: Any) -> CallableWrapper:
     def resolve(instance: Any, args: tuple, kwargs: dict) -> tuple[str | None, str | None]:
         return _put1_destination(args, kwargs), getattr(instance, "_otel_qmid", None)
 
-    return _make_produce_wrapper(tracer, resolve, reread_name=False)
+    return _make_produce_wrapper(tracer, cmqc, resolve, reread_name=False)
 
 
-def make_queue_put_wrapper(tracer: Tracer) -> CallableWrapper:
+def make_queue_put_wrapper(tracer: Tracer, cmqc: Any) -> CallableWrapper:
     def resolve(instance: Any, args: tuple, kwargs: dict) -> tuple[str | None, str | None]:
         qmgr = _queue_manager(instance)
         return _queue_name(instance), getattr(qmgr, "_otel_qmid", None)
 
-    return _make_produce_wrapper(tracer, resolve, reread_name=True)
+    return _make_produce_wrapper(tracer, cmqc, resolve, reread_name=True)
 
 
 def make_queue_get_wrapper(tracer: Tracer, cmqc: Any) -> CallableWrapper:
     no_msg_reason = cmqc.MQRC_NO_MSG_AVAILABLE
+    reason_names = _reason_names(cmqc)
     # Computed once here, not rebuilt on every get().
     browse_mask = cmqc.MQGMO_BROWSE_FIRST | cmqc.MQGMO_BROWSE_NEXT | cmqc.MQGMO_BROWSE_MSG_UNDER_CURSOR
 
@@ -302,15 +329,14 @@ def make_queue_get_wrapper(tracer: Tracer, cmqc: Any) -> CallableWrapper:
         qmgr = _queue_manager(instance)
         qmid = getattr(qmgr, "_otel_qmid", None)
 
+        # An app that only browsed has not proven it consumes from this
+        # queue manager, so the browse case stays distinguishable rather
+        # than being folded into a plain receive.
         span = tracer.start_span(
-            name=_span_name(destination, "receive"),
-            kind=SpanKind.CONSUMER,
+            name=_span_name(destination, _RECEIVE),
+            kind=SpanKind.CLIENT,
+            attributes=_span_attributes(destination, _RECEIVE, qmid, browse=browse),
         )
-        if span.is_recording():
-            # An app that only browsed has not proven it consumes from this
-            # queue manager, so the browse case stays distinguishable rather
-            # than being folded into a plain receive.
-            _enrich_span(span, destination, "receive", qmid, browse=browse)
 
         # IBM's own ibmmq/mqotel.py calls trace.get_current_span() and
         # attaches a link to it for the incoming message, from inside the
@@ -332,7 +358,8 @@ def make_queue_get_wrapper(tracer: Tracer, cmqc: Any) -> CallableWrapper:
                 # for the duration of the call.
                 raise
             if destination_was_none:
-                _name_after_open(span, instance, "receive")
+                _name_after_open(span, instance, _RECEIVE)
+            span.set_attribute(error_attributes.ERROR_TYPE, _error_type(exc, reason_names))
             span.record_exception(exc)
             span.set_status(Status(StatusCode.ERROR, str(exc)))
             span.end()
@@ -343,7 +370,7 @@ def make_queue_get_wrapper(tracer: Tracer, cmqc: Any) -> CallableWrapper:
         if destination_was_none:
             # The queue may have just been opened lazily inside this call;
             # the name is unreadable before that.
-            _name_after_open(span, instance, "receive")
+            _name_after_open(span, instance, _RECEIVE)
         span.end()
         return result
 
@@ -388,6 +415,7 @@ def make_cb_wrapper(tracer: Tracer, cmqc: Any) -> CallableWrapper:
     msg_removed = cmqc.MQCBCT_MSG_REMOVED
     msg_not_removed = cmqc.MQCBCT_MSG_NOT_REMOVED
     no_msg_reason = cmqc.MQRC_NO_MSG_AVAILABLE
+    reason_names = _reason_names(cmqc)
 
     def wrapper(wrapped: Callable, instance: Any, args: tuple, kwargs: dict) -> Any:
         if not is_instrumentation_enabled():
@@ -438,13 +466,16 @@ def make_cb_wrapper(tracer: Tracer, cmqc: Any) -> CallableWrapper:
                 qmgr = cb_kwargs.get("queue_manager")
                 qmid = getattr(qmgr, "_otel_qmid", None)
                 span = tracer.start_span(
-                    name=_span_name(destination, "receive"),
+                    name=_span_name(destination, _PROCESS),
                     kind=SpanKind.CONSUMER,
+                    attributes=_span_attributes(destination, _PROCESS, qmid),
                 )
-                if span.is_recording():
-                    _enrich_span(span, destination, "receive", qmid)
                 with trace.use_span(span, end_on_exit=True):
-                    return call_original()
+                    try:
+                        return call_original()
+                    except Exception as exc:
+                        span.set_attribute(error_attributes.ERROR_TYPE, _error_type(exc, reason_names))
+                        raise
             except Exception as exc:  # pylint: disable=broad-except
                 if called:
                     # original_callback itself raised; it already ran

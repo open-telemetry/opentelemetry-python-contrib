@@ -16,7 +16,7 @@ components:
     - iblancasa
 
   instrumentation/opentelemetry-instrumentation-ibmmq:
-    - Aryan16138
+    - shashank-reddy-nr
 
   instrumentation/opentelemetry-instrumentation-botocore:
     - lukeina2z
