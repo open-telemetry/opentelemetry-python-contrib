@@ -353,19 +353,20 @@ def _get_route_details(scope: dict[str, Any]) -> str | None:
         The path to the route if found, otherwise None.
     """
     app = cast(applications.Starlette, scope["app"])
+    root_path: str = scope.get("root_path", "")
     route: str | None = None
 
     for starlette_route in app.routes:
         match, _ = starlette_route.matches(scope)
         if match == Match.FULL:
             try:
-                route = starlette_route.path
+                route = f"{root_path}{starlette_route.path}"
             except AttributeError:
                 # routes added via host routing won't have a path attribute
                 route = scope.get("path")
             break
         if match == Match.PARTIAL:
-            route = starlette_route.path
+            route = f"{root_path}{starlette_route.path}"
     return route
 
 
