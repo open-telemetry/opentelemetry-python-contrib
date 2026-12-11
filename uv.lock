@@ -40,6 +40,7 @@ members = [
     "opentelemetry-instrumentation-flask",
     "opentelemetry-instrumentation-grpc",
     "opentelemetry-instrumentation-httpx",
+    "opentelemetry-instrumentation-ibmmq",
     "opentelemetry-instrumentation-jinja2",
     "opentelemetry-instrumentation-kafka-python",
     "opentelemetry-instrumentation-logging",
@@ -2574,6 +2575,17 @@ wheels = [
 ]
 
 [[package]]
+name = "ibmmq"
+version = "2.1.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/63/68/d495039aa3502748813e31e8916f0d66a167dfc6f5429ba02a1e820f29b5/ibmmq-2.1.2.tar.gz", hash = "sha256:b9fc092f9ffa2ddf03e49558c726f458cab9e74a260a0cc2da2b944f5a27adcc", size = 438267, upload-time = "2026-10-13T11:29:35.001Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ff/87/9f41239c05b021d6872a06606eba9c10d5c26319e43a21e1874a4817caac/ibmmq-2.1.2-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:886027536575607e0f5ab5c6d691aa66565420b725098f7d95cc8352aca16ad1", size = 396587, upload-time = "2026-10-13T11:29:28.8Z" },
+    { url = "https://files.pythonhosted.org/packages/0a/8a/4e79f8ce4a02379f5847a72bc94502c6e077438a299a659681a64eccd458/ibmmq-2.1.2-cp39-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:f6dbaf11fffc59cd92da76b1ff05e648050e830e9856e5ee9fda9747d9a2d989", size = 438526, upload-time = "2026-10-13T11:29:30.849Z" },
+    { url = "https://files.pythonhosted.org/packages/df/68/7e38be9e6291a043f0f7ac40fbc7346a033efc34f2de2506fa6581df507e/ibmmq-2.1.2-cp39-abi3-win_amd64.whl", hash = "sha256:d9b9331d7d571ef5f3d1fff996918b2b7bf0b5218d8e00cb0da47bba17b2efdf", size = 401394, upload-time = "2026-10-13T11:29:32.964Z" },
+]
+
+[[package]]
 name = "id"
 version = "1.6.1"
 source = { registry = "https://pypi.org/simple" }
@@ -4563,6 +4575,33 @@ requires-dist = [
 provides-extras = ["instruments", "instruments-any"]
 
 [[package]]
+name = "opentelemetry-instrumentation-ibmmq"
+source = { editable = "instrumentation/opentelemetry-instrumentation-ibmmq" }
+dependencies = [
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-instrumentation" },
+    { name = "opentelemetry-semantic-conventions" },
+    { name = "wrapt" },
+]
+
+[package.optional-dependencies]
+instruments-any = [
+    { name = "ibmmq" },
+    { name = "pymqi" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "ibmmq", marker = "extra == 'instruments-any'", specifier = ">=2.0,<3.0" },
+    { name = "opentelemetry-api", git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-api&branch=main" },
+    { name = "opentelemetry-instrumentation", editable = "opentelemetry-instrumentation" },
+    { name = "opentelemetry-semantic-conventions", git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-semantic-conventions&branch=main" },
+    { name = "pymqi", marker = "extra == 'instruments-any'", specifier = ">=1.12,<2.0" },
+    { name = "wrapt", specifier = ">=1.0.0,<3.0.0" },
+]
+provides-extras = ["instruments", "instruments-any"]
+
+[[package]]
 name = "opentelemetry-instrumentation-jinja2"
 source = { editable = "instrumentation/opentelemetry-instrumentation-jinja2" }
 dependencies = [
@@ -6487,6 +6526,12 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/d1/48/96b923a2d29456896c7f11f8e6104339818112f5a8621f42ba51f131a510/pymongo-4.19.0-cp315-cp315t-win_amd64.whl", hash = "sha256:f17b100fdc16b65c12997ec4fcc78eecc0a6395254c7ec92a4596e855ff1f33a", size = 835209, upload-time = "2026-10-14T19:48:14.063Z" },
     { url = "https://files.pythonhosted.org/packages/46/6b/2ede9f64d96393e8111d250620f5340d64e62f4617322a43800516027ce9/pymongo-4.19.0-cp315-cp315t-win_arm64.whl", hash = "sha256:bfcb5f8912edd9714a52564ad41c0dcd72e5408d1d3d67b41f6145df4a516318", size = 827452, upload-time = "2026-10-14T19:48:17.534Z" },
 ]
+
+[[package]]
+name = "pymqi"
+version = "1.12.13"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/4e/a1/ab26ff7a6fa2a866bd2b50a49d8e3d2942d395ab59dfc1a9f9baf2ed6480/pymqi-1.12.13.tar.gz", hash = "sha256:a74a48d6f0c59180f678a926927b69d8d7e7df0b228f8903c08b95f54627051c", size = 90972, upload-time = "2025-11-18T16:27:39.588Z" }
 
 [[package]]
 name = "pymssql"

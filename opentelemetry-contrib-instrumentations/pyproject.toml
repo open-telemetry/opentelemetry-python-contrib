@@ -54,6 +54,7 @@ dependencies = [
     "opentelemetry-instrumentation-flask==0.68b0.dev",
     "opentelemetry-instrumentation-grpc==0.68b0.dev",
     "opentelemetry-instrumentation-httpx==0.68b0.dev",
+    "opentelemetry-instrumentation-ibmmq==0.68b0.dev",
     "opentelemetry-instrumentation-jinja2==0.68b0.dev",
     "opentelemetry-instrumentation-kafka-python==0.68b0.dev",
     "opentelemetry-instrumentation-logging==0.68b0.dev",
