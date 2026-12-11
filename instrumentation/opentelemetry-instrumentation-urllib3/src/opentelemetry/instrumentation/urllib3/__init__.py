@@ -198,6 +198,7 @@ from opentelemetry.instrumentation._semconv import (
     _OpenTelemetryStabilitySignalType,
     _report_new,
     _report_old,
+    _set_http_client_server_address,
     _set_http_host_client,
     _set_http_method,
     _set_http_net_peer_name_client,
@@ -455,6 +456,8 @@ def _instrument(
             sem_conv_opt_in_mode,
         )
         _set_http_url(span_attributes, url, sem_conv_opt_in_mode)
+        if _report_new(sem_conv_opt_in_mode):
+            _set_http_client_server_address(span_attributes, url)
 
         span_attributes.update(
             get_custom_header_attributes(
