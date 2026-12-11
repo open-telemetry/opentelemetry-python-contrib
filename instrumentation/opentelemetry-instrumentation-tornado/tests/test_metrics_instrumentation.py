@@ -4,12 +4,13 @@
 
 import asyncio
 import platform
+from collections.abc import Callable
 from timeit import default_timer
 from unittest.mock import patch
 
 import tornado.testing
 import tornado.websocket
-from tornado.httpclient import HTTPClientError
+from tornado.httpclient import HTTPClientError, HTTPRequest, HTTPResponse
 from tornado.testing import AsyncHTTPTestCase
 
 from opentelemetry import trace
@@ -33,6 +34,10 @@ from opentelemetry.semconv.attributes.http_attributes import (
     HTTP_REQUEST_METHOD,
     HTTP_RESPONSE_STATUS_CODE,
 )
+from opentelemetry.semconv.attributes.server_attributes import (
+    SERVER_ADDRESS,
+    SERVER_PORT,
+)
 from opentelemetry.semconv.attributes.url_attributes import (
     URL_FULL,
     URL_PATH,
@@ -42,6 +47,7 @@ from opentelemetry.semconv.attributes.url_attributes import (
 from opentelemetry.semconv.attributes.user_agent_attributes import (
     USER_AGENT_ORIGINAL,
 )
+from opentelemetry.semconv.metrics.http_metrics import HTTP_CLIENT_REQUEST_DURATION
 from opentelemetry.test.test_base import TestBase
 from opentelemetry.trace import SpanKind
 
@@ -467,6 +473,43 @@ class TestTornadoSemconvHttpNew(TornadoSemconvTestBase):
         with patch.dict("os.environ", {OTEL_SEMCONV_STABILITY_OPT_IN: "http"}):
             TornadoInstrumentor().instrument()
 
+    def test_client_metrics_use_default_server_port(self) -> None:
+        def respond(request: HTTPRequest, callback: Callable[[HTTPResponse], None]) -> None:
+            callback(HTTPResponse(request, 200, request_time=0.1))
+
+        cases = (
+            ("http://plain.example.com/", "plain.example.com", 80),
+            ("https://secure.example.com/", "secure.example.com", 443),
+        )
+        with patch.object(self.http_client, "fetch_impl", side_effect=respond):
+            for url, _, _ in cases:
+                self.fetch(url, raise_error=True)
+
+        metrics = {metric.name: metric for metric in self.get_sorted_metrics(SCOPE)}
+        points = metrics[HTTP_CLIENT_REQUEST_DURATION].data.data_points
+        self.assertEqual(len(points), len(cases))
+        attributes_by_host = {point.attributes[SERVER_ADDRESS]: point.attributes for point in points}
+        for url, host, port in cases:
+            with self.subTest(url=url):
+                attributes = attributes_by_host[host]
+                self.assertEqual(attributes[HTTP_REQUEST_METHOD], "GET")
+                self.assertEqual(attributes[HTTP_RESPONSE_STATUS_CODE], 200)
+                self.assertEqual(attributes[SERVER_PORT], port)
+
+    def test_client_metrics_keep_server_address_for_invalid_port(self) -> None:
+        def respond(request: HTTPRequest, callback: Callable[[HTTPResponse], None]) -> None:
+            callback(HTTPResponse(request, 599, request_time=0.1))
+
+        with patch.object(self.http_client, "fetch_impl", side_effect=respond):
+            self.fetch("http://example.com:65536/")
+
+        metrics = {metric.name: metric for metric in self.get_sorted_metrics(SCOPE)}
+        points = metrics[HTTP_CLIENT_REQUEST_DURATION].data.data_points
+        self.assertEqual(len(points), 1)
+        attributes = points[0].attributes
+        self.assertEqual(attributes[SERVER_ADDRESS], "example.com")
+        self.assertNotIn(SERVER_PORT, attributes)
+
     def test_server_metrics_recorded_once_on_unhandled_exception(self):
         self._assert_server_metrics_recorded_once("/error", 500, self.HISTOGRAMS, HTTP_RESPONSE_STATUS_CODE)
 
@@ -731,6 +774,9 @@ class TestTornadoSemconvHttpDup(TornadoSemconvTestBase):
                     old_client_found = True if metric.name == "http.client.duration" else old_client_found
                 if new_attribute := attributes.get("http.request.method"):
                     self.assertEqual(new_attribute, "_OTHER")
+                    if metric.name == "http.client.request.duration":
+                        self.assertEqual(attributes[SERVER_ADDRESS], "127.0.0.1")
+                        self.assertEqual(attributes[SERVER_PORT], self.get_http_port())
                     new_server_found = True if metric.name == "http.server.active_requests" else new_server_found
                     new_client_found = True if metric.name == "http.client.request.duration" else new_client_found
 
@@ -772,5 +818,13 @@ class TestTornadoSemconvHttpDup(TornadoSemconvTestBase):
             elif metric.name == "http.client.request.duration":
                 new_duration_found = True
                 self.assertEqual(metric.unit, "s")
+            if metric.name in (
+                "http.client.request.duration",
+                "http.client.request.body.size",
+                "http.client.response.body.size",
+            ):
+                for point in metric.data.data_points:
+                    self.assertEqual(point.attributes[SERVER_ADDRESS], "127.0.0.1")
+                    self.assertEqual(point.attributes[SERVER_PORT], self.get_http_port())
         self.assertTrue(old_duration_found, "Old semconv client metric not found")
         self.assertTrue(new_duration_found, "New semconv client metric not found")
