@@ -17,6 +17,11 @@ from opentelemetry.instrumentation.boto3sqs import (
     Boto3SQSInstrumentor,
     Boto3SQSSetter,
 )
+from opentelemetry.instrumentation.utils import (
+    is_http_instrumentation_enabled,
+    is_instrumentation_enabled,
+    suppress_instrumentation,
+)
 from opentelemetry.semconv._incubating.attributes import messaging_attributes
 from opentelemetry.semconv.trace import (
     MessagingDestinationKindValues,
@@ -110,6 +115,118 @@ class TestBoto3SQSInstrumentor(TestCase):
             with self._active_instrumentor():
                 self._assert_instrumented(_make_sqs_resource(session=session).meta.client)
                 self._assert_instrumented(_make_sqs_resource(session=session).meta.client)
+
+
+class TestBoto3SQSSuppression(TestBase):
+    def setUp(self):
+        super().setUp()
+        self._queue_url = "https://sqs.us-east-1.amazonaws.com/123456789012/test-queue"
+        Boto3SQSInstrumentor().instrument()
+        self._client = _make_sqs_client()
+
+    def tearDown(self):
+        super().tearDown()
+        if Boto3SQSInstrumentor().is_instrumented_by_opentelemetry:
+            Boto3SQSInstrumentor().uninstrument()
+
+    @staticmethod
+    def _record_make_request(
+        parsed_response: dict[str, Any] | None = None,
+        *,
+        error: Exception | None = None,
+    ) -> tuple[Any, list[tuple[str, bool, bool]]]:
+        recorded: list[tuple[str, bool, bool]] = []
+
+        def _fake_make_request(_self, operation_model, _request_dict):
+            recorded.append(
+                (
+                    operation_model.name,
+                    is_instrumentation_enabled(),
+                    is_http_instrumentation_enabled(),
+                )
+            )
+            if error is not None:
+                raise error
+            return (AWSResponse("http://mock", 200, {}, b""), parsed_response or {})
+
+        return _fake_make_request, recorded
+
+    def test_suppresses_downstream_instrumentation_for_traced_operations(self) -> None:
+        fake_send, recorded_send = self._record_make_request({"MessageId": "m-1"})
+        with mock.patch("botocore.endpoint.Endpoint.make_request", fake_send):
+            self._client.send_message(QueueUrl=self._queue_url, MessageBody="hello")
+        self.assertEqual(recorded_send, [("SendMessage", False, False)])
+        self.assertTrue(is_instrumentation_enabled())
+        self.assertTrue(is_http_instrumentation_enabled())
+
+        fake_batch, recorded_batch = self._record_make_request(
+            {"Successful": [{"Id": "1", "MessageId": "m-1"}], "Failed": []}
+        )
+        with mock.patch("botocore.endpoint.Endpoint.make_request", fake_batch):
+            self._client.send_message_batch(
+                QueueUrl=self._queue_url,
+                Entries=[{"Id": "1", "MessageBody": "hello"}],
+            )
+        self.assertEqual(recorded_batch, [("SendMessageBatch", False, False)])
+        self.assertTrue(is_instrumentation_enabled())
+        self.assertTrue(is_http_instrumentation_enabled())
+
+        fake_recv, recorded_recv = self._record_make_request(
+            {"Messages": [{"MessageId": "m-1", "ReceiptHandle": "rh-1", "Body": "hello"}]}
+        )
+        with mock.patch("botocore.endpoint.Endpoint.make_request", fake_recv):
+            resp = self._client.receive_message(QueueUrl=self._queue_url)
+        self.assertEqual(recorded_recv, [("ReceiveMessage", False, False)])
+        self.assertTrue(is_instrumentation_enabled())
+        self.assertTrue(is_http_instrumentation_enabled())
+
+        for msg in resp["Messages"]:
+            self.assertEqual(msg["MessageId"], "m-1")
+        fake_del, recorded_del = self._record_make_request({})
+        with mock.patch("botocore.endpoint.Endpoint.make_request", fake_del):
+            self._client.delete_message(QueueUrl=self._queue_url, ReceiptHandle="rh-1")
+        self.assertEqual(recorded_del, [("DeleteMessage", True, True)])
+
+        spans = self.get_finished_spans()
+        self.assertEqual(
+            [span.name for span in spans],
+            ["test-queue send", "test-queue send", "test-queue receive", "test-queue process"],
+        )
+
+    def test_does_not_suppress_delete_message_batch(self) -> None:
+        fake_del_batch, recorded_del_batch = self._record_make_request({"Successful": [], "Failed": []})
+        with mock.patch("botocore.endpoint.Endpoint.make_request", fake_del_batch):
+            self._client.delete_message_batch(
+                QueueUrl=self._queue_url,
+                Entries=[{"Id": "1", "ReceiptHandle": "rh-1"}],
+            )
+        self.assertEqual(recorded_del_batch, [("DeleteMessageBatch", True, True)])
+        self.assertEqual(len(self.get_finished_spans()), 0)
+
+    def test_downstream_suppression_restored_on_error(self) -> None:
+        fake_err, recorded = self._record_make_request(error=RuntimeError("boom"))
+        with mock.patch("botocore.endpoint.Endpoint.make_request", fake_err):
+            with self.assertRaisesRegex(RuntimeError, "boom"):
+                self._client.send_message(QueueUrl=self._queue_url, MessageBody="hello")
+            with self.assertRaisesRegex(RuntimeError, "boom"):
+                self._client.receive_message(QueueUrl=self._queue_url)
+        self.assertEqual(
+            recorded,
+            [("SendMessage", False, False), ("ReceiveMessage", False, False)],
+        )
+        self.assertTrue(is_instrumentation_enabled())
+        self.assertTrue(is_http_instrumentation_enabled())
+
+    def test_receive_message_respects_suppress_instrumentation(self) -> None:
+        fake_recv, recorded_recv = self._record_make_request(
+            {"Messages": [{"MessageId": "m-1", "ReceiptHandle": "rh-1", "Body": "hello"}]}
+        )
+        with mock.patch("botocore.endpoint.Endpoint.make_request", fake_recv):
+            with suppress_instrumentation():
+                resp = self._client.receive_message(QueueUrl=self._queue_url)
+        self.assertEqual(recorded_recv, [("ReceiveMessage", False, False)])
+        self.assertEqual(len(resp["Messages"]), 1)
+        self.assertEqual(len(self.get_finished_spans()), 0)
 
 
 class TestBoto3SQSGetter(TestCase):
