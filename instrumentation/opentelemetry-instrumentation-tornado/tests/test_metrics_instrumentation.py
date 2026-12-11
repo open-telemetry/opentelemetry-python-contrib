@@ -496,7 +496,6 @@ class TestTornadoSemconvHttpNew(TornadoSemconvTestBase):
                         HTTP_RESPONSE_STATUS_CODE: 200,
                         SERVER_ADDRESS: "example.com",
                         SERVER_PORT: port,
-                        URL_FULL: url,
                     },
                 )
 
