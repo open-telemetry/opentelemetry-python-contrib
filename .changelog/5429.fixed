@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-asyncio`: fix `to_thread()` with partials of unnamed callables
