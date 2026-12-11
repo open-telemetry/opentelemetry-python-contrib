@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-tornado`: send server attributes on client spans on stable http semconv
