@@ -4,12 +4,13 @@
 
 import asyncio
 import platform
+from collections.abc import Callable
 from timeit import default_timer
 from unittest.mock import patch
 
 import tornado.testing
 import tornado.websocket
-from tornado.httpclient import HTTPClientError
+from tornado.httpclient import HTTPClientError, HTTPRequest, HTTPResponse
 from tornado.testing import AsyncHTTPTestCase
 
 from opentelemetry import trace
@@ -46,6 +47,7 @@ from opentelemetry.semconv.attributes.url_attributes import (
 from opentelemetry.semconv.attributes.user_agent_attributes import (
     USER_AGENT_ORIGINAL,
 )
+from opentelemetry.semconv.metrics.http_metrics import HTTP_CLIENT_REQUEST_DURATION
 from opentelemetry.test.test_base import TestBase
 from opentelemetry.trace import SpanKind
 
@@ -470,6 +472,33 @@ class TestTornadoSemconvHttpNew(TornadoSemconvTestBase):
         _OpenTelemetrySemanticConventionStability._initialized = False
         with patch.dict("os.environ", {OTEL_SEMCONV_STABILITY_OPT_IN: "http"}):
             TornadoInstrumentor().instrument()
+
+    def test_client_metrics_use_default_server_port(self) -> None:
+        def respond(request: HTTPRequest, callback: Callable[[HTTPResponse], None]) -> None:
+            callback(HTTPResponse(request, 200, request_time=0.1))
+
+        urls_and_ports = {"http://example.com/": 80, "https://example.com/": 443}
+        with patch.object(self.http_client, "fetch_impl", side_effect=respond):
+            for url in urls_and_ports:
+                self.fetch(url, raise_error=True)
+
+        metrics = {metric.name: metric for metric in self.get_sorted_metrics(SCOPE)}
+        points = metrics[HTTP_CLIENT_REQUEST_DURATION].data.data_points
+        self.assertEqual(len(points), len(urls_and_ports))
+        attributes_by_url = {point.attributes[URL_FULL]: point.attributes for point in points}
+        for url, port in urls_and_ports.items():
+            with self.subTest(url=url):
+                attributes = attributes_by_url[url]
+                self.assertEqual(
+                    attributes,
+                    {
+                        HTTP_REQUEST_METHOD: "GET",
+                        HTTP_RESPONSE_STATUS_CODE: 200,
+                        SERVER_ADDRESS: "example.com",
+                        SERVER_PORT: port,
+                        URL_FULL: url,
+                    },
+                )
 
     def test_server_metrics_recorded_once_on_unhandled_exception(self):
         self._assert_server_metrics_recorded_once("/error", 500, self.HISTOGRAMS, HTTP_RESPONSE_STATUS_CODE)
