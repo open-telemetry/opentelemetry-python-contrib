@@ -9,6 +9,9 @@ on:
 permissions:
   contents: read
 
+env:
+  UV_LOCKED: "1"
+
 jobs:
   prereqs:
     runs-on: ubuntu-latest
@@ -40,15 +43,14 @@ jobs:
     needs: prereqs
     permissions:
       contents: write # required for pushing branches
-      pull-requests: write # required for creating and editing pull requests
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # zizmor: ignore[artipacked] Credentials are required by the branch pushes below.
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Create release branch
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PRERELEASE_VERSION: ${{ github.event.inputs.prerelease_version }}
         run: |
           if [[ -z $PRERELEASE_VERSION ]]; then
@@ -73,6 +75,7 @@ jobs:
             exit 1
           fi
 
+          gh auth setup-git
           git push origin HEAD:$release_branch_name
 
           echo "STABLE_VERSION=$stable_version" >> $GITHUB_ENV
@@ -88,13 +91,11 @@ jobs:
           python-version: '3.10'
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-      - name: Install tox and towncrier
-        run: uv sync --locked --only-group tox --only-group towncrier
       - name: run tox
-        run: uv run --no-sync tox -e generate
+        run: uv run --only-group tox tox -e generate
 
       - name: Generate changelog
-        run: uv run --no-sync towncrier build --yes --version "$STABLE_VERSION/$UNSTABLE_VERSION"
+        run: uv run --only-group towncrier towncrier build --yes --version "$STABLE_VERSION/$UNSTABLE_VERSION"
 
       - name: Use CLA approved github bot
         run: .github/scripts/use-cla-approved-github-bot.sh
@@ -109,15 +110,17 @@ jobs:
       - name: Create pull request against the release branch
         id: create_release_branch_pr
         env:
-          # not using secrets.GITHUB_TOKEN since pull requests from that token do not run workflows
-          GITHUB_TOKEN: ${{ steps.otelbot-token.outputs.token }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # not using secrets.GITHUB_TOKEN for pr create since pull requests from that token do not run workflows
+          PR_TOKEN: ${{ steps.otelbot-token.outputs.token }}
         run: |
           message="Prepare release ${STABLE_VERSION}/${UNSTABLE_VERSION}"
           branch="otelbot/prepare-release-${STABLE_VERSION}-${UNSTABLE_VERSION}"
 
           git commit -a -m "$message"
+          gh auth setup-git
           git push origin HEAD:$branch
-          pr_url=$(gh pr create --title "[$RELEASE_BRANCH_NAME] $message" \
+          pr_url=$(GITHUB_TOKEN="${PR_TOKEN}" gh pr create --title "[$RELEASE_BRANCH_NAME] $message" \
                        --body "$message." \
                        --head $branch \
                        --base $RELEASE_BRANCH_NAME)
@@ -126,7 +129,7 @@ jobs:
       - name: Add prepare-release label to PR
         if: steps.create_release_branch_pr.outputs.pr_url != ''
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.otelbot-token.outputs.token }}
           PR_URL: ${{ steps.create_release_branch_pr.outputs.pr_url }}
         run: |
           gh pr edit "$PR_URL" --add-label "prepare-release"
@@ -136,12 +139,10 @@ jobs:
     needs: prereqs
     permissions:
       contents: write # required for pushing branches
-      pull-requests: write # required for creating and editing pull requests
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # zizmor: ignore[artipacked] Credentials are required by the branch push below.
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Set environment variables
         env:
@@ -195,13 +196,11 @@ jobs:
           python-version: '3.10'
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-      - name: Install tox and towncrier
-        run: uv sync --locked --only-group tox --only-group towncrier
       - name: run tox
-        run: uv run --no-sync tox -e generate
+        run: uv run --only-group tox tox -e generate
 
       - name: Generate changelog
-        run: uv run --no-sync towncrier build --yes --version "$STABLE_VERSION/$UNSTABLE_VERSION"
+        run: uv run --only-group towncrier towncrier build --yes --version "$STABLE_VERSION/$UNSTABLE_VERSION"
 
       - name: Use CLA approved github bot
         run: .github/scripts/use-cla-approved-github-bot.sh
@@ -216,16 +215,18 @@ jobs:
       - name: Create pull request against main
         id: create_main_pr
         env:
-          # not using secrets.GITHUB_TOKEN since pull requests from that token do not run workflows
-          GITHUB_TOKEN: ${{ steps.otelbot-token-main.outputs.token }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # not using secrets.GITHUB_TOKEN for pr create since pull requests from that token do not run workflows
+          PR_TOKEN: ${{ steps.otelbot-token-main.outputs.token }}
         run: |
           message="Update version to ${STABLE_NEXT_VERSION}/${UNSTABLE_NEXT_VERSION}"
           body="Update version to \`${STABLE_NEXT_VERSION}/${UNSTABLE_NEXT_VERSION}\`."
           branch="otelbot/update-version-to-${STABLE_NEXT_VERSION}-${UNSTABLE_NEXT_VERSION}"
 
           git commit -a -m "$message"
+          gh auth setup-git
           git push origin HEAD:$branch
-          pr_url=$(gh pr create --title "$message" \
+          pr_url=$(GITHUB_TOKEN="${PR_TOKEN}" gh pr create --title "$message" \
                        --body "$body" \
                        --head $branch \
                        --base main)
@@ -234,7 +235,7 @@ jobs:
       - name: Add prepare-release label to PR
         if: steps.create_main_pr.outputs.pr_url != ''
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.otelbot-token-main.outputs.token }}
           PR_URL: ${{ steps.create_main_pr.outputs.pr_url }}
         run: |
           gh pr edit "$PR_URL" --add-label "prepare-release" --add-label "Skip Changelog"

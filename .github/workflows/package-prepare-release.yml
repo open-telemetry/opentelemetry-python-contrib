@@ -18,6 +18,9 @@ on:
 permissions:
   contents: read
 
+env:
+  UV_LOCKED: "1"
+
 run-name: "[Package][${{ inputs.package }}] Prepare release"
 jobs:
   prereqs:
@@ -96,12 +99,10 @@ jobs:
     needs: prereqs
     permissions:
       contents: write # required for pushing branches
-      pull-requests: write # required for creating pull requests
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # zizmor: ignore[artipacked] Credentials are required by the branch pushes below.
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Set environment variables
         env:
@@ -118,7 +119,10 @@ jobs:
           echo "PACKAGE_NAME=$PACKAGE_NAME_OUTPUT" >> $GITHUB_ENV
 
       - name: Create package release branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          gh auth setup-git
           git push origin HEAD:$RELEASE_BRANCH_NAME
 
       - name: Update package version
@@ -132,13 +136,11 @@ jobs:
           python-version: '3.10'
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-      - name: Install tox and towncrier
-        run: uv sync --locked --only-group tox --only-group towncrier
       - name: run tox
-        run: uv run --no-sync tox -e generate
+        run: uv run --only-group tox tox -e generate
 
       - name: Generate changelog
-        run: uv run --no-sync towncrier build --yes --version "$VERSION" --dir "$(dirname $CHANGELOG)"
+        run: uv run --only-group towncrier towncrier build --yes --version "$VERSION" --dir "$(dirname "$CHANGELOG")"
 
       - name: Use CLA approved github bot
         run: .github/scripts/use-cla-approved-github-bot.sh
@@ -152,15 +154,17 @@ jobs:
 
       - name: Create pull request against the release branch
         env:
-          # not using secrets.GITHUB_TOKEN since pull requests from that token do not run workflows
-          GITHUB_TOKEN: ${{ steps.otelbot-token.outputs.token }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # not using secrets.GITHUB_TOKEN for pr create since pull requests from that token do not run workflows
+          PR_TOKEN: ${{ steps.otelbot-token.outputs.token }}
         run: |
           message="Prepare release for ${PACKAGE_NAME} v${VERSION}"
           branch="otelbot/prepare-${RELEASE_BRANCH_NAME}"
 
           git commit -a -m "$message"
+          gh auth setup-git
           git push origin HEAD:$branch
-          gh pr create --title "[$RELEASE_BRANCH_NAME] $message" \
+          GITHUB_TOKEN="${PR_TOKEN}" gh pr create --title "[$RELEASE_BRANCH_NAME] $message" \
                        --body "$message." \
                        --head $branch \
                        --base $RELEASE_BRANCH_NAME
@@ -170,12 +174,10 @@ jobs:
     needs: prereqs
     permissions:
       contents: write # required for pushing branches
-      pull-requests: write # required for creating pull requests
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # zizmor: ignore[artipacked] Credentials are required by the branch push below.
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Set environment variables
         env:
@@ -202,13 +204,11 @@ jobs:
           python-version: '3.10'
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-      - name: Install tox and towncrier
-        run: uv sync --locked --only-group tox --only-group towncrier
       - name: run tox
-        run: uv run --no-sync tox -e generate
+        run: uv run --only-group tox tox -e generate
 
       - name: Generate changelog
-        run: uv run --no-sync towncrier build --yes --version "$VERSION" --dir "$(dirname $CHANGELOG)"
+        run: uv run --only-group towncrier towncrier build --yes --version "$VERSION" --dir "$(dirname "$CHANGELOG")"
 
       - name: Use CLA approved github bot
         run: .github/scripts/use-cla-approved-github-bot.sh
@@ -222,16 +222,18 @@ jobs:
 
       - name: Create pull request against main
         env:
-          # not using secrets.GITHUB_TOKEN since pull requests from that token do not run workflows
-          GITHUB_TOKEN: ${{ steps.otelbot-token-main.outputs.token }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # not using secrets.GITHUB_TOKEN for pr create since pull requests from that token do not run workflows
+          PR_TOKEN: ${{ steps.otelbot-token-main.outputs.token }}
         run: |
           message="Update ${PACKAGE_NAME} version to v${NEXT_VERSION}"
           body="Update \`${PACKAGE_NAME}\` version to v\`${NEXT_VERSION}\`."
           branch="otelbot/update-${PACKAGE_NAME}-version-to-v${NEXT_VERSION}"
 
           git commit -a -m "$message"
+          gh auth setup-git
           git push origin HEAD:$branch
-          gh pr create --title "$message" \
+          GITHUB_TOKEN="${PR_TOKEN}" gh pr create --title "$message" \
                        --body "$body" \
                        --head $branch \
                        --base main

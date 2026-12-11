@@ -5,17 +5,18 @@ on:
 permissions:
   contents: read
 
+env:
+  UV_LOCKED: "1"
+
 jobs:
   prepare-patch-release:
     permissions:
       contents: write # required for pushing branches
-      pull-requests: write # required for creating and editing pull requests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # zizmor: ignore[artipacked] Credentials are required by the branch push below.
-          persist-credentials: true
+          persist-credentials: false
 
       - run: |
           if [[ ! $GITHUB_REF_NAME =~ ^release/v[0-9]+\.[0-9]+\.x-0\.[0-9]+bx$ ]]; then
@@ -63,13 +64,11 @@ jobs:
           python-version: '3.10'
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-      - name: Install tox and towncrier
-        run: uv sync --locked --only-group tox --only-group towncrier
       - name: run tox
-        run: uv run --no-sync tox -e generate
+        run: uv run --only-group tox tox -e generate
 
       - name: Generate changelog
-        run: uv run --no-sync towncrier build --yes --version "$STABLE_VERSION/$UNSTABLE_VERSION"
+        run: uv run --only-group towncrier towncrier build --yes --version "$STABLE_VERSION/$UNSTABLE_VERSION"
 
       - name: Use CLA approved github bot
         run: .github/scripts/use-cla-approved-github-bot.sh
@@ -84,15 +83,17 @@ jobs:
       - name: Create pull request
         id: create_pr
         env:
-          # not using secrets.GITHUB_TOKEN since pull requests from that token do not run workflows
-          GITHUB_TOKEN: ${{ steps.otelbot-token.outputs.token }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # not using secrets.GITHUB_TOKEN for pr create since pull requests from that token do not run workflows
+          PR_TOKEN: ${{ steps.otelbot-token.outputs.token }}
         run: |
           message="Prepare release ${STABLE_VERSION}/${UNSTABLE_VERSION}"
           branch="otelbot/prepare-release-${STABLE_VERSION}-${UNSTABLE_VERSION}"
 
           git commit -a -m "$message"
+          gh auth setup-git
           git push origin HEAD:$branch
-          pr_url=$(gh pr create --title "[$GITHUB_REF_NAME] $message" \
+          pr_url=$(GITHUB_TOKEN="${PR_TOKEN}" gh pr create --title "[$GITHUB_REF_NAME] $message" \
                        --body "$message." \
                        --head $branch \
                        --base $GITHUB_REF_NAME)
@@ -101,7 +102,7 @@ jobs:
       - name: Add prepare-release label to PR
         if: steps.create_pr.outputs.pr_url != ''
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.otelbot-token.outputs.token }}
           PR_URL: ${{ steps.create_pr.outputs.pr_url }}
         run: |
           gh pr edit "$PR_URL" --add-label "prepare-release"
@@ -109,8 +110,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: main
-          # zizmor: ignore[artipacked] Credentials are required by the branch push below.
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Use CLA approved github bot
         run: .github/scripts/use-cla-approved-github-bot.sh
@@ -118,7 +118,8 @@ jobs:
       - name: Backport patch release changelog to main
         id: backport_pr
         env:
-          GITHUB_TOKEN: ${{ steps.otelbot-token.outputs.token }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_TOKEN: ${{ steps.otelbot-token.outputs.token }}
         run: |
           release_branch="otelbot/prepare-release-${STABLE_VERSION}-${UNSTABLE_VERSION}"
           message="Backport ${STABLE_VERSION}/${UNSTABLE_VERSION} changelog"
@@ -131,8 +132,9 @@ jobs:
           git checkout FETCH_HEAD -- CHANGELOG.md
           git commit -m "$message"
 
+          gh auth setup-git
           git push origin HEAD:$branch
-          pr_url=$(gh pr create --title "$message" \
+          pr_url=$(GITHUB_TOKEN="${PR_TOKEN}" gh pr create --title "$message" \
                                 --body "$body" \
                                 --head $branch \
                                 --base main)
@@ -141,7 +143,7 @@ jobs:
       - name: Add Skip Changelog label to backport PR
         if: steps.backport_pr.outputs.pr_url != ''
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.otelbot-token.outputs.token }}
           PR_URL: ${{ steps.backport_pr.outputs.pr_url }}
         run: |
           gh pr edit "$PR_URL" --add-label "Skip Changelog"
