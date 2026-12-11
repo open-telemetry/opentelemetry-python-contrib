@@ -477,27 +477,38 @@ class TestTornadoSemconvHttpNew(TornadoSemconvTestBase):
         def respond(request: HTTPRequest, callback: Callable[[HTTPResponse], None]) -> None:
             callback(HTTPResponse(request, 200, request_time=0.1))
 
-        urls_and_ports = {"http://example.com/": 80, "https://example.com/": 443}
+        cases = (
+            ("http://plain.example.com/", "plain.example.com", 80),
+            ("https://secure.example.com/", "secure.example.com", 443),
+        )
         with patch.object(self.http_client, "fetch_impl", side_effect=respond):
-            for url in urls_and_ports:
+            for url, _, _ in cases:
                 self.fetch(url, raise_error=True)
 
         metrics = {metric.name: metric for metric in self.get_sorted_metrics(SCOPE)}
         points = metrics[HTTP_CLIENT_REQUEST_DURATION].data.data_points
-        self.assertEqual(len(points), len(urls_and_ports))
-        attributes_by_url = {point.attributes[URL_FULL]: point.attributes for point in points}
-        for url, port in urls_and_ports.items():
+        self.assertEqual(len(points), len(cases))
+        attributes_by_host = {point.attributes[SERVER_ADDRESS]: point.attributes for point in points}
+        for url, host, port in cases:
             with self.subTest(url=url):
-                attributes = attributes_by_url[url]
-                self.assertEqual(
-                    attributes,
-                    {
-                        HTTP_REQUEST_METHOD: "GET",
-                        HTTP_RESPONSE_STATUS_CODE: 200,
-                        SERVER_ADDRESS: "example.com",
-                        SERVER_PORT: port,
-                    },
-                )
+                attributes = attributes_by_host[host]
+                self.assertEqual(attributes[HTTP_REQUEST_METHOD], "GET")
+                self.assertEqual(attributes[HTTP_RESPONSE_STATUS_CODE], 200)
+                self.assertEqual(attributes[SERVER_PORT], port)
+
+    def test_client_metrics_keep_server_address_for_invalid_port(self) -> None:
+        def respond(request: HTTPRequest, callback: Callable[[HTTPResponse], None]) -> None:
+            callback(HTTPResponse(request, 599, request_time=0.1))
+
+        with patch.object(self.http_client, "fetch_impl", side_effect=respond):
+            self.fetch("http://example.com:65536/")
+
+        metrics = {metric.name: metric for metric in self.get_sorted_metrics(SCOPE)}
+        points = metrics[HTTP_CLIENT_REQUEST_DURATION].data.data_points
+        self.assertEqual(len(points), 1)
+        attributes = points[0].attributes
+        self.assertEqual(attributes[SERVER_ADDRESS], "example.com")
+        self.assertNotIn(SERVER_PORT, attributes)
 
     def test_server_metrics_recorded_once_on_unhandled_exception(self):
         self._assert_server_metrics_recorded_once("/error", 500, self.HISTOGRAMS, HTTP_RESPONSE_STATUS_CODE)

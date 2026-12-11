@@ -3,7 +3,7 @@
 
 import functools
 from time import time_ns
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
 from tornado.httpclient import HTTPError, HTTPRequest
 
@@ -204,12 +204,16 @@ def _create_metric_attributes_new(response):
     }
 
     try:
-        parsed_url = urlparse(response.request.url)
-        port = parsed_url.port
+        parsed_url = urlsplit(response.request.url)
     except ValueError:
         return metric_attributes
     if parsed_url.hostname:
         metric_attributes[SERVER_ADDRESS] = parsed_url.hostname
+
+    try:
+        port = parsed_url.port
+    except ValueError:
+        return metric_attributes
     if port is None:
         port = {"http": 80, "https": 443}.get(parsed_url.scheme)
     if port is not None:
