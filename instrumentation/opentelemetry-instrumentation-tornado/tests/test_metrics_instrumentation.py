@@ -432,6 +432,8 @@ class TestTornadoSemconvDefault(TornadoSemconvTestBase):
         self.assertNotIn(HTTP_REQUEST_METHOD, client_span.attributes)
         self.assertNotIn(URL_FULL, client_span.attributes)
         self.assertNotIn(HTTP_RESPONSE_STATUS_CODE, client_span.attributes)
+        self.assertNotIn(SERVER_ADDRESS, client_span.attributes)
+        self.assertNotIn(SERVER_PORT, client_span.attributes)
 
     def test_server_metrics_old_semconv(self):
         """Test that server metrics use old semantic conventions by default."""
@@ -473,7 +475,7 @@ class TestTornadoSemconvHttpNew(TornadoSemconvTestBase):
         with patch.dict("os.environ", {OTEL_SEMCONV_STABILITY_OPT_IN: "http"}):
             TornadoInstrumentor().instrument()
 
-    def test_client_metrics_use_default_server_port(self) -> None:
+    def test_client_spans_and_metrics_use_default_server_port(self) -> None:
         def respond(request: HTTPRequest, callback: Callable[[HTTPResponse], None]) -> None:
             callback(HTTPResponse(request, 200, request_time=0.1))
 
@@ -489,14 +491,21 @@ class TestTornadoSemconvHttpNew(TornadoSemconvTestBase):
         points = metrics[HTTP_CLIENT_REQUEST_DURATION].data.data_points
         self.assertEqual(len(points), len(cases))
         attributes_by_host = {point.attributes[SERVER_ADDRESS]: point.attributes for point in points}
+        spans_by_url = {
+            span.attributes[URL_FULL]: span.attributes
+            for span in self.memory_exporter.get_finished_spans()
+            if span.kind == SpanKind.CLIENT
+        }
         for url, host, port in cases:
             with self.subTest(url=url):
                 attributes = attributes_by_host[host]
                 self.assertEqual(attributes[HTTP_REQUEST_METHOD], "GET")
                 self.assertEqual(attributes[HTTP_RESPONSE_STATUS_CODE], 200)
                 self.assertEqual(attributes[SERVER_PORT], port)
+                self.assertEqual(spans_by_url[url][SERVER_ADDRESS], host)
+                self.assertEqual(spans_by_url[url][SERVER_PORT], port)
 
-    def test_client_metrics_keep_server_address_for_invalid_port(self) -> None:
+    def test_client_span_and_metric_keep_server_address_for_invalid_port(self) -> None:
         def respond(request: HTTPRequest, callback: Callable[[HTTPResponse], None]) -> None:
             callback(HTTPResponse(request, 599, request_time=0.1))
 
@@ -509,6 +518,10 @@ class TestTornadoSemconvHttpNew(TornadoSemconvTestBase):
         attributes = points[0].attributes
         self.assertEqual(attributes[SERVER_ADDRESS], "example.com")
         self.assertNotIn(SERVER_PORT, attributes)
+        client_span = self._get_client_span(self.memory_exporter.get_finished_spans())
+        self.assertIsNotNone(client_span)
+        self.assertEqual(client_span.attributes[SERVER_ADDRESS], "example.com")
+        self.assertNotIn(SERVER_PORT, client_span.attributes)
 
     def test_server_metrics_recorded_once_on_unhandled_exception(self):
         self._assert_server_metrics_recorded_once("/error", 500, self.HISTOGRAMS, HTTP_RESPONSE_STATUS_CODE)
@@ -572,10 +585,26 @@ class TestTornadoSemconvHttpNew(TornadoSemconvTestBase):
         self.assertIn(HTTP_REQUEST_METHOD, client_span.attributes)
         self.assertIn(URL_FULL, client_span.attributes)
         self.assertIn(HTTP_RESPONSE_STATUS_CODE, client_span.attributes)
+        self.assertEqual(client_span.attributes[SERVER_ADDRESS], "127.0.0.1")
+        self.assertEqual(client_span.attributes[SERVER_PORT], self.get_http_port())
+        self.assertIs(type(client_span.attributes[SERVER_PORT]), int)
         # Verify old semconv attributes are NOT present
         self.assertNotIn(HTTP_METHOD, client_span.attributes)
         self.assertNotIn(HTTP_URL, client_span.attributes)
         self.assertNotIn(HTTP_STATUS_CODE, client_span.attributes)
+
+    @tornado.testing.gen_test()
+    async def test_client_span_endpoint_attributes_on_http_error(self) -> None:
+        with self.assertRaises(HTTPClientError) as error:
+            await self.http_client.fetch(self.get_url("/raise_403"))
+
+        self.assertEqual(error.exception.code, 403)
+        client_span = self._get_client_span(self.memory_exporter.get_finished_spans())
+        self.assertIsNotNone(client_span)
+        self.assertEqual(client_span.attributes[HTTP_RESPONSE_STATUS_CODE], 403)
+        self.assertEqual(client_span.attributes[SERVER_ADDRESS], "127.0.0.1")
+        self.assertEqual(client_span.attributes[SERVER_PORT], self.get_http_port())
+        self.assertIs(type(client_span.attributes[SERVER_PORT]), int)
 
     def test_server_metrics_new_semconv(self):
         """Test that server metrics use new semantic conventions in http mode."""
@@ -708,6 +737,9 @@ class TestTornadoSemconvHttpDup(TornadoSemconvTestBase):
         self.assertIn(HTTP_REQUEST_METHOD, client_span.attributes)
         self.assertIn(URL_FULL, client_span.attributes)
         self.assertIn(HTTP_RESPONSE_STATUS_CODE, client_span.attributes)
+        self.assertEqual(client_span.attributes[SERVER_ADDRESS], "127.0.0.1")
+        self.assertEqual(client_span.attributes[SERVER_PORT], self.get_http_port())
+        self.assertIs(type(client_span.attributes[SERVER_PORT]), int)
         # Verify values match between old and new
         self.assertEqual(
             client_span.attributes[HTTP_METHOD],
