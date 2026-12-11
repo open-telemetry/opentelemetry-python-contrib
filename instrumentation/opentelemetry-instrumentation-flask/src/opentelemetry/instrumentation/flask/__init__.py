@@ -303,6 +303,7 @@ _ENVIRON_SPAN_KEY = "opentelemetry-flask.span_key"
 _ENVIRON_ACTIVATION_KEY = "opentelemetry-flask.activation_key"
 _ENVIRON_REQCTX_REF_KEY = "opentelemetry-flask.reqctx_ref_key"
 _ENVIRON_TOKEN = "opentelemetry-flask.token"
+_ENVIRON_STREAMING_KEY = "opentelemetry-flask.streaming"
 
 _excluded_urls_from_env = get_excluded_urls("FLASK")
 
@@ -333,6 +334,47 @@ def get_default_span_name():
     return span_name
 
 
+class _StreamingResponse:
+    def __init__(self, result, span):
+        self._result = result
+        self._iterator = None
+        self._span = span
+        self._closed = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self._closed:
+            raise StopIteration
+        try:
+            # StopIteration is not a streaming error.
+            with trace.use_span(self._span, record_exception=False, set_status_on_exception=False):
+                if self._iterator is None:
+                    self._iterator = iter(self._result)
+                return next(self._iterator)
+        except StopIteration:
+            self.close()
+            raise
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            close = getattr(self._result, "close", None)
+            if close is not None:
+                with trace.use_span(self._span, record_exception=False, set_status_on_exception=False):
+                    close()
+        except Exception:  # pylint: disable=broad-except
+            _logger.debug("Streaming response close failed", exc_info=True)
+        finally:
+            self._span.end()
+
+
 def _rewrapped_app(
     wsgi_app,
     active_requests_counter,
@@ -342,7 +384,7 @@ def _rewrapped_app(
     sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
     duration_histogram_new=None,
 ):
-    # pylint: disable=too-many-statements
+    # pylint: disable=too-many-statements,too-many-locals
     def _wrapped_app(wrapped_app_environ, start_response):
         # We want to measure the time for route matching, etc.
         # In theory, we could start the span here and use
@@ -396,14 +438,28 @@ def _rewrapped_app(
                     )
                 if response_hook is not None:
                     response_hook(span, status, response_headers)
+
+                # Detect a streaming response from its headers before Flask tears
+                # down the request context. SSE and other streamed bodies must keep
+                # the server span open until the body is fully sent
+                # (open-telemetry/opentelemetry-python-contrib#3401). The flag is
+                # read by the teardown handler (to skip ending the span) and the
+                # response body is wrapped in _wrapped_app to end the span on
+                # completion.
+                header_map = {key.lower(): value for key, value in response_headers}
+                content_type = header_map.get("content-type", "")
+                transfer_encoding = header_map.get("transfer-encoding", "").lower()
+                if content_type.startswith("text/event-stream") or "chunked" in transfer_encoding:
+                    flask.request.environ[_ENVIRON_STREAMING_KEY] = True
             return start_response(status, response_headers, *args, **kwargs)
 
         try:
             result = wsgi_app(wrapped_app_environ, _start_response)
 
-            # Note: Streaming response context cleanup is now handled in the Flask teardown function
-            # (_wrapped_teardown_request) to ensure proper cleanup following Logfire's recommendations
-            # for OpenTelemetry generator context management
+            if wrapped_app_environ.get(_ENVIRON_STREAMING_KEY):
+                span = wrapped_app_environ.get(_ENVIRON_SPAN_KEY)
+                if span is not None:
+                    result = _StreamingResponse(result, span)
 
             if should_trace:
                 duration_s = default_timer() - start
@@ -485,7 +541,7 @@ def _wrapped_before_request(
         if span.is_recording():
             span.set_attributes(attributes)
 
-        activation = trace.use_span(span, end_on_exit=True)
+        activation = trace.use_span(span)
         activation.__enter__()  # pylint: disable=unnecessary-dunder-call
         flask_request_environ[_ENVIRON_ACTIVATION_KEY] = activation
         flask_request_environ[_ENVIRON_REQCTX_REF_KEY] = _request_ctx_ref()
@@ -536,61 +592,24 @@ def _wrapped_teardown_request(
 
             return
 
+        environ = flask.request.environ
+        span = environ.get(_ENVIRON_SPAN_KEY)
+        streaming = environ.get(_ENVIRON_STREAMING_KEY)
         try:
-            # For Flask 3.1+, check if this is a streaming response that might
-            # have already been cleaned up to prevent double cleanup
-            is_streaming = False
-            if _IS_FLASK_31_PLUS:
+            try:
+                if exc is None:
+                    activation.__exit__(None, None, None)
+                else:
+                    activation.__exit__(type(exc), exc, getattr(exc, "__traceback__", None))
+            finally:
                 try:
-                    # Additional safety check: verify we're in a Flask request context
-                    if hasattr(flask, "request") and hasattr(flask.request, "response"):
-                        is_streaming = (
-                            hasattr(flask.request, "response")
-                            and flask.request.response
-                            and hasattr(flask.request.response, "stream")
-                            and flask.request.response.stream
-                        )
-                except (RuntimeError, AttributeError):
-                    # Not in a proper Flask request context, don't check for streaming
-                    is_streaming = False
-
-            if _IS_FLASK_31_PLUS and is_streaming:
-                # For Flask 3.1+ streaming responses, ensure OpenTelemetry contexts are cleaned up
-                # This addresses the generator context leak issues documented by Logfire
-                # (open-telemetry/opentelemetry-python#2606)
-                try:
-                    context.detach(token)
-                    if hasattr(activation, "__exit__"):
-                        activation.__exit__(None, None, None)
-
-                    # Mark as cleaned up
-                    flask.request.environ[_ENVIRON_ACTIVATION_KEY] = None
-                    flask.request.environ[_ENVIRON_TOKEN] = None
-
-                    _logger.debug("Streaming response context cleanup completed in teardown function")
-
-                except (
-                    RuntimeError,
-                    ValueError,
-                    TypeError,
-                    AttributeError,
-                ) as cleanup_exc:
-                    _logger.debug(
-                        "Teardown streaming context cleanup failed: %s",
-                        cleanup_exc,
-                    )
-                return
-
-            if exc is None:
-                activation.__exit__(None, None, None)
-            else:
-                activation.__exit__(type(exc), exc, getattr(exc, "__traceback__", None))
-
-            if token:
-                context.detach(token)
-                flask.request.environ.pop(_ENVIRON_ACTIVATION_KEY, None)
-                flask.request.environ.pop(_ENVIRON_TOKEN, None)
-
+                    if token is not None:
+                        context.detach(token)
+                finally:
+                    environ.pop(_ENVIRON_ACTIVATION_KEY, None)
+                    environ.pop(_ENVIRON_TOKEN, None)
+                    if span is not None and not streaming:
+                        span.end()
         except (RuntimeError, AttributeError, ValueError) as teardown_exc:
             # Log the error but don't raise it to avoid breaking the request handling
             _logger.debug(
