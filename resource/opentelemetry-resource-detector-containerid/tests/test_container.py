@@ -165,3 +165,29 @@ class ContainerResourceDetectorTest(TestBase):
         (entrypoint,) = entry_points(group="opentelemetry_resource_detector", name="containerid")
         detector = entrypoint.load()()
         self.assertIsInstance(detector, ContainerResourceDetector)
+
+    @patch(
+        "opentelemetry.resource.detector.containerid._get_container_id_v2",
+        return_value=None,
+    )
+    @patch(
+        "builtins.open",
+        new_callable=mock_open,
+        read_data="12:pids:/ecs/2f2c8dd421d949f88ef6ce5fb445a5af/2f2c8dd421d949f88ef6ce5fb445a5af-2112007601\n",
+    )
+    def test_fargate_cgroup_does_not_return_numeric_suffix(self, mock_get_container_id_v2, mock_cgroup_file):
+        actual = ContainerResourceDetector().detect()
+        self.assertEqual(actual.attributes.copy(), {})
+
+    @patch(
+        "opentelemetry.resource.detector.containerid._get_container_id_v2",
+        return_value=None,
+    )
+    @patch(
+        "builtins.open",
+        new_callable=mock_open,
+        read_data="0::/user.slice/user-1000.slice/session-2.scope\n",
+    )
+    def test_host_session_cgroup_does_not_return_session_number(self, mock_get_container_id_v2, mock_cgroup_file):
+        actual = ContainerResourceDetector().detect()
+        self.assertEqual(actual.attributes.copy(), {})
