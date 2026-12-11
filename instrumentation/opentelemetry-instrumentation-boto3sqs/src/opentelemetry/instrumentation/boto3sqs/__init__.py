@@ -30,6 +30,7 @@ from opentelemetry import context, propagate, trace
 from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
 from opentelemetry.instrumentation.utils import (
     is_instrumentation_enabled,
+    suppress_instrumentation,
     unwrap,
 )
 from opentelemetry.propagators.textmap import CarrierT, Getter, Setter
@@ -203,7 +204,8 @@ class Boto3SQSInstrumentor(BaseInstrumentor):
             ) as span:
                 attributes = kwargs.pop("MessageAttributes", {})
                 propagate.inject(attributes, setter=boto3sqs_setter)
-                retval = wrapped(*args, MessageAttributes=attributes, **kwargs)
+                with suppress_instrumentation():
+                    retval = wrapped(*args, MessageAttributes=attributes, **kwargs)
                 message_id = retval.get("MessageId")
                 if message_id:
                     if span.is_recording():
@@ -237,7 +239,8 @@ class Boto3SQSInstrumentor(BaseInstrumentor):
                     if "MessageAttributes" not in entry:
                         entry["MessageAttributes"] = {}
                     propagate.inject(entry["MessageAttributes"], setter=boto3sqs_setter)
-            retval = wrapped(*args, **kwargs)
+            with suppress_instrumentation():
+                retval = wrapped(*args, **kwargs)
             for successful_messages in retval.get("Successful", []):
                 message_identifier = successful_messages["Id"]
                 message_span = ids_to_spans.get(message_identifier)
@@ -255,6 +258,8 @@ class Boto3SQSInstrumentor(BaseInstrumentor):
 
     def _wrap_receive_message(self, sqs_class: type) -> None:
         def receive_message_wrapper(wrapped, instance, args, kwargs):
+            if not is_instrumentation_enabled():
+                return wrapped(*args, **kwargs)
             queue_url = kwargs.get("QueueUrl")
             message_attribute_names = kwargs.pop("MessageAttributeNames", [])
             message_attribute_names.extend(propagate.get_global_textmap().fields)
@@ -265,11 +270,12 @@ class Boto3SQSInstrumentor(BaseInstrumentor):
                 kind=SpanKind.CONSUMER,
                 attributes=self._get_attributes(queue_name, queue_url, operation=MessagingOperationValues.RECEIVE),
             ):
-                retval = wrapped(
-                    *args,
-                    MessageAttributeNames=message_attribute_names,
-                    **kwargs,
-                )
+                with suppress_instrumentation():
+                    retval = wrapped(
+                        *args,
+                        MessageAttributeNames=message_attribute_names,
+                        **kwargs,
+                    )
                 messages = retval.get("Messages", [])
                 if not messages:
                     return retval
