@@ -18,6 +18,29 @@ from opentelemetry.util.types import AttributeValue
 _LOG = getLogger(__name__)
 
 
+def _get_cluster_metadata(instance):
+    """Return the kafka-python ``ClusterMetadata`` for a producer or consumer.
+
+    ``KafkaProducer`` exposes it as ``_metadata``; ``KafkaConsumer`` as
+    ``_client.cluster``.
+    """
+    cluster = getattr(instance, "_metadata", None)
+    if cluster is not None:
+        return cluster
+    return getattr(getattr(instance, "_client", None), "cluster", None)
+
+
+def _extract_cluster_id(instance) -> str | None:
+    """Read the cluster id the client already resolved; no broker call.
+
+    ``ClusterMetadata`` persists ``cluster_id`` from kafka-python 2.1 onwards.
+    2.0.x caps its own metadata request at v1 and only v2+ responses carry the
+    field, so the attribute is simply absent there.
+    """
+    cluster_id = getattr(_get_cluster_metadata(instance), "cluster_id", None)
+    return cluster_id if cluster_id else None
+
+
 class KafkaPropertiesExtractor:
     @staticmethod
     def extract_bootstrap_servers(instance):
@@ -93,6 +116,7 @@ def _get_attributes(
     bootstrap_servers: list[str],
     topic: str,
     partition: int | None = None,
+    cluster_id: str | None = None,
 ) -> dict[str, AttributeValue]:
     attributes: dict[str, AttributeValue] = {
         messaging_attributes.MESSAGING_SYSTEM: messaging_attributes.MessagingSystemValues.KAFKA.value,
@@ -101,6 +125,8 @@ def _get_attributes(
     }
     if partition is not None:
         attributes[SpanAttributes.MESSAGING_KAFKA_PARTITION] = partition
+    if cluster_id:
+        attributes[messaging_attributes.MESSAGING_KAFKA_CLUSTER_ID] = cluster_id
     return attributes
 
 
@@ -118,7 +144,7 @@ def _wrap_send(tracer: Tracer, produce_hook: ProduceHookT) -> Callable:
         topic = KafkaPropertiesExtractor.extract_send_topic(args, kwargs)
         bootstrap_servers = KafkaPropertiesExtractor.extract_bootstrap_servers(instance)
         span_name = _get_span_name("send", topic)
-        attributes = _get_attributes(bootstrap_servers, topic)
+        attributes = _get_attributes(bootstrap_servers, topic, cluster_id=_extract_cluster_id(instance))
         with tracer.start_as_current_span(span_name, kind=trace.SpanKind.PRODUCER, attributes=attributes) as span:
             propagate.inject(
                 headers,
@@ -148,9 +174,10 @@ def _create_consumer_span(
     bootstrap_servers,
     args,
     kwargs,
+    cluster_id=None,
 ):
     span_name = _get_span_name("receive", record.topic)
-    attributes = _get_attributes(bootstrap_servers, record.topic, record.partition)
+    attributes = _get_attributes(bootstrap_servers, record.topic, record.partition, cluster_id)
     with tracer.start_as_current_span(
         span_name,
         context=extracted_context,
@@ -187,6 +214,7 @@ def _wrap_next(
                 bootstrap_servers,
                 args,
                 kwargs,
+                _extract_cluster_id(instance),
             )
         return record
 
