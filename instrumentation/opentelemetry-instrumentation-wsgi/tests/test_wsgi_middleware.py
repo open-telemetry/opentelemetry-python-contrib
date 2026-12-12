@@ -219,7 +219,7 @@ class TestWsgiApplication(WsgiTestBase):
         self,
         response,
         error=None,
-        span_name="GET /",
+        span_name="GET",
         http_method="GET",
         span_attributes=None,
         response_headers=None,
@@ -551,7 +551,7 @@ class TestWsgiApplication(WsgiTestBase):
         self.environ["REQUEST_METHOD"] = "NONSTANDARD"
         app = otel_wsgi.OpenTelemetryMiddleware(simple_wsgi)
         response = app(self.environ, self.start_response)
-        self.validate_response(response, span_name="NONSTANDARD /", http_method="NONSTANDARD")
+        self.validate_response(response, span_name="NONSTANDARD", http_method="NONSTANDARD")
 
     def test_default_span_name_missing_path_info(self):
         """Test that default span_names with missing path info."""
@@ -973,7 +973,7 @@ class TestWsgiMiddlewareWithTracerProvider(WsgiTestBase):
         response,
         exporter,
         error=None,
-        span_name="GET /",
+        span_name="GET",
         http_method="GET",
     ):
         while True:
