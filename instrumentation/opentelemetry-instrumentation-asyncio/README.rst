@@ -90,9 +90,38 @@ Run instrumented application
 asyncio metric types
 ----------------------
 
-* `asyncio.process.duration` (seconds) - Duration of asyncio process
-* `asyncio.process.created` ({process}) - Number of asyncio process
+Common tags: ``type``, ``name``, ``state`` (process metrics).
 
+.. list-table::
+   :header-rows: 1
+
+   * - Metric
+     - Type
+     - Description
+     - Specific attributes
+   * - ``asyncio.process.duration``
+     - Histogram
+     - Duration of asyncio process
+     - —
+   * - ``asyncio.process.created``
+     - Counter
+     - Number of asyncio process
+     - —
+   * - ``asyncio.eventloop.delay``
+     - Histogram
+     - Delay of a callback scheduled every 100ms, a high delay means that the loop is blocked
+     - none
+   * - ``asyncio.task.count``
+     - ObservableUpDownCounter
+     - Number of tasks that are not done yet
+     - none
+
+The ``asyncio.eventloop.delay`` and ``asyncio.task.count`` metrics are reported when
+`OTEL_PYTHON_ASYNCIO_EVENT_LOOP_METRICS_ENABLED` is `true` for the event loops started
+after the instrumentation (and the loop running when `instrument()` is called). ``type``
+is ``coroutine``, ``future`` or ``to_thread``, ``name`` is the process name and ``state``
+is ``finished``, ``cancelled`` or ``exception``. These metrics are not defined by the
+semantic conventions yet, the delay is modeled after ``nodejs.eventloop.delay``.
 
 API
 ---
