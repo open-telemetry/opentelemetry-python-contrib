@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-logging`: Use `opentelemetry.logs` to avoid import deprecation warnings and require `opentelemetry-api >= 1.46`.

@@ -48,7 +48,6 @@ import logging  # pylint: disable=import-self
 from collections.abc import Collection
 from os import environ
 
-from opentelemetry._logs import get_logger_provider
 from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
 from opentelemetry.instrumentation.logging.constants import (
     _MODULE_DOC,
@@ -66,6 +65,7 @@ from opentelemetry.instrumentation.logging.handler import (
     _setup_logging_handler,
 )
 from opentelemetry.instrumentation.logging.package import _instruments
+from opentelemetry.logs import get_logger_provider
 from opentelemetry.trace import (
     INVALID_SPAN,
     INVALID_SPAN_CONTEXT,
