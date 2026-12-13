@@ -11,7 +11,7 @@ from collections.abc import Callable
 from contextvars import ContextVar
 from time import time_ns
 
-from opentelemetry._logs import (
+from opentelemetry.logs import (
     LoggerProvider,
     LogRecord,
     NoOpLogger,
