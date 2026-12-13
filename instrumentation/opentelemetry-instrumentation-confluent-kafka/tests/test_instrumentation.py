@@ -109,6 +109,7 @@ class TestConfluentKafka(TestBase):  # pylint: disable=too-many-public-methods
                         {"bootstrap.servers": "broker-a:9092", "group.id": "group-1"},
                     ),
                     tracer_provider=self.tracer_provider,
+                    emit_receive_span=False,
                 )
                 self.addCleanup(consumer.close)
 
@@ -160,6 +161,7 @@ class TestConfluentKafka(TestBase):  # pylint: disable=too-many-public-methods
                         consumer = ConfluentKafkaInstrumentor().instrument_consumer(
                             MockConsumer([record], {"bootstrap.servers": "localhost:9092", "group.id": "group-1"}),
                             tracer_provider=self.tracer_provider,
+                            emit_receive_span=False,
                         )
                         self.addCleanup(consumer.close)
                         result = getattr(consumer, method)()
@@ -357,7 +359,7 @@ class TestConfluentKafka(TestBase):  # pylint: disable=too-many-public-methods
             },
         )
         self.memory_exporter.clear()
-        consumer = instrumentation.instrument_consumer(consumer)
+        consumer = instrumentation.instrument_consumer(consumer, emit_receive_span=False)
         consumer.poll()
         consumer.poll()
         consumer.poll()
@@ -424,7 +426,7 @@ class TestConfluentKafka(TestBase):  # pylint: disable=too-many-public-methods
         )
 
         self.memory_exporter.clear()
-        consumer = instrumentation.instrument_consumer(consumer)
+        consumer = instrumentation.instrument_consumer(consumer, emit_receive_span=False)
         consumer.consume(3)
         consumer.consume(1)
         consumer.consume(2)
@@ -443,7 +445,7 @@ class TestConfluentKafka(TestBase):  # pylint: disable=too-many-public-methods
             },
         )
         self.memory_exporter.clear()
-        consumer = instrumentation.instrument_consumer(consumer)
+        consumer = instrumentation.instrument_consumer(consumer, emit_receive_span=False)
         consumer.poll()
         consumer.poll()
 
@@ -461,7 +463,7 @@ class TestConfluentKafka(TestBase):  # pylint: disable=too-many-public-methods
             },
         )
         self.memory_exporter.clear()
-        consumer = instrumentation.instrument_consumer(consumer)
+        consumer = instrumentation.instrument_consumer(consumer, emit_receive_span=False)
         consumer.consume(5)
         consumer.consume(5)
 
@@ -535,7 +537,7 @@ class TestConfluentKafka(TestBase):  # pylint: disable=too-many-public-methods
             },
         )
         self.memory_exporter.clear()
-        consumer = instrumentation.instrument_consumer(consumer)
+        consumer = instrumentation.instrument_consumer(consumer, emit_receive_span=False)
         consumer.poll()
         consumer.close()
 
@@ -610,7 +612,7 @@ class TestConfluentKafka(TestBase):  # pylint: disable=too-many-public-methods
             },
         )
         self.memory_exporter.clear()
-        consumer = instrumentation.instrument_consumer(consumer)
+        consumer = instrumentation.instrument_consumer(consumer, emit_receive_span=False)
         consumer.poll()
         span_list = self.memory_exporter.get_finished_spans()
         self.assertEqual(len(span_list), 0)
@@ -681,6 +683,9 @@ class TestConsumerParentContext(TestBase):
 
     See https://github.com/open-telemetry/opentelemetry-python-contrib/issues/5195
     for the expected behavior of ``use_message_context_as_parent``.
+
+    These tests set ``emit_receive_span=False``, so that the ``process`` span is the
+    only consumer span. ``test_receive_span.py`` covers the ``recv`` span.
     """
 
     def setUp(self) -> None:
@@ -691,7 +696,7 @@ class TestConsumerParentContext(TestBase):
     @staticmethod
     def _instrumented_consumer(messages, **options):
         consumer = MockConsumer(list(messages), _CONSUMER_CONFIG)
-        return ConfluentKafkaInstrumentor.instrument_consumer(consumer, **options)
+        return ConfluentKafkaInstrumentor.instrument_consumer(consumer, emit_receive_span=False, **options)
 
     def _poll_and_handle(self, consumer) -> None:
         consumer.poll()
@@ -882,7 +887,11 @@ class TestConsumerParentContext(TestBase):
 
     def test_instrument_passes_option_to_poll_wrapper(self) -> None:
         instrumentor = ConfluentKafkaInstrumentor()
-        instrumentor.instrument(tracer_provider=self.tracer_provider, use_message_context_as_parent=True)
+        instrumentor.instrument(
+            tracer_provider=self.tracer_provider,
+            use_message_context_as_parent=True,
+            emit_receive_span=False,
+        )
         try:
             # AutoInstrumentedConsumer needs a broker to return messages, so call the
             # wrapt wrapper that instrument() installed with a stub consumer and a stub poll

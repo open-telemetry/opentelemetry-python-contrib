@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from contextlib import AbstractContextManager, nullcontext
 from logging import getLogger
 from typing import TYPE_CHECKING, Any
 
@@ -24,7 +25,7 @@ from opentelemetry.semconv.trace import (
     MessagingDestinationKindValues,
     SpanAttributes,
 )
-from opentelemetry.trace import Link, SpanKind, Tracer, get_current_span
+from opentelemetry.trace import Link, Span, SpanKind, Tracer, get_current_span
 from opentelemetry.util.types import Attributes, AttributeValue
 
 if TYPE_CHECKING:
@@ -118,6 +119,22 @@ def _end_current_consume_span(instance):
     instance._current_context_token = None
     instance._current_consume_span.end()
     instance._current_consume_span = None
+
+
+def _receive_span(tracer: Tracer, emit_receive_span: bool) -> AbstractContextManager[Span | None]:
+    """Return the context manager that surrounds one ``poll()`` or ``consume()`` call.
+
+    Args:
+        tracer: The tracer that creates the receive span.
+        emit_receive_span: If ``True``, the context manager starts a ``recv`` span,
+            makes it the current span, and ends it on exit.
+
+    Returns:
+        A context manager for the ``recv`` span, or one that does nothing.
+    """
+    if emit_receive_span:
+        return tracer.start_as_current_span("recv", end_on_exit=True, kind=SpanKind.CONSUMER)
+    return nullcontext()
 
 
 def _create_new_consume_span(

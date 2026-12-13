@@ -1,0 +1,231 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+
+from types import SimpleNamespace
+from unittest import mock
+
+from opentelemetry.instrumentation.confluent_kafka import (
+    AutoInstrumentedConsumer,
+    ConfluentKafkaInstrumentor,
+)
+from opentelemetry.test.test_base import TestBase
+from opentelemetry.trace import SpanKind, StatusCode
+
+from .test_instrumentation import (
+    _CONSUMER_CONFIG,
+    _HEADER_A,
+    _HEADER_B,
+    _SPAN_ID_A,
+    _SPAN_ID_B,
+    _TRACE_ID_A,
+    _TRACE_ID_B,
+)
+from .utils import MockConsumer, MockedMessage
+
+
+class TestConsumerReceiveSpan(TestBase):
+    """The consumer ``recv`` span and the ``emit_receive_span`` option."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.memory_exporter.clear()
+        self.tracer = self.tracer_provider.get_tracer(__name__)
+
+    @staticmethod
+    def _instrumented_consumer(messages, **options):
+        consumer = MockConsumer(list(messages), _CONSUMER_CONFIG)
+        return ConfluentKafkaInstrumentor.instrument_consumer(consumer, **options)
+
+    @staticmethod
+    def _link_ids(span) -> list[tuple[int, int]]:
+        return [(link.context.trace_id, link.context.span_id) for link in span.links]
+
+    def _assert_child(self, child, parent) -> None:
+        self.assertEqual(child.context.trace_id, parent.context.trace_id)
+        self.assertEqual(child.parent.span_id, parent.context.span_id)
+
+    def _assert_receive_span(self, span) -> None:
+        self.assertEqual(span.name, "recv")
+        self.assertEqual(span.kind, SpanKind.CONSUMER)
+        self.assertEqual(dict(span.attributes), {})
+        self.assertEqual(len(span.links), 0)
+
+    # default: every call runs inside a receive span
+
+    def test_poll_with_message_emits_receive_span_as_process_parent(self) -> None:
+        consumer = self._instrumented_consumer([MockedMessage("topic-1", 0, 5, [_HEADER_A])])
+        consumer.poll()
+        consumer.close()  # ends the process span
+
+        receive_span, process_span = self.memory_exporter.get_finished_spans()
+        self._assert_receive_span(receive_span)
+        self.assertIsNone(receive_span.parent)
+        self.assertEqual(process_span.name, "topic-1 process")
+        self._assert_child(process_span, receive_span)
+        self.assertEqual(self._link_ids(process_span), [(_TRACE_ID_A, _SPAN_ID_A)])
+
+    def test_consume_with_messages_emits_receive_span_as_process_parent(self) -> None:
+        consumer = self._instrumented_consumer(
+            [
+                MockedMessage("topic-1", 0, 0, [_HEADER_A]),
+                MockedMessage("topic-1", 1, 7, [_HEADER_B]),
+            ]
+        )
+        consumer.consume(2)
+        consumer.close()  # ends the process span
+
+        receive_span, process_span = self.memory_exporter.get_finished_spans()
+        self._assert_receive_span(receive_span)
+        self.assertIsNone(receive_span.parent)
+        self.assertEqual(process_span.name, "topic-1 process")
+        self._assert_child(process_span, receive_span)
+        self.assertEqual(
+            self._link_ids(process_span),
+            [(_TRACE_ID_A, _SPAN_ID_A), (_TRACE_ID_B, _SPAN_ID_B)],
+        )
+
+    def test_explicit_true_matches_default(self) -> None:
+        consumer = self._instrumented_consumer([MockedMessage("topic-1", 0, 5, [])], emit_receive_span=True)
+        consumer.poll()
+        consumer.close()  # ends the process span
+
+        receive_span, process_span = self.memory_exporter.get_finished_spans()
+        self._assert_receive_span(receive_span)
+        self._assert_child(process_span, receive_span)
+
+    def test_poll_without_message_emits_receive_span_only(self) -> None:
+        consumer = self._instrumented_consumer([])
+        consumer.poll()
+        consumer.poll()
+
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans), 2)
+        for span in spans:
+            self._assert_receive_span(span)
+            self.assertIsNone(span.parent)
+
+    def test_consume_without_message_emits_receive_span_only(self) -> None:
+        consumer = self._instrumented_consumer([])
+        consumer.consume(5)
+        consumer.consume(5)
+
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans), 2)
+        for span in spans:
+            self._assert_receive_span(span)
+            self.assertIsNone(span.parent)
+
+    def test_receive_span_uses_ambient_parent(self) -> None:
+        consumer = self._instrumented_consumer([MockedMessage("topic-1", 0, 0, [_HEADER_A])])
+        with self.tracer.start_as_current_span("loop"):
+            consumer.poll()
+            consumer.close()  # ends the process span
+
+        receive_span, process_span, loop_span = self.memory_exporter.get_finished_spans()
+        self._assert_receive_span(receive_span)
+        self._assert_child(receive_span, loop_span)
+        self._assert_child(process_span, receive_span)
+
+    def test_process_span_stays_current_after_receive_span_ends(self) -> None:
+        consumer = self._instrumented_consumer([MockedMessage("topic-1", 0, 0, [])])
+        consumer.poll()
+        with self.tracer.start_as_current_span("handle"):
+            pass
+        consumer.close()  # ends the process span
+
+        receive_span, handle_span, process_span = self.memory_exporter.get_finished_spans()
+        self._assert_receive_span(receive_span)
+        self.assertEqual(process_span.name, "topic-1 process")
+        self._assert_child(handle_span, process_span)
+
+    def test_message_context_as_parent_links_receive_span(self) -> None:
+        consumer = self._instrumented_consumer(
+            [MockedMessage("topic-1", 0, 5, [_HEADER_A])],
+            use_message_context_as_parent=True,
+        )
+        consumer.poll()
+        consumer.close()  # ends the process span
+
+        receive_span, process_span = self.memory_exporter.get_finished_spans()
+        self._assert_receive_span(receive_span)
+        self.assertEqual(process_span.context.trace_id, _TRACE_ID_A)
+        self.assertEqual(process_span.parent.span_id, _SPAN_ID_A)
+        self.assertEqual(
+            self._link_ids(process_span),
+            [
+                (_TRACE_ID_A, _SPAN_ID_A),
+                (receive_span.context.trace_id, receive_span.context.span_id),
+            ],
+        )
+
+    def test_library_error_sets_receive_span_status_and_propagates(self) -> None:
+        for method in ("poll", "consume"):
+            with self.subTest(method=method):
+                self.memory_exporter.clear()
+                original = MockConsumer([], _CONSUMER_CONFIG)
+                consumer = ConfluentKafkaInstrumentor.instrument_consumer(original)
+                error = RuntimeError("test error")
+                with mock.patch.object(original, method, side_effect=error):
+                    with self.assertRaises(RuntimeError) as raised:
+                        getattr(consumer, method)()
+                self.assertIs(raised.exception, error)
+
+                (receive_span,) = self.memory_exporter.get_finished_spans()
+                self.assertEqual(receive_span.name, "recv")
+                self.assertEqual(receive_span.status.status_code, StatusCode.ERROR)
+
+    def test_instrument_emits_receive_span_by_default(self) -> None:
+        instrumentor = ConfluentKafkaInstrumentor()
+        instrumentor.instrument(tracer_provider=self.tracer_provider)
+        try:
+            # see TestConsumerParentContext.test_instrument_passes_option_to_poll_wrapper
+            for name in ("poll", "consume"):
+                wrapper = getattr(AutoInstrumentedConsumer, name)._self_wrapper  # pylint: disable=no-member
+                consumer = SimpleNamespace(
+                    config=_CONSUMER_CONFIG, _current_consume_span=None, _current_context_token=None
+                )
+                empty_result = None if name == "poll" else []
+                wrapper(lambda *args, result=empty_result, **kwargs: result, consumer, (), {})
+        finally:
+            instrumentor.uninstrument()
+
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans), 2)
+        for span in spans:
+            self._assert_receive_span(span)
+
+    # emit_receive_span=False: no receive span
+
+    def test_opt_out_poll_emits_process_span_only(self) -> None:
+        consumer = self._instrumented_consumer([MockedMessage("topic-1", 0, 5, [_HEADER_A])], emit_receive_span=False)
+        consumer.poll()
+        consumer.poll()  # no message: no span
+        consumer.close()
+
+        (process_span,) = self.memory_exporter.get_finished_spans()
+        self.assertEqual(process_span.name, "topic-1 process")
+        self.assertIsNone(process_span.parent)
+        self.assertEqual(self._link_ids(process_span), [(_TRACE_ID_A, _SPAN_ID_A)])
+
+    def test_opt_out_consume_emits_process_span_only(self) -> None:
+        consumer = self._instrumented_consumer([MockedMessage("topic-1", 0, 5, [_HEADER_A])], emit_receive_span=False)
+        consumer.consume(1)
+        consumer.consume(1)  # no message: no span
+        consumer.close()
+
+        (process_span,) = self.memory_exporter.get_finished_spans()
+        self.assertEqual(process_span.name, "topic-1 process")
+        self.assertIsNone(process_span.parent)
+        self.assertEqual(self._link_ids(process_span), [(_TRACE_ID_A, _SPAN_ID_A)])
+
+    def test_instrument_passes_opt_out_to_consume_wrapper(self) -> None:
+        instrumentor = ConfluentKafkaInstrumentor()
+        instrumentor.instrument(tracer_provider=self.tracer_provider, emit_receive_span=False)
+        try:
+            wrapper = AutoInstrumentedConsumer.consume._self_wrapper  # pylint: disable=no-member
+            consumer = SimpleNamespace(config=_CONSUMER_CONFIG, _current_consume_span=None, _current_context_token=None)
+            wrapper(lambda *args, **kwargs: [], consumer, (), {})
+        finally:
+            instrumentor.uninstrument()
+
+        self.assertEqual(len(self.memory_exporter.get_finished_spans()), 0)
