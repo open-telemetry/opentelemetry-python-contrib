@@ -1,8 +1,12 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 
+# pylint: disable=no-name-in-module
+
 from types import SimpleNamespace
 from unittest import mock
+
+from confluent_kafka import Message
 
 from opentelemetry.instrumentation.confluent_kafka import (
     AutoInstrumentedConsumer,
@@ -327,3 +331,40 @@ class TestConsumerReceiveSpan(TestBase):
             instrumentor.uninstrument()
 
         self.assertEqual(len(self.memory_exporter.get_finished_spans()), 0)
+
+    # a real Message reports the length of its value, so a message with a null or
+    # empty value is falsy
+
+    def test_poll_with_null_value_message_creates_process_span(self) -> None:
+        message = Message(topic="topic-1", partition=0, offset=5, key=b"key-1", value=None, headers=[_HEADER_A])
+        self.assertFalse(message)
+        consumer = self._instrumented_consumer([message])
+        self.assertIs(consumer.poll(), message)
+        with self.tracer.start_as_current_span("handle"):
+            pass
+        consumer.close()  # ends the process span
+
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual([span.name for span in spans], ["recv", "handle", "topic-1 process"])
+        receive_span, handle_span, process_span = spans
+        self._assert_child(process_span, receive_span)
+        self._assert_child(handle_span, process_span)
+        self.assertEqual(self._link_ids(process_span), [(_TRACE_ID_A, _SPAN_ID_A)])
+        self.assertEqual(process_span.attributes[MESSAGING_MESSAGE_ID], "topic-1.0.5")
+
+    def test_opt_out_poll_with_empty_value_message_creates_process_span(self) -> None:
+        message = Message(topic="topic-1", partition=0, offset=5, key=b"key-1", value=b"", headers=[_HEADER_A])
+        self.assertFalse(message)
+        consumer = self._instrumented_consumer([message], emit_receive_span=False)
+        self.assertIs(consumer.poll(), message)
+        with self.tracer.start_as_current_span("handle"):
+            pass
+        consumer.close()  # ends the process span
+
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual([span.name for span in spans], ["handle", "topic-1 process"])
+        handle_span, process_span = spans
+        self.assertIsNone(process_span.parent)
+        self._assert_child(handle_span, process_span)
+        self.assertEqual(self._link_ids(process_span), [(_TRACE_ID_A, _SPAN_ID_A)])
+        self.assertEqual(process_span.attributes[MESSAGING_MESSAGE_ID], "topic-1.0.5")
