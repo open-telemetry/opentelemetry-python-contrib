@@ -504,7 +504,8 @@ class ConfluentKafkaInstrumentor(BaseInstrumentor):
         with _receive_span(tracer, emit_receive_span):
             record = func(*args, **kwargs)
 
-            if record:
+            # a Message with a null or empty value is falsy, so test for None
+            if record is not None:
                 bootstrap_servers = KafkaPropertiesExtractor.extract_bootstrap_servers(instance)
                 attributes = _get_attributes(
                     record.topic(),
@@ -517,7 +518,7 @@ class ConfluentKafkaInstrumentor(BaseInstrumentor):
 
         # attach after the receive span is no longer current, so that the process
         # span stays current until the next call on this consumer
-        if record:
+        if record is not None:
             instance._current_context_token = context.attach(trace.set_span_in_context(instance._current_consume_span))
 
         return record
