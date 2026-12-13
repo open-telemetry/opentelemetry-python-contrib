@@ -1,5 +1,7 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
+from collections.abc import Callable
+from functools import partial
 from unittest import IsolatedAsyncioTestCase
 
 import grpc
@@ -8,6 +10,7 @@ from opentelemetry.instrumentation.grpc import GrpcAioInstrumentorClient
 from opentelemetry.test.test_base import TestBase
 
 from ._aio_client import simple_method
+from ._hooks import RecordingHook
 from ._server import create_test_server
 from .protobuf import test_server_pb2_grpc  # pylint: disable=no-name-in-module
 
@@ -38,13 +41,28 @@ class TestAioClientInterceptorWithHooks(TestBase, IsolatedAsyncioTestCase):
         super().tearDown()
         self.server.stop(None)
 
-    async def test_request_and_response_hooks(self):
+    async def test_request_and_response_hooks(self) -> None:
+        await self._assert_request_and_response_hooks(request_hook, response_hook)
+
+    async def test_callable_object_hooks(self) -> None:
+        request = RecordingHook(request_hook)
+        response = RecordingHook(response_hook)
+        await self._assert_request_and_response_hooks(request, response)
+        self.assertEqual(len(request.calls), 1)
+        self.assertEqual(len(response.calls), 1)
+
+    async def test_partial_hooks(self) -> None:
+        await self._assert_request_and_response_hooks(partial(request_hook), partial(response_hook))
+
+    async def _assert_request_and_response_hooks(
+        self, on_request: Callable[..., None], on_response: Callable[..., None]
+    ) -> None:
         instrumentor = GrpcAioInstrumentorClient()
 
         try:
             instrumentor.instrument(
-                request_hook=request_hook,
-                response_hook=response_hook,
+                request_hook=on_request,
+                response_hook=on_response,
             )
 
             channel = grpc.aio.insecure_channel(
@@ -67,13 +85,25 @@ class TestAioClientInterceptorWithHooks(TestBase, IsolatedAsyncioTestCase):
         finally:
             instrumentor.uninstrument()
 
-    async def test_hooks_with_exception(self):
+    async def test_hooks_with_exception(self) -> None:
+        await self._assert_hooks_with_exception(request_hook_with_exception, response_hook_with_exception)
+
+    async def test_callable_hooks_with_exception(self) -> None:
+        request = RecordingHook(request_hook_with_exception)
+        response = RecordingHook(response_hook_with_exception)
+        await self._assert_hooks_with_exception(request, response)
+        self.assertEqual(len(request.calls), 1)
+        self.assertEqual(len(response.calls), 1)
+
+    async def _assert_hooks_with_exception(
+        self, on_request: Callable[..., None], on_response: Callable[..., None]
+    ) -> None:
         instrumentor = GrpcAioInstrumentorClient()
 
         try:
             instrumentor.instrument(
-                request_hook=request_hook_with_exception,
-                response_hook=response_hook_with_exception,
+                request_hook=on_request,
+                response_hook=on_response,
             )
 
             channel = grpc.aio.insecure_channel(
