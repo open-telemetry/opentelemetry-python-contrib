@@ -8,6 +8,16 @@ from opentelemetry.instrumentation.confluent_kafka import (
     AutoInstrumentedConsumer,
     ConfluentKafkaInstrumentor,
 )
+from opentelemetry.semconv._incubating.attributes.messaging_attributes import (
+    MESSAGING_MESSAGE_ID,
+    MESSAGING_OPERATION,
+    MESSAGING_SYSTEM,
+)
+from opentelemetry.semconv.attributes.server_attributes import (
+    SERVER_ADDRESS,
+    SERVER_PORT,
+)
+from opentelemetry.semconv.trace import SpanAttributes
 from opentelemetry.test.test_base import TestBase
 from opentelemetry.trace import SpanKind, StatusCode
 
@@ -61,8 +71,44 @@ class TestConsumerReceiveSpan(TestBase):
         self._assert_receive_span(receive_span)
         self.assertIsNone(receive_span.parent)
         self.assertEqual(process_span.name, "topic-1 process")
+        self.assertEqual(process_span.kind, SpanKind.CONSUMER)
         self._assert_child(process_span, receive_span)
         self.assertEqual(self._link_ids(process_span), [(_TRACE_ID_A, _SPAN_ID_A)])
+        expected = {
+            MESSAGING_SYSTEM: "kafka",
+            SpanAttributes.MESSAGING_DESTINATION: "topic-1",
+            SpanAttributes.MESSAGING_DESTINATION_KIND: "queue",
+            MESSAGING_OPERATION: "process",
+            SERVER_ADDRESS: "localhost",
+            SERVER_PORT: 29092,
+            SpanAttributes.MESSAGING_KAFKA_PARTITION: 0,
+            SpanAttributes.MESSAGING_KAFKA_MESSAGE_OFFSET: 5,
+            MESSAGING_MESSAGE_ID: "topic-1.0.5",
+        }
+        self.assertEqual(dict(process_span.attributes), expected)
+        for key, value in expected.items():
+            self.assertIs(type(process_span.attributes[key]), type(value))
+
+    def test_consecutive_polls_with_messages_emit_independent_receive_spans(self) -> None:
+        consumer = self._instrumented_consumer(
+            [
+                MockedMessage("topic-1", 0, 0, []),
+                MockedMessage("topic-2", 0, 1, []),
+            ]
+        )
+        consumer.poll()
+        consumer.poll()  # ends the first process span before the second recv span starts
+        consumer.close()  # ends the second process span
+
+        first_receive, first_process, second_receive, second_process = self.memory_exporter.get_finished_spans()
+        self._assert_receive_span(first_receive)
+        self._assert_receive_span(second_receive)
+        self.assertIsNone(first_receive.parent)
+        self.assertIsNone(second_receive.parent)
+        self.assertEqual(first_process.name, "topic-1 process")
+        self.assertEqual(second_process.name, "topic-2 process")
+        self._assert_child(first_process, first_receive)
+        self._assert_child(second_process, second_receive)
 
     def test_consume_with_messages_emits_receive_span_as_process_parent(self) -> None:
         consumer = self._instrumented_consumer(
@@ -174,6 +220,54 @@ class TestConsumerReceiveSpan(TestBase):
                 self.assertEqual(receive_span.name, "recv")
                 self.assertEqual(receive_span.status.status_code, StatusCode.ERROR)
 
+    def test_library_error_ends_open_process_span(self) -> None:
+        original = MockConsumer([MockedMessage("topic-1", 0, 0, [])], _CONSUMER_CONFIG)
+        consumer = ConfluentKafkaInstrumentor.instrument_consumer(original)
+        consumer.poll()
+        error = RuntimeError("test error")
+        with mock.patch.object(original, "poll", side_effect=error):
+            with self.assertRaises(RuntimeError) as raised:
+                consumer.poll()
+        self.assertIs(raised.exception, error)
+
+        first_receive, process_span, failed_receive = self.memory_exporter.get_finished_spans()
+        self._assert_child(process_span, first_receive)
+        self.assertIsNone(failed_receive.parent)
+        self.assertEqual(failed_receive.status.status_code, StatusCode.ERROR)
+        self.assertIsNone(consumer._current_consume_span)
+        self.assertIsNone(consumer._current_context_token)
+
+    def test_opt_out_library_error_propagates_without_span(self) -> None:
+        for method in ("poll", "consume"):
+            with self.subTest(method=method):
+                self.memory_exporter.clear()
+                original = MockConsumer([], _CONSUMER_CONFIG)
+                consumer = ConfluentKafkaInstrumentor.instrument_consumer(original, emit_receive_span=False)
+                error = RuntimeError("test error")
+                with mock.patch.object(original, method, side_effect=error):
+                    with self.assertRaises(RuntimeError) as raised:
+                        getattr(consumer, method)()
+                self.assertIs(raised.exception, error)
+                self.assertEqual(len(self.memory_exporter.get_finished_spans()), 0)
+
+    def test_instrument_poll_wrapper_emits_receive_span_as_process_parent(self) -> None:
+        instrumentor = ConfluentKafkaInstrumentor()
+        instrumentor.instrument(tracer_provider=self.tracer_provider)
+        try:
+            wrapper = AutoInstrumentedConsumer.poll._self_wrapper  # pylint: disable=no-member
+            consumer = SimpleNamespace(config=_CONSUMER_CONFIG, _current_consume_span=None, _current_context_token=None)
+            message = MockedMessage("topic-1", 0, 5, [])
+            wrapper(lambda *args, **kwargs: message, consumer, (), {})
+            wrapper(lambda *args, **kwargs: None, consumer, (), {})  # ends the process span
+        finally:
+            instrumentor.uninstrument()
+
+        first_receive, process_span, second_receive = self.memory_exporter.get_finished_spans()
+        self._assert_receive_span(first_receive)
+        self._assert_receive_span(second_receive)
+        self.assertEqual(process_span.name, "topic-1 process")
+        self._assert_child(process_span, first_receive)
+
     def test_instrument_emits_receive_span_by_default(self) -> None:
         instrumentor = ConfluentKafkaInstrumentor()
         instrumentor.instrument(tracer_provider=self.tracer_provider)
@@ -218,13 +312,17 @@ class TestConsumerReceiveSpan(TestBase):
         self.assertIsNone(process_span.parent)
         self.assertEqual(self._link_ids(process_span), [(_TRACE_ID_A, _SPAN_ID_A)])
 
-    def test_instrument_passes_opt_out_to_consume_wrapper(self) -> None:
+    def test_instrument_passes_opt_out_to_wrappers(self) -> None:
         instrumentor = ConfluentKafkaInstrumentor()
         instrumentor.instrument(tracer_provider=self.tracer_provider, emit_receive_span=False)
         try:
-            wrapper = AutoInstrumentedConsumer.consume._self_wrapper  # pylint: disable=no-member
-            consumer = SimpleNamespace(config=_CONSUMER_CONFIG, _current_consume_span=None, _current_context_token=None)
-            wrapper(lambda *args, **kwargs: [], consumer, (), {})
+            for name in ("poll", "consume"):
+                wrapper = getattr(AutoInstrumentedConsumer, name)._self_wrapper  # pylint: disable=no-member
+                consumer = SimpleNamespace(
+                    config=_CONSUMER_CONFIG, _current_consume_span=None, _current_context_token=None
+                )
+                empty_result = None if name == "poll" else []
+                wrapper(lambda *args, result=empty_result, **kwargs: result, consumer, (), {})
         finally:
             instrumentor.uninstrument()
 

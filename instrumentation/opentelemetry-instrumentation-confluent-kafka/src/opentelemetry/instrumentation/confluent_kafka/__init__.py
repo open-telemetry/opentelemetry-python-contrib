@@ -51,6 +51,7 @@ The ``_instrument()`` method accepts the following keyword args:
 
 - **tracer_provider** (TracerProvider) - an optional tracer provider
 - **use_message_context_as_parent** (bool) - use the message trace context as the parent of the consumer ``process`` span when one message is returned. Defaults to ``False``. See `Trace context on the consumer`_.
+- **emit_receive_span** (bool) - create a ``recv`` span around each consumer ``poll()`` and ``consume()`` call. Defaults to ``True``. See `Trace context on the consumer`_.
 - **instrument_producer** (Callable) - a function with extra user-defined logic to be performed before sending the message
 
   Function signature:
@@ -136,6 +137,11 @@ the application calls the consumer, if there is one. A ``process`` span for
 more than one message keeps the default behavior, because the messages can
 belong to different traces. A message with no valid trace context also keeps
 the default behavior.
+
+The two options are independent. With ``use_message_context_as_parent=True``,
+no span is a child of the ``recv`` span, so each ``recv`` span is a trace of
+one span. If you do not use the ``recv`` spans, also set
+``emit_receive_span=False``.
 
 .. code:: python
 
