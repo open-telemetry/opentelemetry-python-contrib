@@ -34,7 +34,17 @@ def on_gce() -> bool:
 
 
 def host_type() -> str:
-    return _metadata.get_metadata()["instance"]["machineType"]
+    # machineType is of the form "projects/233510669999/machineTypes/e2-medium"
+    machine_type = _metadata.get_metadata()["instance"]["machineType"]
+    return machine_type.rsplit("/", maxsplit=1)[-1]
+
+
+def host_image_name() -> str | None:
+    # image is of the form "projects/debian-cloud/global/images/debian-12-bookworm-v20240110"
+    image = _metadata.get_metadata()["instance"].get("image")
+    if not image:
+        return None
+    return image.rsplit("/", maxsplit=1)[-1] or None
 
 
 def host_id() -> str:
