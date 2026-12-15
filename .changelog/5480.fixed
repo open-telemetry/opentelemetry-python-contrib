@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-boto3sqs`: Start message processing spans lazily when messages are accessed instead of in `receive_message`.
