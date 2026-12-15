@@ -72,7 +72,7 @@ genai_metadata_path = Path(scripts_path) / "genai_bootstrap.json"
 genai_repository = "repos/open-telemetry/opentelemetry-python-genai"
 
 
-def refresh_genai_metadata() -> list[dict[str, str | list[str]]]:
+def refresh_genai_metadata() -> None:
     tags = subprocess.check_output(
         [
             "gh",
@@ -93,11 +93,17 @@ def refresh_genai_metadata() -> list[dict[str, str | list[str]]]:
     if not versions:
         raise ValueError("No GenAI instrumentation releases found")
 
-    metadata = []
+    source_commits = {}
+    instrumentations = []
     for name, releases in sorted(versions.items()):
         version = max(releases, key=Version)
-        tag = quote(f"{name}=={version}", safe="")
-        project_path = f"{genai_repository}/contents/instrumentation/{name}/pyproject.toml?ref={tag}"
+        requirement = f"{name}=={version}"
+        tag = quote(requirement, safe="")
+        commit = subprocess.check_output(
+            ["gh", "api", f"{genai_repository}/commits/{tag}", "--jq", ".sha"],
+            text=True,
+        ).strip()
+        project_path = f"{genai_repository}/contents/instrumentation/{name}/pyproject.toml?ref={commit}"
         pyproject = subprocess.check_output(
             ["gh", "api", project_path, "-H", "Accept: application/vnd.github.raw+json"],
             text=True,
@@ -107,19 +113,20 @@ def refresh_genai_metadata() -> list[dict[str, str | list[str]]]:
         instruments = extras.get("instruments", [])
         instruments_any = extras.get("instruments-any", [])
         if project["name"] != name or not (instruments or instruments_any):
-            raise ValueError(f"Unexpected bootstrap metadata for {name}=={version}")
+            raise ValueError(f"Unexpected bootstrap metadata for {requirement}")
         entry: dict[str, str | list[str]] = {
-            "instrumentation": f"{name}=={version}",
+            "instrumentation": requirement,
             "requires_python": project["requires-python"],
         }
         if instruments:
             entry["instruments"] = instruments
         if instruments_any:
             entry["instruments_any"] = instruments_any
-        metadata.append(entry)
+        instrumentations.append(entry)
+        source_commits[requirement] = commit
 
+    metadata = {"source_commits": source_commits, "instrumentations": instrumentations}
     genai_metadata_path.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
-    return metadata
 
 
 def main() -> None:
@@ -130,9 +137,9 @@ def main() -> None:
         help="Fetch the latest released GenAI package metadata from GitHub using gh.",
     )
     args = parser.parse_args()
-    genai_metadata = (
-        refresh_genai_metadata() if args.refresh_genai else json.loads(genai_metadata_path.read_text(encoding="utf-8"))
-    )
+    if args.refresh_genai:
+        refresh_genai_metadata()
+    genai_metadata = json.loads(genai_metadata_path.read_text(encoding="utf-8"))
     # pylint: disable=no-member
     default_instrumentations = ast.List(elts=[])
     libraries = ast.List(
@@ -146,7 +153,7 @@ def main() -> None:
                     for value in entry.values()
                 ],
             )
-            for entry in genai_metadata
+            for entry in genai_metadata["instrumentations"]
         ]
     )
     for pkg in get_instrumentation_packages(independent_packages=independent_packages):
