@@ -6,12 +6,12 @@ from unittest import mock
 
 import pytest
 
-from opentelemetry._logs import get_logger_provider
 from opentelemetry.instrumentation.logging import (
     DEFAULT_LOGGING_FORMAT,
     LoggingInstrumentor,
 )
 from opentelemetry.instrumentation.logging.handler import LoggingHandler
+from opentelemetry.logs import get_logger_provider
 from opentelemetry.test.test_base import TestBase
 from opentelemetry.trace import NoOpTracerProvider, ProxyTracer, get_tracer
 
