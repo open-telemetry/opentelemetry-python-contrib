@@ -100,6 +100,19 @@ class Boto3SQSInstrumentor(BaseInstrumentor):
         received_messages_spans dict
         """
 
+        def __init__(
+            self,
+            iterable: Any = (),
+            *,
+            instrumentor: "Boto3SQSInstrumentor | None" = None,
+            queue_name: str | None = None,
+            queue_url: str | None = None,
+        ) -> None:
+            super().__init__(iterable)
+            self._instrumentor = instrumentor
+            self._queue_name = queue_name
+            self._queue_url = queue_url
+
         def __getitem__(self, key: int) -> Any:
             retval = super().__getitem__(key)
             if not isinstance(retval, dict):
@@ -107,11 +120,17 @@ class Boto3SQSInstrumentor(BaseInstrumentor):
             receipt_handle = retval.get("ReceiptHandle")
             if not receipt_handle:
                 return retval
-            started_span = Boto3SQSInstrumentor.received_messages_spans.get(receipt_handle)
-            if started_span is None:
-                return retval
             if Boto3SQSInstrumentor.current_context_token:
                 context.detach(Boto3SQSInstrumentor.current_context_token)
+                Boto3SQSInstrumentor.current_context_token = None
+                Boto3SQSInstrumentor.current_span_related_to_token = None
+            started_span = Boto3SQSInstrumentor.received_messages_spans.get(receipt_handle)
+            if started_span is None and self._instrumentor is not None and self._queue_name is not None and self._queue_url is not None:
+                started_span = self._instrumentor._create_processing_span(
+                    self._queue_name, self._queue_url, receipt_handle, retval
+                )
+            if started_span is None:
+                return retval
             Boto3SQSInstrumentor.current_context_token = context.attach(trace.set_span_in_context(started_span))
             Boto3SQSInstrumentor.current_span_related_to_token = started_span
             return retval
@@ -168,7 +187,7 @@ class Boto3SQSInstrumentor(BaseInstrumentor):
         queue_url: str,
         receipt_handle: str,
         message: dict[str, Any],
-    ) -> None:
+    ) -> Span:
         message_attributes = message.get("MessageAttributes", {})
         links = []
         ctx = propagate.extract(message_attributes, getter=boto3sqs_getter)
@@ -186,6 +205,7 @@ class Boto3SQSInstrumentor(BaseInstrumentor):
             name=f"{queue_name} process", links=links, kind=SpanKind.CONSUMER, attributes=attributes
         )
         Boto3SQSInstrumentor.received_messages_spans[receipt_handle] = span
+        return span
 
     def _wrap_send_message(self, sqs_class: type) -> None:
         def send_wrapper(wrapped, instance, args, kwargs):
@@ -278,8 +298,12 @@ class Boto3SQSInstrumentor(BaseInstrumentor):
                     if not receipt_handle:
                         continue
                     Boto3SQSInstrumentor._safe_end_processing_span(receipt_handle)
-                    self._create_processing_span(queue_name, queue_url, receipt_handle, message)
-                retval["Messages"] = Boto3SQSInstrumentor.ContextableList(messages)
+                retval["Messages"] = Boto3SQSInstrumentor.ContextableList(
+                    messages,
+                    instrumentor=self,
+                    queue_name=queue_name,
+                    queue_url=queue_url,
+                )
             return retval
 
         wrap_function_wrapper(sqs_class, "receive_message", receive_message_wrapper)
