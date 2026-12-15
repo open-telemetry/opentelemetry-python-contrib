@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-asyncio`: preserve coroutine deduplication in `as_completed` and in `wait` on Python 3.10
