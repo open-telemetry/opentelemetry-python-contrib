@@ -3781,8 +3781,8 @@ wheels = [
 
 [[package]]
 name = "opentelemetry-api"
-version = "1.46.0.dev0"
-source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-api&branch=main#47ee451a1df869362106a36640a7ab0e2245a1a2" }
+version = "1.47.0.dev0"
+source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-api&branch=main#af88ae323f4411ade1bc4c573dad07ac2c537373" }
 dependencies = [
     { name = "typing-extensions" },
 ]
@@ -3828,8 +3828,8 @@ requires-dist = [
 
 [[package]]
 name = "opentelemetry-exporter-http-transport"
-version = "0.67b0.dev0"
-source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=exporter%2Fopentelemetry-exporter-http-transport&branch=main#47ee451a1df869362106a36640a7ab0e2245a1a2" }
+version = "0.68b0.dev0"
+source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=exporter%2Fopentelemetry-exporter-http-transport&branch=main#af88ae323f4411ade1bc4c573dad07ac2c537373" }
 dependencies = [
     { name = "opentelemetry-api" },
 ]
@@ -3841,8 +3841,8 @@ requests = [
 
 [[package]]
 name = "opentelemetry-exporter-otlp"
-version = "1.46.0.dev0"
-source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=exporter%2Fopentelemetry-exporter-otlp&branch=main#47ee451a1df869362106a36640a7ab0e2245a1a2" }
+version = "1.47.0.dev0"
+source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=exporter%2Fopentelemetry-exporter-otlp&branch=main#af88ae323f4411ade1bc4c573dad07ac2c537373" }
 dependencies = [
     { name = "opentelemetry-exporter-otlp-proto-grpc" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
@@ -3850,24 +3850,24 @@ dependencies = [
 
 [[package]]
 name = "opentelemetry-exporter-otlp-common"
-version = "0.67b0.dev0"
-source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=exporter%2Fopentelemetry-exporter-otlp-common&branch=main#47ee451a1df869362106a36640a7ab0e2245a1a2" }
+version = "0.68b0.dev0"
+source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=exporter%2Fopentelemetry-exporter-otlp-common&branch=main#af88ae323f4411ade1bc4c573dad07ac2c537373" }
 dependencies = [
     { name = "opentelemetry-sdk" },
 ]
 
 [[package]]
 name = "opentelemetry-exporter-otlp-proto-common"
-version = "1.46.0.dev0"
-source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=exporter%2Fopentelemetry-exporter-otlp-proto-common&branch=main#47ee451a1df869362106a36640a7ab0e2245a1a2" }
+version = "1.47.0.dev0"
+source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=exporter%2Fopentelemetry-exporter-otlp-proto-common&branch=main#af88ae323f4411ade1bc4c573dad07ac2c537373" }
 dependencies = [
     { name = "opentelemetry-proto" },
 ]
 
 [[package]]
 name = "opentelemetry-exporter-otlp-proto-grpc"
-version = "1.46.0.dev0"
-source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=exporter%2Fopentelemetry-exporter-otlp-proto-grpc&branch=main#47ee451a1df869362106a36640a7ab0e2245a1a2" }
+version = "1.47.0.dev0"
+source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=exporter%2Fopentelemetry-exporter-otlp-proto-grpc&branch=main#af88ae323f4411ade1bc4c573dad07ac2c537373" }
 dependencies = [
     { name = "googleapis-common-protos" },
     { name = "grpcio" },
@@ -3881,8 +3881,8 @@ dependencies = [
 
 [[package]]
 name = "opentelemetry-exporter-otlp-proto-http"
-version = "1.46.0.dev0"
-source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=exporter%2Fopentelemetry-exporter-otlp-proto-http&branch=main#47ee451a1df869362106a36640a7ab0e2245a1a2" }
+version = "1.47.0.dev0"
+source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=exporter%2Fopentelemetry-exporter-otlp-proto-http&branch=main#af88ae323f4411ade1bc4c573dad07ac2c537373" }
 dependencies = [
     { name = "googleapis-common-protos" },
     { name = "opentelemetry-api" },
@@ -5330,8 +5330,8 @@ requires-dist = [
 
 [[package]]
 name = "opentelemetry-proto"
-version = "1.46.0.dev0"
-source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-proto&branch=main#47ee451a1df869362106a36640a7ab0e2245a1a2" }
+version = "1.47.0.dev0"
+source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-proto&branch=main#af88ae323f4411ade1bc4c573dad07ac2c537373" }
 dependencies = [
     { name = "protobuf" },
 ]
@@ -5533,8 +5533,8 @@ twine = [{ name = "twine" }]
 
 [[package]]
 name = "opentelemetry-sdk"
-version = "1.46.0.dev0"
-source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-sdk&branch=main#47ee451a1df869362106a36640a7ab0e2245a1a2" }
+version = "1.47.0.dev0"
+source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-sdk&branch=main#af88ae323f4411ade1bc4c573dad07ac2c537373" }
 dependencies = [
     { name = "opentelemetry-api" },
     { name = "opentelemetry-semantic-conventions" },
@@ -5543,8 +5543,8 @@ dependencies = [
 
 [[package]]
 name = "opentelemetry-semantic-conventions"
-version = "0.67b0.dev0"
-source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-semantic-conventions&branch=main#47ee451a1df869362106a36640a7ab0e2245a1a2" }
+version = "0.68b0.dev0"
+source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-semantic-conventions&branch=main#af88ae323f4411ade1bc4c573dad07ac2c537373" }
 dependencies = [
     { name = "opentelemetry-api" },
     { name = "typing-extensions" },
@@ -5552,8 +5552,8 @@ dependencies = [
 
 [[package]]
 name = "opentelemetry-test-utils"
-version = "0.67b0.dev0"
-source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=tests%2Fopentelemetry-test-utils&branch=main#47ee451a1df869362106a36640a7ab0e2245a1a2" }
+version = "0.68b0.dev0"
+source = { git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=tests%2Fopentelemetry-test-utils&branch=main#af88ae323f4411ade1bc4c573dad07ac2c537373" }
 dependencies = [
     { name = "asgiref", version = "3.12.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "asgiref", version = "3.13.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
