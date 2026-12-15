@@ -9,13 +9,13 @@ from unittest.mock import Mock
 
 import structlog
 
-from opentelemetry._logs import SeverityNumber
 from opentelemetry.instrumentation.structlog import (
     StructlogInstrumentor,
     StructlogProcessor,
 )
-from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import (
+from opentelemetry.logs import SeverityNumber
+from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.logs.export import (
     InMemoryLogRecordExporter,
     SimpleLogRecordProcessor,
 )
