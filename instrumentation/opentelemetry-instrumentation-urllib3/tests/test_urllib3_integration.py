@@ -112,6 +112,8 @@ class TestURLLib3Instrumentor(TestBase):
         expected_attr_new = {
             "http.request.method": "GET",
             "url.full": url,
+            "server.address": "mock",
+            "server.port": 443 if url.startswith("https:") else 80,
             "http.response.status_code": 200,
         }
 
@@ -140,6 +142,8 @@ class TestURLLib3Instrumentor(TestBase):
         expected_attr_new = {
             "http.request.method": "GET",
             "url.full": url,
+            "server.address": "mock",
+            "server.port": 443 if url.startswith("https:") else 80,
             # TODO: Add `error.type` attribute when supported
         }
 
