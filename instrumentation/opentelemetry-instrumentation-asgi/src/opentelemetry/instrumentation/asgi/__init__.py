@@ -119,6 +119,20 @@ For example,
         client_response_hook=client_response_hook,
     )
 
+Exclude internal send/receive spans
+***********************************
+To skip the internal ``http send`` and ``http receive`` spans, set the environment variable
+``OTEL_PYTHON_ASGI_EXCLUDE_SPANS`` to a comma delimited list of ``send`` and/or ``receive``,
+or pass the ``exclude_spans`` keyword argument to ``OpenTelemetryMiddleware``.
+
+For example,
+::
+
+    export OTEL_PYTHON_ASGI_EXCLUDE_SPANS="send,receive"
+
+The ``exclude_spans`` argument takes precedence over the environment variable. The setting also applies
+to instrumentations built on this middleware, such as FastAPI and Starlette.
+
 Capture HTTP request and response headers
 *****************************************
 You can configure the agent to capture specified HTTP headers as span attributes, according to the
@@ -209,6 +223,8 @@ will replace the value of headers such as ``session-id`` and ``set-cookie`` with
 Note:
     The environment variable names used to capture HTTP headers are still experimental, and thus are subject to change.
 
+.. include:: /_includes/http-semconv.rst
+
 API
 ---
 """
@@ -298,9 +314,12 @@ from opentelemetry.util.http import (
     normalise_response_header_name,
     normalize_user_agent,
     parse_excluded_urls,
+    redact_query_string,
     redact_url,
     sanitize_method,
 )
+
+OTEL_PYTHON_ASGI_EXCLUDE_SPANS = "OTEL_PYTHON_ASGI_EXCLUDE_SPANS"
 
 
 class ASGIGetter(Getter[dict]):
@@ -364,9 +383,12 @@ def collect_request_attributes(scope, sem_conv_opt_in_mode=_StabilityMode.DEFAUL
     dictionary to be used as span creation attributes."""
     server_host, port, http_url = get_host_port_url_tuple(scope)
     query_string = scope.get("query_string")
-    if query_string and http_url:
+    if query_string:
         if isinstance(query_string, bytes):
             query_string = query_string.decode("utf8")
+        # Redact before unquoting so encoded delimiters stay within their values.
+        query_string = redact_query_string(query_string)
+    if query_string and http_url:
         http_url += "?" + urllib.parse.unquote(query_string)
     result = {}
 
@@ -575,6 +597,7 @@ class OpenTelemetryMiddleware:
         meter_provider: The optional meter provider to use. If omitted
             the current globally configured one is used.
         exclude_spans: Optionally exclude HTTP `send` and/or `receive` spans from the trace.
+            Defaults to the value of ``OTEL_PYTHON_ASGI_EXCLUDE_SPANS``.
     """
 
     # pylint: disable=too-many-branches,too-many-positional-arguments
@@ -697,8 +720,10 @@ class OpenTelemetryMiddleware:
             or (get_custom_headers(OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS))
             or []
         )
-        self.exclude_receive_span = "receive" in exclude_spans if exclude_spans else False
-        self.exclude_send_span = "send" in exclude_spans if exclude_spans else False
+        if exclude_spans is None:
+            exclude_spans = get_custom_headers(OTEL_PYTHON_ASGI_EXCLUDE_SPANS)
+        self.exclude_receive_span = "receive" in exclude_spans
+        self.exclude_send_span = "send" in exclude_spans
 
     def _collect_custom_request_headers_attributes(self, scope) -> dict[str, list[str]]:
         if not self.http_capture_headers_server_request:
