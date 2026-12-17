@@ -3,6 +3,9 @@
 
 # pylint: disable=too-many-lines
 
+from __future__ import annotations
+
+import io
 import sys
 import unittest
 import wsgiref.util as wsgiref_util
@@ -10,6 +13,7 @@ from unittest import mock
 from urllib.parse import urlsplit
 
 import opentelemetry.instrumentation.wsgi as otel_wsgi
+from opentelemetry import baggage
 from opentelemetry import trace as trace_api
 from opentelemetry.instrumentation._semconv import (
     HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
@@ -30,6 +34,7 @@ from opentelemetry.semconv._incubating.attributes.http_attributes import (
     HTTP_FLAVOR,
     HTTP_HOST,
     HTTP_METHOD,
+    HTTP_REQUEST_BODY_CONTENT,
     HTTP_SCHEME,
     HTTP_SERVER_NAME,
     HTTP_STATUS_CODE,
@@ -45,6 +50,7 @@ from opentelemetry.semconv._incubating.attributes.user_agent_attributes import (
     USER_AGENT_SYNTHETIC_TYPE,
 )
 from opentelemetry.semconv.attributes.http_attributes import (
+    HTTP_REQUEST_HEADER_TEMPLATE,
     HTTP_REQUEST_METHOD,
     HTTP_RESPONSE_STATUS_CODE,
 )
@@ -64,6 +70,7 @@ from opentelemetry.semconv.attributes.url_attributes import (
 from opentelemetry.semconv.attributes.user_agent_attributes import (
     USER_AGENT_ORIGINAL,
 )
+from opentelemetry.test.samplertestutil import CapturingSampler
 from opentelemetry.test.test_base import TestBase
 from opentelemetry.test.wsgitestutil import WsgiTestBase
 from opentelemetry.trace import StatusCode
@@ -192,6 +199,7 @@ _recommended_metrics_attrs_both = {
 SCOPE = "opentelemetry.instrumentation.wsgi"
 
 
+# pylint: disable=too-many-public-methods
 class TestWsgiApplication(WsgiTestBase):
     def setUp(self):
         super().setUp()
@@ -330,6 +338,29 @@ class TestWsgiApplication(WsgiTestBase):
         app = otel_wsgi.OpenTelemetryMiddleware(simple_wsgi)
         response = app(self.environ, self.start_response)
         self.validate_response(response, old_sem_conv=True, new_sem_conv=True)
+
+    def test_baggage_extracted_and_active_in_wrapped_app(self):
+        baggage_in_wrapped_app = {}
+
+        def wsgi_capture_baggage(environ, start_response):
+            baggage_in_wrapped_app.update(baggage.get_all())
+            return simple_wsgi(environ, start_response)
+
+        self.environ["HTTP_BAGGAGE"] = "key1=value1,key2=value2,key3=1%2F3"
+        app = otel_wsgi.OpenTelemetryMiddleware(wsgi_capture_baggage)
+        response = app(self.environ, self.start_response)
+        self.validate_response(response)
+        self.assertEqual(
+            baggage_in_wrapped_app,
+            {"key1": "value1", "key2": "value2", "key3": "1/3"},
+        )
+
+    def test_baggage_detached_after_response_is_consumed(self):
+        self.environ["HTTP_BAGGAGE"] = "key1=value1"
+        app = otel_wsgi.OpenTelemetryMiddleware(simple_wsgi)
+        response = app(self.environ, self.start_response)
+        self.validate_response(response)
+        self.assertEqual(dict(baggage.get_all()), {})
 
     def test_hooks(self):
         hook_headers = (
@@ -607,6 +638,165 @@ class TestWsgiAttributes(unittest.TestCase):
                 URL_SCHEME: "http",
             },
         )
+
+    _SENSITIVE_QUERY = "file=a.txt&Signature=SUPERSECRET&AWSAccessKeyId=AKIA123"
+    _REDACTED_QUERY = "file=a.txt&Signature=REDACTED&AWSAccessKeyId=REDACTED"
+
+    def _setup_sensitive_request(self, target_key="RAW_URI"):
+        # Only `target_key` may carry the raw target, so each test reliably
+        # exercises the branch it names.
+        self.environ.pop("RAW_URI", None)
+        self.environ.pop("REQUEST_URI", None)
+        self.environ["PATH_INFO"] = "/download"
+        self.environ["QUERY_STRING"] = self._SENSITIVE_QUERY
+        self.environ[target_key] = f"/download?{self._SENSITIVE_QUERY}"
+
+    def assert_no_secrets_leaked(self, attrs):
+        for key, value in attrs.items():
+            if isinstance(value, str):
+                self.assertNotIn("SUPERSECRET", value, f"leaked via {key}")
+                self.assertNotIn("AKIA123", value, f"leaked via {key}")
+
+    def test_request_attributes_redacts_query_old_semconv(self):
+        self._setup_sensitive_request()
+
+        attrs = otel_wsgi.collect_request_attributes(self.environ)
+
+        self.assertEqual(attrs[HTTP_TARGET], f"/download?{self._REDACTED_QUERY}")
+        self.assertIsInstance(attrs[HTTP_TARGET], str)
+        self.assert_no_secrets_leaked(attrs)
+
+    def test_request_attributes_redacts_query_new_semconv(self):
+        self._setup_sensitive_request()
+
+        attrs = otel_wsgi.collect_request_attributes(
+            self.environ,
+            _StabilityMode.HTTP,
+        )
+
+        self.assertEqual(attrs[URL_QUERY], self._REDACTED_QUERY)
+        self.assertIsInstance(attrs[URL_QUERY], str)
+        self.assertEqual(attrs[URL_PATH], "/download")
+        self.assertIsInstance(attrs[URL_PATH], str)
+        self.assert_no_secrets_leaked(attrs)
+
+    def test_request_attributes_redacts_query_both_semconv(self):
+        self._setup_sensitive_request()
+
+        attrs = otel_wsgi.collect_request_attributes(
+            self.environ,
+            _StabilityMode.HTTP_DUP,
+        )
+
+        self.assertEqual(attrs[HTTP_TARGET], f"/download?{self._REDACTED_QUERY}")
+        self.assertEqual(attrs[URL_QUERY], self._REDACTED_QUERY)
+        self.assert_no_secrets_leaked(attrs)
+
+    def test_request_attributes_redacts_query_from_request_uri(self):
+        # uWSGI reports the raw target as REQUEST_URI rather than RAW_URI.
+        self._setup_sensitive_request(target_key="REQUEST_URI")
+
+        attrs = otel_wsgi.collect_request_attributes(
+            self.environ,
+            _StabilityMode.HTTP,
+        )
+
+        self.assertEqual(attrs[URL_QUERY], self._REDACTED_QUERY)
+        self.assert_no_secrets_leaked(attrs)
+
+    def test_request_attributes_preserves_query_without_sensitive_params(self):
+        # Nothing to redact must round-trip byte for byte, including params
+        # with no value and percent-encoded values.
+        query = "flag&a=&b=1%20x&file=a.txt"
+        self.environ["PATH_INFO"] = "/download"
+        self.environ["QUERY_STRING"] = query
+        self.environ["RAW_URI"] = f"/download?{query}"
+
+        attrs = otel_wsgi.collect_request_attributes(
+            self.environ,
+            _StabilityMode.HTTP_DUP,
+        )
+
+        self.assertEqual(attrs[URL_QUERY], query)
+        self.assertEqual(attrs[HTTP_TARGET], f"/download?{query}")
+
+    def test_request_attributes_redacts_query_with_unparsable_target(self):
+        # The raw target is attacker controlled and may not be a valid URL.
+        # Redaction must still apply and must not raise.
+        self.environ["REQUEST_URI"] = f"http://example.com[invalid?{self._SENSITIVE_QUERY}"
+        self.environ["PATH_INFO"] = "/safe/path"
+        self.environ["QUERY_STRING"] = self._SENSITIVE_QUERY
+
+        attrs = otel_wsgi.collect_request_attributes(
+            self.environ,
+            _StabilityMode.HTTP_DUP,
+        )
+
+        self.assertEqual(attrs[URL_QUERY], self._REDACTED_QUERY)
+        self.assertEqual(attrs[URL_PATH], "/safe/path")
+        self.assert_no_secrets_leaked(attrs)
+
+    def test_request_attributes_redacts_target_with_several_question_marks(self):
+        # Only the first `?` delimits the query, so a later one stays inside
+        # the query and must not stop the real `Signature` being redacted.
+        query = "next=/x?y=1&Signature=SUPERSECRET"
+        self.environ["PATH_INFO"] = "/download"
+        self.environ["QUERY_STRING"] = query
+        self.environ["RAW_URI"] = f"/download?{query}"
+
+        attrs = otel_wsgi.collect_request_attributes(
+            self.environ,
+            _StabilityMode.HTTP_DUP,
+        )
+
+        self.assertEqual(attrs[HTTP_TARGET], "/download?next=/x?y=1&Signature=REDACTED")
+        self.assertEqual(attrs[URL_QUERY], "next=/x?y=1&Signature=REDACTED")
+        self.assertEqual(attrs[URL_PATH], "/download")
+        self.assert_no_secrets_leaked(attrs)
+
+    def test_request_attributes_redacts_target_without_query_string(self):
+        # PEP 3333 does not oblige a server to supply QUERY_STRING, so the
+        # target must be redacted from its own query rather than from it.
+        self.environ["PATH_INFO"] = "/download"
+        self.environ["RAW_URI"] = f"/download?{self._SENSITIVE_QUERY}"
+        self.environ.pop("QUERY_STRING", None)
+
+        attrs = otel_wsgi.collect_request_attributes(
+            self.environ,
+            _StabilityMode.HTTP_DUP,
+        )
+
+        self.assertEqual(attrs[HTTP_TARGET], f"/download?{self._REDACTED_QUERY}")
+        self.assert_no_secrets_leaked(attrs)
+
+    def test_request_attributes_redacts_percent_encoded_param_name(self):
+        self.environ["PATH_INFO"] = "/download"
+        self.environ["QUERY_STRING"] = "%53ignature=SUPERSECRET"
+        self.environ["RAW_URI"] = "/download?%53ignature=SUPERSECRET"
+
+        attrs = otel_wsgi.collect_request_attributes(
+            self.environ,
+            _StabilityMode.HTTP_DUP,
+        )
+
+        self.assertEqual(attrs[URL_QUERY], "%53ignature=REDACTED")
+        self.assertEqual(attrs[HTTP_TARGET], "/download?%53ignature=REDACTED")
+        self.assert_no_secrets_leaked(attrs)
+
+    def test_request_attributes_path_keeps_wsgi_decoding(self):
+        # PATH_INFO is already url-decoded by the server; redacting the raw
+        # target must not change which value url.path reports.
+        self.environ["PATH_INFO"] = "/a b/c"
+        self.environ["QUERY_STRING"] = self._SENSITIVE_QUERY
+        self.environ["RAW_URI"] = f"/a%20b/c?{self._SENSITIVE_QUERY}"
+
+        attrs = otel_wsgi.collect_request_attributes(
+            self.environ,
+            _StabilityMode.HTTP,
+        )
+
+        self.assertEqual(attrs[URL_PATH], "/a b/c")
+        self.assertEqual(attrs[URL_QUERY], self._REDACTED_QUERY)
 
     def validate_url(
         self,
@@ -1036,6 +1226,9 @@ class TestWsgiMiddlewareWrappedWithAnotherFramework(WsgiTestBase):
             self.assertEqual(parent_span.context.span_id, span_list[0].parent.span_id)
 
 
+_CUSTOM_REQUEST_HEADER = f"{HTTP_REQUEST_HEADER_TEMPLATE}.custom_test_header_1"
+
+
 class TestAdditionOfCustomRequestResponseHeaders(WsgiTestBase):
     def setUp(self):
         super().setUp()
@@ -1048,6 +1241,42 @@ class TestAdditionOfCustomRequestResponseHeaders(WsgiTestBase):
                 self.assertEqual(value, b"*")
             except StopIteration:
                 break
+
+    @mock.patch.dict(
+        "os.environ",
+        {
+            OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SERVER_REQUEST: "Custom-Test-Header-1,My-Secret-Header",
+            OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS: "My-Secret-Header",
+        },
+    )
+    def test_request_attributes_capture_custom_headers_only_when_enabled(self) -> None:
+        self.environ.update(
+            {
+                "HTTP_CUSTOM_TEST_HEADER_1": "Test Value 1",
+                "HTTP_MY_SECRET_HEADER": "My Secret Value",
+                "HTTP_UNCAPTURED_HEADER": "Uncaptured Value",
+            }
+        )
+        for mode in (_StabilityMode.DEFAULT, _StabilityMode.HTTP, _StabilityMode.HTTP_DUP):
+            with self.subTest(mode=mode):
+                environ = mock.MagicMock(wraps=self.environ)
+                environ.__getitem__.side_effect = self.environ.__getitem__
+                attributes = otel_wsgi.collect_request_attributes(environ, mode)
+                self.assertFalse(any(key.startswith(f"{HTTP_REQUEST_HEADER_TEMPLATE}.") for key in attributes))
+                environ.items.assert_not_called()
+
+                attributes = otel_wsgi.collect_request_attributes(self.environ, mode, capture_custom_headers=True)
+                self.assertEqual(
+                    {
+                        key: value
+                        for key, value in attributes.items()
+                        if key.startswith(f"{HTTP_REQUEST_HEADER_TEMPLATE}.")
+                    },
+                    {
+                        _CUSTOM_REQUEST_HEADER: ["Test Value 1"],
+                        f"{HTTP_REQUEST_HEADER_TEMPLATE}.my_secret_header": ["[REDACTED]"],
+                    },
+                )
 
     @mock.patch.dict(
         "os.environ",
@@ -1081,7 +1310,7 @@ class TestAdditionOfCustomRequestResponseHeaders(WsgiTestBase):
             OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SERVER_REQUEST: "Custom-Test-Header-1,Custom-Test-Header-2,Custom-Test-Header-3,Regex-Test-Header-.*,Regex-Invalid-Test-Header-.*,.*my-secret.*",
         },
     )
-    def test_custom_request_headers_added_in_server_span(self):
+    def test_custom_request_headers_added_in_server_span(self) -> None:
         self.environ.update(
             {
                 "HTTP_CUSTOM_TEST_HEADER_1": "Test Value 1",
@@ -1089,12 +1318,9 @@ class TestAdditionOfCustomRequestResponseHeaders(WsgiTestBase):
                 "HTTP_REGEX_TEST_HEADER_1": "Regex Test Value 1",
                 "HTTP_REGEX_TEST_HEADER_2": "RegexTestValue2,RegexTestValue3",
                 "HTTP_MY_SECRET_HEADER": "My Secret Value",
+                "HTTP_UNCAPTURED_HEADER": "Uncaptured Value",
             }
         )
-        app = otel_wsgi.OpenTelemetryMiddleware(simple_wsgi)
-        response = app(self.environ, self.start_response)
-        self.iterate_response(response)
-        span = self.memory_exporter.get_finished_spans()[0]
         expected = {
             "http.request.header.custom_test_header_1": ("Test Value 1",),
             "http.request.header.custom_test_header_2": ("TestValue2,TestValue3",),
@@ -1102,29 +1328,116 @@ class TestAdditionOfCustomRequestResponseHeaders(WsgiTestBase):
             "http.request.header.regex_test_header_2": ("RegexTestValue2,RegexTestValue3",),
             "http.request.header.my_secret_header": ("[REDACTED]",),
         }
-        self.assertSpanHasAttributes(span, expected)
+        for remote_parent in (False, True):
+            with self.subTest(remote_parent=remote_parent):
+                if remote_parent:
+                    self.environ["HTTP_TRACEPARENT"] = "00-11111111111111111111111111111111-2222222222222222-01"
+                sampler = CapturingSampler()
+                tracer_provider, exporter = TestBase.create_tracer_provider(sampler=sampler)
+                self.addCleanup(tracer_provider.shutdown)
+                app = otel_wsgi.OpenTelemetryMiddleware(simple_wsgi, tracer_provider=tracer_provider)
+                response = app(self.environ, self.start_response)
+                self.iterate_response(response)
+                self.assertEqual(sampler.kind, trace_api.SpanKind.SERVER)
+                self.assertEqual(
+                    {
+                        key: value
+                        for key, value in sampler.attributes.items()
+                        if key.startswith(f"{HTTP_REQUEST_HEADER_TEMPLATE}.")
+                    },
+                    {key: list(value) for key, value in expected.items()},
+                )
+                spans = exporter.get_finished_spans()
+                self.assertEqual(len(spans), 1)
+                self.assertEqual(spans[0].kind, trace_api.SpanKind.SERVER)
+                if remote_parent:
+                    self.assertEqual(spans[0].parent.span_id, 0x2222222222222222)
+                    self.assertTrue(spans[0].parent.is_remote)
+                else:
+                    self.assertIsNone(spans[0].parent)
+                self.assertEqual(
+                    {
+                        key: value
+                        for key, value in spans[0].attributes.items()
+                        if key.startswith(f"{HTTP_REQUEST_HEADER_TEMPLATE}.")
+                    },
+                    expected,
+                )
+                metrics = self.get_sorted_metrics(SCOPE)
+                self.assertTrue(metrics)
+                for metric in metrics:
+                    for point in metric.data.data_points:
+                        self.assertTrue(set(expected).isdisjoint(point.attributes))
 
     @mock.patch.dict(
         "os.environ",
         {OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SERVER_REQUEST: "Custom-Test-Header-1"},
     )
-    def test_custom_request_headers_not_added_in_internal_span(self):
+    def test_custom_request_headers_not_added_in_internal_span(self) -> None:
         self.environ.update(
             {
                 "HTTP_CUSTOM_TEST_HEADER_1": "Test Value 1",
             }
         )
 
-        with self.tracer.start_as_current_span("test", kind=trace_api.SpanKind.SERVER):
-            app = otel_wsgi.OpenTelemetryMiddleware(simple_wsgi)
+        sampler = CapturingSampler()
+        tracer_provider, exporter = TestBase.create_tracer_provider(sampler=sampler)
+        self.addCleanup(tracer_provider.shutdown)
+        with self.tracer.start_as_current_span("test", kind=trace_api.SpanKind.SERVER) as parent_span:
+            app = otel_wsgi.OpenTelemetryMiddleware(simple_wsgi, tracer_provider=tracer_provider)
             response = app(self.environ, self.start_response)
             self.iterate_response(response)
-            span = self.memory_exporter.get_finished_spans()[0]
+            span = exporter.get_finished_spans()[0]
+            self.assertEqual(sampler.kind, trace_api.SpanKind.INTERNAL)
+            self.assertEqual(span.kind, trace_api.SpanKind.INTERNAL)
+            self.assertEqual(span.parent.span_id, parent_span.get_span_context().span_id)
             not_expected = {
                 "http.request.header.custom_test_header_1": ("Test Value 1",),
             }
             for key, _ in not_expected.items():
+                self.assertNotIn(key, sampler.attributes)
                 self.assertNotIn(key, span.attributes)
+
+    @mock.patch.dict(
+        "os.environ",
+        {OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SERVER_REQUEST: ""},
+    )
+    def test_custom_request_headers_not_captured_without_configuration(self) -> None:
+        self.environ["HTTP_CUSTOM_TEST_HEADER_1"] = "Test Value 1"
+        sampler = CapturingSampler()
+        tracer_provider, exporter = TestBase.create_tracer_provider(sampler=sampler)
+        self.addCleanup(tracer_provider.shutdown)
+        app = otel_wsgi.OpenTelemetryMiddleware(simple_wsgi, tracer_provider=tracer_provider)
+        self.iterate_response(app(self.environ, self.start_response))
+        self.assertNotIn(_CUSTOM_REQUEST_HEADER, sampler.attributes)
+        self.assertNotIn(_CUSTOM_REQUEST_HEADER, exporter.get_finished_spans()[0].attributes)
+
+    def test_custom_request_headers_skip_environ_without_configuration(self) -> None:
+        for configuration in ({}, {OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SERVER_REQUEST: ""}):
+            with (
+                self.subTest(configuration=configuration),
+                mock.patch.dict("os.environ", configuration, clear=True),
+            ):
+                environ = mock.Mock(wraps=self.environ)
+                self.assertEqual(otel_wsgi.collect_custom_request_headers_attributes(environ), {})
+                environ.items.assert_not_called()
+
+    @mock.patch.dict(
+        "os.environ",
+        {OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SERVER_REQUEST: "Custom-Test-Header-1"},
+    )
+    def test_custom_request_headers_control_sampling(self) -> None:
+        for value, expected_count in (("sample", 1), ("drop", 0)):
+            with self.subTest(value=value):
+                self.environ["HTTP_CUSTOM_TEST_HEADER_1"] = value
+                sampler = CapturingSampler(required_attributes={_CUSTOM_REQUEST_HEADER: ["sample"]})
+                tracer_provider, exporter = TestBase.create_tracer_provider(sampler=sampler)
+                self.addCleanup(tracer_provider.shutdown)
+                app = otel_wsgi.OpenTelemetryMiddleware(simple_wsgi, tracer_provider=tracer_provider)
+                self.iterate_response(app(self.environ, self.start_response))
+                self.assertEqual(len(exporter.get_finished_spans()), expected_count)
+                self.assertEqual(self.status, "200 OK")
+                self.assertIsNone(self.exc_info)
 
     @mock.patch.dict(
         "os.environ",
@@ -1179,6 +1492,158 @@ class TestAdditionOfCustomRequestResponseHeaders(WsgiTestBase):
             "http.response.header.my_custom_header": ("my-custom-value-1,my-custom-value-2",),
         }
         self.assertSpanHasAttributes(span, expected)
+
+
+def read_body_wsgi(environ, start_response):
+    environ["wsgi.input"].read()
+    start_response("200 OK", [("Content-Type", "text/plain")])
+    return [b"*"]
+
+
+def read_body_lazily_wsgi(environ, start_response):
+    start_response("200 OK", [("Content-Type", "text/plain")])
+    environ["wsgi.input"].read()
+    yield b"*"
+
+
+def read_body_then_raise_wsgi(environ, start_response):
+    environ["wsgi.input"].read()
+    raise ValueError
+
+
+class TestWsgiRequestBodyCapture(WsgiTestBase):
+    def setUp(self):
+        super().setUp()
+        self.set_sem_conv_mode("default")
+        self.environ["REQUEST_METHOD"] = "POST"
+        self.set_body(b'{"hello": "world"}', "application/json")
+
+    def tearDown(self):
+        super().tearDown()
+        _OpenTelemetrySemanticConventionStability._initialized = False
+
+    def set_sem_conv_mode(self, mode):
+        env_patch = mock.patch.dict("os.environ", {OTEL_SEMCONV_STABILITY_OPT_IN: mode})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        _OpenTelemetrySemanticConventionStability._initialized = False
+
+    def set_body(self, body, content_type):
+        self.environ["wsgi.input"] = io.BytesIO(body)
+        self.environ["CONTENT_LENGTH"] = str(len(body))
+        self.environ["CONTENT_TYPE"] = content_type
+
+    def get_span(self, app, **kwargs):
+        middleware = otel_wsgi.OpenTelemetryMiddleware(app, **kwargs)
+        response = middleware(self.environ, self.start_response)
+        self.assertEqual(list(response), [b"*"])
+        span_list = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(span_list), 1)
+        return span_list[0]
+
+    def test_not_captured_by_default(self):
+        original_input = self.environ["wsgi.input"]
+        span = self.get_span(read_body_wsgi)
+        self.assertNotIn(HTTP_REQUEST_BODY_CONTENT, span.attributes)
+        self.assertIs(self.environ["wsgi.input"], original_input)
+
+    def test_size_alone_does_not_enable_capture(self):
+        original_input = self.environ["wsgi.input"]
+        span = self.get_span(read_body_wsgi, captured_request_body_size=4)
+        self.assertNotIn(HTTP_REQUEST_BODY_CONTENT, span.attributes)
+        self.assertIs(self.environ["wsgi.input"], original_input)
+
+    def test_non_positive_size_is_rejected(self):
+        for capture_request_body in (True, False):
+            for size in (0, -1):
+                with self.subTest(capture_request_body=capture_request_body, size=size):
+                    with self.assertRaises(ValueError):
+                        otel_wsgi.OpenTelemetryMiddleware(
+                            read_body_wsgi,
+                            capture_request_body=capture_request_body,
+                            captured_request_body_size=size,
+                        )
+
+    def test_default_size(self):
+        self.set_body(b"a" * 2000, "text/plain")
+        span = self.get_span(read_body_wsgi, capture_request_body=True)
+        self.assertEqual(span.attributes[HTTP_REQUEST_BODY_CONTENT], "a" * 1024)
+
+    def test_text_body_captured_as_string(self):
+        span = self.get_span(read_body_wsgi, capture_request_body=True)
+        self.assertEqual(span.attributes[HTTP_REQUEST_BODY_CONTENT], '{"hello": "world"}')
+        self.assertIsInstance(span.attributes[HTTP_REQUEST_BODY_CONTENT], str)
+
+    def test_binary_body_captured_as_bytes(self):
+        self.set_body(b"\x00\x01\xff", "application/octet-stream")
+        span = self.get_span(read_body_wsgi, capture_request_body=True)
+        self.assertEqual(span.attributes[HTTP_REQUEST_BODY_CONTENT], b"\x00\x01\xff")
+        self.assertIsInstance(span.attributes[HTTP_REQUEST_BODY_CONTENT], bytes)
+
+    def test_body_truncated_to_captured_request_body_size(self):
+        span = self.get_span(read_body_wsgi, capture_request_body=True, captured_request_body_size=6)
+        self.assertEqual(span.attributes[HTTP_REQUEST_BODY_CONTENT], '{"hell')
+
+    def test_application_reads_full_body_past_limit(self):
+        def app(environ, start_response):
+            self.assertEqual(environ["wsgi.input"].read(), b'{"hello": "world"}')
+            return read_body_wsgi(environ, start_response)
+
+        span = self.get_span(app, capture_request_body=True, captured_request_body_size=6)
+        self.assertEqual(span.attributes[HTTP_REQUEST_BODY_CONTENT], '{"hell')
+
+    def test_unread_body_not_captured(self):
+        span = self.get_span(simple_wsgi, capture_request_body=True)
+        self.assertNotIn(HTTP_REQUEST_BODY_CONTENT, span.attributes)
+        self.assertEqual(self.environ["wsgi.input"].tell(), 0)
+
+    def test_body_read_while_iterating_response(self):
+        span = self.get_span(read_body_lazily_wsgi, capture_request_body=True)
+        self.assertEqual(span.attributes[HTTP_REQUEST_BODY_CONTENT], '{"hello": "world"}')
+
+    def test_body_captured_when_application_raises(self):
+        app = otel_wsgi.OpenTelemetryMiddleware(read_body_then_raise_wsgi, capture_request_body=True)
+        with self.assertRaises(ValueError):
+            app(self.environ, self.start_response)
+        span = self.memory_exporter.get_finished_spans()[0]
+        self.assertEqual(span.attributes[HTTP_REQUEST_BODY_CONTENT], '{"hello": "world"}')
+
+    def test_content_encoded_body_not_captured(self):
+        self.environ["HTTP_CONTENT_ENCODING"] = "gzip"
+        original_input = self.environ["wsgi.input"]
+        span = self.get_span(read_body_wsgi, capture_request_body=True)
+        self.assertNotIn(HTTP_REQUEST_BODY_CONTENT, span.attributes)
+        self.assertIs(self.environ["wsgi.input"], original_input)
+
+    def test_not_captured_on_internal_span(self):
+        tracer = self.tracer_provider.get_tracer(__name__)
+        original_input = self.environ["wsgi.input"]
+        with tracer.start_as_current_span("test", kind=trace_api.SpanKind.SERVER):
+            app = otel_wsgi.OpenTelemetryMiddleware(read_body_wsgi, capture_request_body=True)
+            self.assertEqual(list(app(self.environ, self.start_response)), [b"*"])
+        span = self.memory_exporter.get_finished_spans()[0]
+        self.assertEqual(span.kind, trace_api.SpanKind.INTERNAL)
+        self.assertNotIn(HTTP_REQUEST_BODY_CONTENT, span.attributes)
+        self.assertIs(self.environ["wsgi.input"], original_input)
+
+    def test_not_captured_when_not_recording(self):
+        original_input = self.environ["wsgi.input"]
+        app = otel_wsgi.OpenTelemetryMiddleware(
+            read_body_wsgi,
+            tracer_provider=trace_api.NoOpTracerProvider(),
+            capture_request_body=True,
+        )
+        self.assertEqual(list(app(self.environ, self.start_response)), [b"*"])
+        self.assertIs(self.environ["wsgi.input"], original_input)
+
+    def test_sem_conv_modes(self):
+        for mode in ("http", "http/dup"):
+            with self.subTest(mode=mode):
+                self.memory_exporter.clear()
+                self.set_sem_conv_mode(mode)
+                self.set_body(b"hello", "text/plain")
+                span = self.get_span(read_body_wsgi, capture_request_body=True)
+                self.assertEqual(span.attributes[HTTP_REQUEST_BODY_CONTENT], "hello")
 
 
 if __name__ == "__main__":

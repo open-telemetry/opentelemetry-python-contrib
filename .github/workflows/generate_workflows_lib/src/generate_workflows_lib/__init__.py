@@ -39,6 +39,36 @@ def get_tox_envs(tox_ini_path: Path) -> list:
     return core_config_set.load("env_list")
 
 
+def _get_pr_tox_envs(tox_envs: list) -> set:
+    """Return the test envs that run on pull requests.
+
+    For each test variant (the tox env without its Python factor), only PyPy
+    and the oldest and newest CPython versions run on pull requests. The
+    remaining CPython versions only run in the merge queue.
+    """
+    variant_tox_envs = defaultdict(list)
+    pr_tox_envs = set()
+
+    for tox_env in tox_envs:
+        tox_test_env_match = _tox_test_env_regex.match(tox_env)
+        if tox_test_env_match is None:
+            continue
+
+        python_version = tox_test_env_match.group("python_version")
+        if python_version == "pypy3":
+            pr_tox_envs.add(tox_env)
+            continue
+
+        variant = tox_env.split("-", 1)[1]
+        variant_tox_envs[variant].append((int(python_version[2:]), tox_env))
+
+    for versioned_tox_envs in variant_tox_envs.values():
+        pr_tox_envs.add(min(versioned_tox_envs)[1])
+        pr_tox_envs.add(max(versioned_tox_envs)[1])
+
+    return pr_tox_envs
+
+
 def get_test_job_datas(tox_envs: list, operating_systems: list) -> list:
     os_alias = {"ubuntu-latest": "Ubuntu", "windows-latest": "Windows"}
 
@@ -49,7 +79,10 @@ def get_test_job_datas(tox_envs: list, operating_systems: list) -> list:
         "py312": "3.12",
         "py313": "3.13",
         "py314": "3.14",
+        "py315": "3.15",
     }
+
+    pr_tox_envs = _get_pr_tox_envs(tox_envs)
 
     test_job_datas = []
 
@@ -82,6 +115,7 @@ def get_test_job_datas(tox_envs: list, operating_systems: list) -> list:
                     "python_version": aliased_python_version,
                     "tox_env": tox_env,
                     "os": operating_system,
+                    "run_on_pr": tox_env in pr_tox_envs,
                 }
             )
 
@@ -160,23 +194,56 @@ def get_misc_job_datas(tox_envs: list) -> list:
     return misc_job_datas
 
 
-def _generate_workflow(job_datas: list, name: str, workflow_directory_path: Path) -> None:
+def _generate_workflow(
+    job_datas: list,
+    name: str,
+    workflow_directory_path: Path,
+    file_name: str | None = None,
+    **template_variables,
+) -> None:
     env = Environment(loader=FileSystemLoader(Path(__file__).parent))
-    with open(workflow_directory_path.joinpath(f"{name}.yml"), "w") as yml_file:
+    with open(workflow_directory_path.joinpath(f"{file_name or name}.yml"), "w") as yml_file:
         yml_file.write(
             env.get_template(f"{name}.yml.j2").render(
                 job_datas=job_datas,
+                **template_variables,
             )
         )
         yml_file.write("\n")
 
 
-def generate_test_workflow(tox_ini_path: Path, workflow_directory_path: Path, *operating_systems) -> None:
-    _generate_workflow(
-        get_test_job_datas(get_tox_envs(tox_ini_path), operating_systems),
-        "test",
-        workflow_directory_path,
-    )
+# GitHub fails a run on every push and pull request for a workflow file larger
+# than 500 KB, even for one that is only called by another workflow:
+# https://docs.github.com/en/actions/reference/limits#workflow-file-size
+# A test job takes about 850 bytes, so the test jobs are split over workflow
+# files of at most 400 jobs, about 340 KB, which leaves room for the jobs to
+# grow by almost half: a single change to the template made them 20% larger.
+_MAX_TEST_JOBS_PER_WORKFLOW = 400
+_test_workflow_file_regex = re_compile(r"test_\d+\.yml")
+
+
+def generate_test_workflow(tox_ini_path: Path, workflow_directory_path: Path, *operating_systems) -> list[str]:
+    job_datas = get_test_job_datas(get_tox_envs(tox_ini_path), operating_systems)
+
+    # Remove the files of a previous run, which may have needed more of them.
+    for path in workflow_directory_path.iterdir():
+        if _test_workflow_file_regex.fullmatch(path.name):
+            path.unlink()
+
+    test_workflows = []
+
+    for file_number, start in enumerate(range(0, len(job_datas), _MAX_TEST_JOBS_PER_WORKFLOW)):
+        test_workflow = f"test_{file_number}"
+        _generate_workflow(
+            job_datas[start : start + _MAX_TEST_JOBS_PER_WORKFLOW],
+            "test",
+            workflow_directory_path,
+            file_name=test_workflow,
+            file_number=file_number,
+        )
+        test_workflows.append(test_workflow)
+
+    return test_workflows
 
 
 def generate_lint_workflow(
@@ -213,9 +280,12 @@ def generate_misc_workflow(
 
 def generate_ci_workflow(
     workflow_directory_path: Path,
+    test_workflows: list[str],
 ) -> None:
     with open(workflow_directory_path.joinpath("ci.yml"), "w") as ci_yml_file:
         ci_yml_file.write(
-            Environment(loader=FileSystemLoader(Path(__file__).parent)).get_template("ci.yml.j2").render()
+            Environment(loader=FileSystemLoader(Path(__file__).parent))
+            .get_template("ci.yml.j2")
+            .render(test_workflows=test_workflows)
         )
         ci_yml_file.write("\n")
