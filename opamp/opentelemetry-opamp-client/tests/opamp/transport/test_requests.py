@@ -8,7 +8,7 @@ import requests
 
 from opentelemetry._opamp.proto import opamp_pb2
 from opentelemetry._opamp.transport.base import base_headers
-from opentelemetry._opamp.transport.exceptions import OpAMPException
+from opentelemetry._opamp.transport.exceptions import OpAMPException, OpAMPThrottledException
 from opentelemetry._opamp.transport.requests import RequestsTransport
 
 
@@ -165,3 +165,51 @@ def test_send_exceptions_raises_opamp_exception():
             verify=True,
             cert=None,
         )
+
+
+@pytest.mark.parametrize("status", [429, 503])
+@pytest.mark.parametrize(
+    "header,expected",
+    [
+        ("120", 120.0),
+        (" 30 ", 30.0),
+        ("0", 0.0),
+        ("Wed, 21 Oct 2015 07:28:00 GMT", 60.0),
+        ("Wed, 21 Oct 2015 07:26:00 GMT", 0.0),
+        (None, None),
+        ("not a date", None),
+        ("-1", None),
+        ("1.5", None),
+        ("inf", None),
+        ("9" * 400, None),
+    ],
+)
+def test_send_preserves_retry_after(status: int, header: str | None, expected: float | None) -> None:
+    response = requests.Response()
+    response.status_code = status
+    if header is not None:
+        response.headers["Retry-After"] = header
+    transport = RequestsTransport()
+    with (
+        mock.patch.object(transport.session, "post", return_value=response),
+        mock.patch("opentelemetry._opamp.transport.requests.time", return_value=1445412420, create=True),
+        pytest.raises(OpAMPException) as caught,
+    ):
+        transport.send(url="https://opamp.example", headers={}, data=b"", timeout_millis=1000, tls_certificate=True)
+    if expected is None:
+        assert not isinstance(caught.value, OpAMPThrottledException)
+    else:
+        assert isinstance(caught.value, OpAMPThrottledException)
+        assert caught.value.retry_after == expected
+    assert isinstance(caught.value.__cause__, requests.HTTPError)
+
+
+@pytest.mark.parametrize("status", [400, 401, 500])
+def test_send_ignores_retry_after_for_other_statuses(status: int) -> None:
+    response = requests.Response()
+    response.status_code = status
+    response.headers["Retry-After"] = "120"
+    transport = RequestsTransport()
+    with mock.patch.object(transport.session, "post", return_value=response), pytest.raises(OpAMPException) as caught:
+        transport.send(url="https://opamp.example", headers={}, data=b"", timeout_millis=1000, tls_certificate=True)
+    assert not isinstance(caught.value, OpAMPThrottledException)
