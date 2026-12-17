@@ -79,9 +79,16 @@ jobs:
       - name: Install Microsoft SQL ODBC driver
         run: sudo apt update -y && ACCEPT_EULA=Y sudo apt install -y msodbcsql18 unixodbc-dev unixodbc
       {%- endif %}
+      {%- if job_data == "weaver-tests" %}
+
+      - name: Set up Weaver
+        uses: open-telemetry/weaver/.github/actions/setup-weaver@b53b64a67a6e6f452046471ccfc117d8f6db416b # v0.29.0
+        with:
+          version: "0.29.0"
+      {%- endif %}
 
       - name: Run tests
-        run: uv run --no-sync tox -e {{ job_data }}
+        run: uv run --no-sync tox -e {{ job_data }}{% if job_data == "weaver-tests" %} -- -n 4{% endif %}
       {%- if job_data == "generate-workflows" %}
 
       - name: Check workflows are up to date
