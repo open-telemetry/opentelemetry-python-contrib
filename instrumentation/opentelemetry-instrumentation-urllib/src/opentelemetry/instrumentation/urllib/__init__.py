@@ -191,6 +191,7 @@ from opentelemetry.instrumentation._semconv import (
     _OpenTelemetryStabilitySignalType,
     _report_new,
     _report_old,
+    _set_http_client_server_address,
     _set_http_host_client,
     _set_http_method,
     _set_http_net_peer_name_client,
@@ -360,7 +361,7 @@ def _instrument(
 
         return _instrumented_open_call(opener, request_, call_wrapped, get_or_create_headers)
 
-    def _instrumented_open_call(_, request, call_wrapped, get_or_create_headers):  # pylint: disable=too-many-locals
+    def _instrumented_open_call(_, request, call_wrapped, get_or_create_headers):  # pylint: disable=too-many-locals,too-many-branches
         if not is_http_instrumentation_enabled():
             return call_wrapped()
 
@@ -386,9 +387,9 @@ def _instrument(
             sem_conv_opt_in_mode,
         )
         _set_http_url(labels, url, sem_conv_opt_in_mode)
+        if _report_new(sem_conv_opt_in_mode):
+            _set_http_client_server_address(labels, url)
 
-        # Reported as metric labels only: `http.host` is a server span
-        # attribute and would be incorrect on a client span.
         metric_labels = _get_network_metric_labels(url, sem_conv_opt_in_mode)
 
         headers = get_or_create_headers()
@@ -514,12 +515,7 @@ def _get_network_metric_labels(
     url: str,
     sem_conv_opt_in_mode: _StabilityMode = _StabilityMode.DEFAULT,
 ) -> dict[str, AttributeValue]:
-    """Return the network attributes for the HTTP client metrics.
-
-    These are reported as metric labels only. They are not added to the span
-    because `http.host` is a server span attribute and would be incorrect on a
-    client span.
-    """
+    """Return client metric network attributes for the selected conventions."""
     metric_labels: dict[str, AttributeValue] = {}
     try:
         parsed_url = urlparse(url)
