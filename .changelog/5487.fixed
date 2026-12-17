@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-grpc`: honor `tracer_provider` passed to `GrpcInstrumentorClient().instrument()`
