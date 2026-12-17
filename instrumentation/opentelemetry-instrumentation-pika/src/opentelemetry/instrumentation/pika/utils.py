@@ -3,6 +3,7 @@
 
 from collections.abc import Callable
 from logging import getLogger
+from os import environ
 from typing import Any
 
 from pika.adapters.blocking_connection import (
@@ -30,6 +31,26 @@ from opentelemetry.trace.span import Span
 from opentelemetry.util.types import AttributeValue
 
 _LOG = getLogger(__name__)
+
+RABBITMQ_CLUSTER_NAME = "rabbitmq.cluster.name"
+RABBITMQ_VHOST_NAME = "rabbitmq.vhost.name"
+
+# Both attributes are in the semantic conventions but still at development
+# stability, so they are opt-in.
+OTEL_PYTHON_PIKA_CAPTURE_CLUSTER_NAME = "OTEL_PYTHON_PIKA_CAPTURE_CLUSTER_NAME"
+OTEL_PYTHON_PIKA_CAPTURE_VHOST_NAME = "OTEL_PYTHON_PIKA_CAPTURE_VHOST_NAME"
+
+
+def _is_opt_in_attribute_enabled(env_var_name: str) -> bool:
+    return environ.get(env_var_name, "false").strip().lower() == "true"
+
+
+def _capture_cluster_name() -> bool:
+    return _is_opt_in_attribute_enabled(OTEL_PYTHON_PIKA_CAPTURE_CLUSTER_NAME)
+
+
+def _capture_vhost_name() -> bool:
+    return _is_opt_in_attribute_enabled(OTEL_PYTHON_PIKA_CAPTURE_VHOST_NAME)
 
 
 class _PikaGetter(Getter[CarrierT]):  # type: ignore
@@ -182,11 +203,19 @@ def _get_attributes(
     if not channel:
         return attributes
     if not hasattr(channel.connection, "params"):
-        attributes[NET_PEER_NAME] = channel.connection._impl.params.host
-        attributes[NET_PEER_PORT] = channel.connection._impl.params.port
+        connection = channel.connection._impl
     else:
-        attributes[NET_PEER_NAME] = channel.connection.params.host
-        attributes[NET_PEER_PORT] = channel.connection.params.port
+        connection = channel.connection
+    attributes[NET_PEER_NAME] = connection.params.host
+    attributes[NET_PEER_PORT] = connection.params.port
+    if _capture_vhost_name():
+        vhost = connection.params.virtual_host
+        if vhost:
+            attributes[RABBITMQ_VHOST_NAME] = vhost
+    if _capture_cluster_name():
+        cluster_name = connection.server_properties.get("cluster_name")
+        if cluster_name:
+            attributes[RABBITMQ_CLUSTER_NAME] = cluster_name
     return attributes
 
 
