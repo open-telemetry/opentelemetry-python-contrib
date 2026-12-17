@@ -1,0 +1,1 @@
+`opentelemetry-sdk-extension-aws`: ECS detector no longer reports a malformed `container.id` on Fargate or cgroup v2, and falls back to the ECS metadata `DockerId`
