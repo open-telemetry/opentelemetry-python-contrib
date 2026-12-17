@@ -1,0 +1,1 @@
+Coalesce scheduled heartbeats while one is queued or in flight
