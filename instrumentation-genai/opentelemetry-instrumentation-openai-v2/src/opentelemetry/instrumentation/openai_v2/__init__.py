@@ -70,6 +70,7 @@ API
 ---
 """
 
+import importlib.metadata
 import logging
 from collections.abc import Collection
 
@@ -99,6 +100,14 @@ from .patch import (
 )
 
 _logger = logging.getLogger(__name__)
+
+
+def _is_genai_openai_installed() -> bool:
+    try:
+        importlib.metadata.version("opentelemetry-instrumentation-genai-openai")
+        return True
+    except importlib.metadata.PackageNotFoundError:
+        return False
 
 
 def _is_latest_experimental_enabled() -> bool:
@@ -134,6 +143,15 @@ class OpenAIInstrumentor(BaseInstrumentor):
 
     def _instrument(self, **kwargs):
         """Enable OpenAI instrumentation."""
+
+        if _is_genai_openai_installed():
+            _logger.warning(
+                "opentelemetry-instrumentation-openai-v2 is disabled because "
+                "opentelemetry-instrumentation-genai-openai is installed. "
+                "Uninstall opentelemetry-instrumentation-openai-v2 to silence "
+                "this warning."
+            )
+            return
 
         if _is_latest_experimental_enabled():
             _logger.warning(
