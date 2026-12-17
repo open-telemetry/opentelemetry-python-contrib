@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-wsgi`: Align default span name (`get_default_span_name`) with spec to return only the HTTP method by default
