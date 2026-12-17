@@ -37,6 +37,10 @@ class TestUtils(IsolatedAsyncioTestCase):
         context_setter.set(carrier_list, "key2", "val2")
         self.assertTrue(("key2", b"val2") in carrier_list)
 
+        carrier_replace = [("key1", b"old"), ("other", b"keep")]
+        context_setter.set(carrier_replace, "key1", "new")
+        self.assertEqual(carrier_replace, [("other", b"keep"), ("key1", b"new")])
+
     def test_context_getter(self) -> None:
         context_setter = AIOKafkaContextSetter()
         context_getter = AIOKafkaContextGetter()
