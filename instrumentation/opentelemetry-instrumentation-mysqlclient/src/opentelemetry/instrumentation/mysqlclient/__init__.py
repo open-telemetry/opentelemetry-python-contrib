@@ -119,6 +119,30 @@ setting.
 Warning:
     Capture of sqlcomment in ``db.statement``/``db.query.text`` may have high cardinality without platform normalization. See `Semantic Conventions for database spans <https://opentelemetry.io/docs/specs/semconv/database/database-spans/#generating-a-summary-of-the-query-text>`_ for more information.
 
+Query Attributes
+****************
+You can optionally enable query attributes which propagate the trace
+context to the server as query attributes (``traceparent`` and
+``tracestate``) instead of appending it to the query as a SQL comment.
+Servers with OpenTelemetry support (e.g. MySQL 9.7) use the propagated
+context to parent their spans to the client span. This requires a
+mysqlclient build whose client library supports query attributes
+(``MySQLdb._mysql.HAVE_QUERY_ATTRIBUTES``); with other builds the
+context is not propagated.
+
+.. code:: python
+
+    import MySQLdb
+    from opentelemetry.instrumentation.mysqlclient import MySQLClientInstrumentor
+
+    MySQLClientInstrumentor().instrument(enable_query_attributes=True)
+
+    cnx = MySQLdb.connect(database="MySQL_Database")
+    cursor = cnx.cursor()
+    cursor.execute("CREATE TABLE IF NOT EXISTS test (testField INTEGER)")
+    cursor.close()
+    cnx.close()
+
 Stable Semantic Conventions
 ***************************
 
@@ -176,6 +200,7 @@ class MySQLClientInstrumentor(BaseInstrumentor):
         enable_sqlcommenter = kwargs.get("enable_commenter", False)
         commenter_options = kwargs.get("commenter_options", {})
         enable_attribute_commenter = kwargs.get("enable_attribute_commenter", False)
+        enable_query_attributes = kwargs.get("enable_query_attributes", False)
 
         dbapi.wrap_connect(
             __name__,
@@ -188,6 +213,7 @@ class MySQLClientInstrumentor(BaseInstrumentor):
             enable_commenter=enable_sqlcommenter,
             commenter_options=commenter_options,
             enable_attribute_commenter=enable_attribute_commenter,
+            enable_query_attributes=enable_query_attributes,
         )
 
     def _uninstrument(self, **kwargs):  # pylint: disable=no-self-use
@@ -201,6 +227,7 @@ class MySQLClientInstrumentor(BaseInstrumentor):
         enable_commenter=None,
         commenter_options=None,
         enable_attribute_commenter=None,
+        enable_query_attributes=None,
     ):
         """Enable instrumentation in a mysqlclient connection.
 
@@ -225,6 +252,11 @@ class MySQLClientInstrumentor(BaseInstrumentor):
                     - `mysql_client_version`: Adds the MySQL client version.
                     - `driver_paramstyle`: Adds the parameter style.
                     - `opentelemetry_values`: Includes traceparent values.
+            enable_query_attributes:
+                A flag to enable propagating the trace context as query
+                attributes instead of a SQL comment. Requires a
+                mysqlclient build whose client library supports query
+                attributes. Default is `None`.
         Returns:
             An instrumented MySQL connection with OpenTelemetry support enabled.
         """
@@ -240,6 +272,7 @@ class MySQLClientInstrumentor(BaseInstrumentor):
             commenter_options=commenter_options,
             connect_module=MySQLdb,
             enable_attribute_commenter=enable_attribute_commenter,
+            enable_query_attributes=enable_query_attributes,
         )
 
     @staticmethod

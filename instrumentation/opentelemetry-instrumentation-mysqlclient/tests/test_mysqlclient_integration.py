@@ -154,6 +154,7 @@ class TestMySQLClientIntegration(TestBase):
             enable_commenter=True,
             commenter_options={"foo": True},
             enable_attribute_commenter=True,
+            enable_query_attributes=True,
         )
         cursor = cnx.cursor()
         cursor.execute("Select 1;")
@@ -161,6 +162,42 @@ class TestMySQLClientIntegration(TestBase):
         self.assertEqual(kwargs["enable_commenter"], True)
         self.assertEqual(kwargs["commenter_options"], {"foo": True})
         self.assertEqual(kwargs["enable_attribute_commenter"], True)
+        self.assertEqual(kwargs["enable_query_attributes"], True)
+
+    def test_instrument_connection_with_query_attributes_enabled(self):
+        mock_connect_module = mock.MagicMock(
+            __name__="MySQLdb",
+            threadsafety="123",
+            apilevel="123",
+            paramstyle="test",
+        )
+        mock_connect_module._mysql.get_client_info.return_value = "foobaz"
+        mock_connect_module._mysql.HAVE_QUERY_ATTRIBUTES = True
+        mock_cursor = mock_connect_module.connect().cursor()
+        mock_connection = mock.MagicMock()
+        mock_connection.cursor.return_value = mock_cursor
+
+        with mock.patch(
+            "opentelemetry.instrumentation.mysqlclient.MySQLdb",
+            mock_connect_module,
+        ):
+            cnx_proxy = MySQLClientInstrumentor().instrument_connection(
+                mock_connection,
+                enable_query_attributes=True,
+            )
+            cnx_proxy.cursor().execute("Select 1;")
+
+            spans_list = self.memory_exporter.get_finished_spans()
+            span = spans_list[0]
+            span_id = format(span.get_span_context().span_id, "016x")
+            trace_id = format(span.get_span_context().trace_id, "032x")
+            trace_flags = format(span.get_span_context().trace_flags, "02x")
+            call_args, call_kwargs = mock_cursor.execute.call_args
+            self.assertEqual(call_args[0], "Select 1;")
+            self.assertEqual(
+                call_kwargs["query_attributes"]["traceparent"],
+                f"00-{trace_id}-{span_id}-{trace_flags}",
+            )
 
     def test_instrument_connection_with_dbapi_sqlcomment_enabled(self):
         mock_connect_module = mock.MagicMock(
@@ -349,11 +386,13 @@ class TestMySQLClientIntegration(TestBase):
             enable_commenter=True,
             commenter_options={"foo": True},
             enable_attribute_commenter=True,
+            enable_query_attributes=True,
         )
         kwargs = mock_wrap_connect.call_args[1]
         self.assertEqual(kwargs["enable_commenter"], True)
         self.assertEqual(kwargs["commenter_options"], {"foo": True})
         self.assertEqual(kwargs["enable_attribute_commenter"], True)
+        self.assertEqual(kwargs["enable_query_attributes"], True)
 
     def test_instrument_with_dbapi_sqlcomment_enabled(
         self,
