@@ -20,7 +20,10 @@ def _get_container_id_v1():
             for raw_line in container_info_file:
                 line = raw_line.strip()
 
-                match = re.search(r"^.*/(?:.*[-:])?([0-9a-f]+)(?:\.|\s*$)", line)
+                match = re.search(
+                    rf"^.*/(?:.*[-:])?([0-9a-f]{{{_CONTAINER_ID_LENGTH}}})(?:\.|\s*$)",
+                    line,
+                )
                 if match is not None:
                     container_id = match.group(1)
                     break
