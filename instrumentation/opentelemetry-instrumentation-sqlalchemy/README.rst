@@ -16,6 +16,44 @@ Installation
     pip install opentelemetry-instrumentation-sqlalchemy
 
 
+sqlalchemy metric types
+-----------------------
+
+``db.client.connection.count`` is always reported; with the ``database`` or ``database/dup``
+semconv opt-in the following metrics are reported as well.
+
+Common tags: ``db.client.connection.pool.name`` (all connection metrics).
+
+.. list-table::
+   :header-rows: 1
+
+   * - Metric
+     - Type
+     - Description
+     - Specific attributes
+   * - ``db.client.connection.count``
+     - UpDownCounter
+     - Number of connections in the ``idle`` or ``used`` state
+     - ``db.client.connection.state``
+   * - ``db.client.connection.max``
+     - ObservableUpDownCounter
+     - Maximum number of open connections allowed (``QueuePool`` only)
+     - —
+   * - ``db.client.connection.idle.max``
+     - ObservableUpDownCounter
+     - Maximum number of idle open connections allowed (``QueuePool`` only)
+     - —
+   * - ``db.client.operation.duration``
+     - Histogram
+     - Duration of database client operations
+     - ``db.system.name``, ``db.namespace``, ``db.operation.name``, ``server.address``, ``server.port``, ``error.type``
+
+``db.client.connection.max`` and ``db.client.connection.idle.max`` are reported for
+``QueuePool`` engines only and ``error.type`` is only present on failures. See the
+`database semantic conventions
+<https://opentelemetry.io/docs/specs/semconv/database/>`_ for more information.
+
+
 References
 ----------
 

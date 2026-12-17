@@ -149,6 +149,22 @@ both old and stable HTTP conventions.
 By default, when the environment variable is not set, the old experimental
 database and HTTP conventions are emitted.
 
+Metrics
+*******
+
+The ``db.client.connection.count`` metric is always reported with the
+``db.client.connection.pool.name`` and ``db.client.connection.state``
+(``idle``/``used``) attributes. With the ``database`` or ``database/dup``
+opt-in the following metrics are reported as well, all with the
+``db.client.connection.pool.name`` attribute:
+
+- ``db.client.connection.max`` and ``db.client.connection.idle.max``
+  (``QueuePool`` only)
+
+and the ``db.client.operation.duration`` metric with the ``db.system.name``,
+``db.namespace``, ``db.operation.name``, ``server.address``, ``server.port``
+and, on failures, ``error.type`` attributes.
+
 API
 ---
 """
@@ -163,8 +179,12 @@ from opentelemetry.instrumentation._semconv import (
     _get_schema_url_for_signal_types,
     _OpenTelemetrySemanticConventionStability,
     _OpenTelemetryStabilitySignalType,
+    _report_new,
 )
 from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
+from opentelemetry.instrumentation.sqlalchemy._metrics import (
+    _ConnectionPoolMetrics,
+)
 from opentelemetry.instrumentation.sqlalchemy.engine import (
     EngineTracer,
     _wrap_connect,
@@ -235,6 +255,14 @@ class SQLAlchemyInstrumentor(BaseInstrumentor):
         )
 
         connection_count = create_db_client_connection_count(meter)
+        self._pool_metrics = None
+        if _report_new(
+            _OpenTelemetrySemanticConventionStability._get_opentelemetry_stability_opt_in_mode(
+                _OpenTelemetryStabilitySignalType.DATABASE,
+            )
+        ):
+            self._pool_metrics = _ConnectionPoolMetrics(meter)
+        pool_metrics = self._pool_metrics
 
         enable_commenter = kwargs.get("enable_commenter", False)
         commenter_options = kwargs.get("commenter_options", {})
@@ -249,6 +277,7 @@ class SQLAlchemyInstrumentor(BaseInstrumentor):
                 enable_commenter,
                 commenter_options,
                 enable_attribute_commenter,
+                pool_metrics,
             ),
         )
         _w(
@@ -260,6 +289,7 @@ class SQLAlchemyInstrumentor(BaseInstrumentor):
                 enable_commenter,
                 commenter_options,
                 enable_attribute_commenter,
+                pool_metrics,
             ),
         )
         _w(
@@ -271,6 +301,7 @@ class SQLAlchemyInstrumentor(BaseInstrumentor):
                 enable_commenter,
                 commenter_options,
                 enable_attribute_commenter,
+                pool_metrics,
             ),
         )
         _w(
@@ -287,6 +318,7 @@ class SQLAlchemyInstrumentor(BaseInstrumentor):
                 enable_commenter,
                 commenter_options,
                 enable_attribute_commenter,
+                pool_metrics,
             ),
         )
         if kwargs.get("engine") is not None:
@@ -297,6 +329,7 @@ class SQLAlchemyInstrumentor(BaseInstrumentor):
                 kwargs.get("enable_commenter", False),
                 kwargs.get("commenter_options", {}),
                 kwargs.get("enable_attribute_commenter", False),
+                pool_metrics=pool_metrics,
             )
         if kwargs.get("engines") is not None and isinstance(kwargs.get("engines"), Sequence):
             return [
@@ -307,6 +340,7 @@ class SQLAlchemyInstrumentor(BaseInstrumentor):
                     kwargs.get("enable_commenter", False),
                     kwargs.get("commenter_options", {}),
                     kwargs.get("enable_attribute_commenter", False),
+                    pool_metrics=pool_metrics,
                 )
                 for engine in kwargs.get("engines")
             ]
@@ -319,4 +353,8 @@ class SQLAlchemyInstrumentor(BaseInstrumentor):
         unwrap(sqlalchemy.engine.create, "create_engine")
         unwrap(Engine, "connect")
         unwrap(sqlalchemy.ext.asyncio, "create_async_engine")
+        unwrap(Engine, "raw_connection")
+        if getattr(self, "_pool_metrics", None) is not None:
+            self._pool_metrics.clear()
+            self._pool_metrics = None
         EngineTracer.remove_all_event_listeners()
