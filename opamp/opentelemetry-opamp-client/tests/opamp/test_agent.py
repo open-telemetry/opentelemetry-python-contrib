@@ -481,13 +481,59 @@ def test_report_full_state_flag_triggers_full_state_send():
     client_mock.build_full_state_message.assert_called()
 
 
-def test_heartbeats_queued_behind_a_slow_request_are_numbered_when_sent(agent_factory):
+@pytest.mark.parametrize("outcome", ["success", "retry_exhausted", "prepare_error"])
+def test_scheduler_coalesces_heartbeats_until_the_worker_finishes(outcome: str) -> None:
+    client = mock.create_autospec(OpAMPClient, instance=True)
+    client.build_heartbeat_message.return_value = opamp_pb2.AgentToServer()
+    client.send.return_value = opamp_pb2.ServerToAgent()
+    agent = OpAMPAgent(client=client, callbacks=_NoOpCallbacks(), initial_backoff=0)
+    agent._schedule = True
+
+    def scheduler_ticks() -> None:
+        with mock.patch.object(agent._stop, "wait", side_effect=[False] * 10 + [True]):
+            agent._run_scheduler()
+
+    scheduler_ticks()
+    assert agent._queue.qsize() == 1
+    assert client.build_heartbeat_message.call_count == 1
+
+    def send(data: bytes) -> opamp_pb2.ServerToAgent:
+        scheduler_ticks()
+        assert agent._queue.qsize() == 0
+        if outcome == "retry_exhausted":
+            raise ConnectionError("request failed")
+        return opamp_pb2.ServerToAgent()
+
+    client.send.side_effect = send
+    if outcome == "prepare_error":
+        client.prepare_message.side_effect = ValueError("cannot prepare")
+    task_done = agent._queue.task_done
+
+    def finish_job() -> None:
+        task_done()
+        agent._stop.set()
+
+    with mock.patch.object(agent._queue, "task_done", side_effect=finish_job):
+        agent._run_worker()
+
+    assert agent._queue.unfinished_tasks == 0
+    assert client.send.call_count == {"success": 1, "retry_exhausted": 2, "prepare_error": 0}[outcome]
+    assert client.build_heartbeat_message.call_count == 1
+    agent._stop.clear()
+    scheduler_ticks()
+    assert agent._queue.qsize() == 1
+    assert client.build_heartbeat_message.call_count == 2
+
+
+def test_on_demand_messages_queued_behind_a_slow_request_are_numbered_when_sent(agent_factory):
     transport = _RecordingTransport(hold=2)
     client = _client(transport)
     agent = agent_factory(interval=0.01, client=client, callbacks=_NoOpCallbacks())
     agent.start()
     assert transport.held.wait(5)
-    # the first heartbeat is in flight: let a few more queue up behind it
+    # Explicit sends must retain their place even when a heartbeat is in flight.
+    agent.send(client.build_heartbeat_message())
+    agent.send(client.build_heartbeat_message())
     _wait_for(lambda: agent._queue.qsize() >= 2)
     agent._schedule = False
     transport.release.set()
@@ -516,8 +562,9 @@ def test_message_sent_from_on_message_behind_queued_heartbeats_is_numbered_when_
     agent = agent_factory(interval=0.01, client=_client(transport), callbacks=Callbacks())
     agent.start()
     assert transport.held.wait(5)
-    # the first heartbeat is in flight and its reply carries a remote config: let more
-    # heartbeats queue up before the status message is queued behind them
+    # The remote config's status response must follow explicitly queued messages.
+    agent.send(agent._client.build_heartbeat_message())
+    agent.send(agent._client.build_heartbeat_message())
     _wait_for(lambda: agent._queue.qsize() >= 2)
     agent._schedule = False
     transport.release.set()

@@ -43,6 +43,7 @@ class _Job:
         initial_backoff: float = 1.0,
         callback: Callable[..., None] | None = None,
         is_initial: bool = False,
+        is_heartbeat: bool = False,
     ) -> None:
         if isinstance(payload, opamp_pb2.AgentToServer):
             queued_message = opamp_pb2.AgentToServer()
@@ -56,6 +57,7 @@ class _Job:
         # callback is called after OpAMP message handler is executed
         self.callback = callback
         self.is_initial: bool = is_initial
+        self.is_heartbeat = is_heartbeat
 
     def __repr__(self) -> str:
         if isinstance(self.payload, opamp_pb2.AgentToServer):
@@ -119,6 +121,7 @@ class OpAMPAgent:
         self._initial_backoff = initial_backoff
 
         self._queue: queue.Queue[_Job] = queue.Queue()
+        self._heartbeat_pending = threading.Event()
         self._stop = threading.Event()
 
         self._worker = threading.Thread(name="OpAMPAgentWorker", target=self._run_worker, daemon=True)
@@ -189,14 +192,21 @@ class OpAMPAgent:
         After we made a connection, periodically enqueue “heartbeat” jobs until stop is signaled.
         """
         while not self._stop.wait(self._interval):
-            if self._schedule:
+            if self._schedule and not self._heartbeat_pending.is_set():
                 job = _Job(
                     payload=self._client.build_heartbeat_message(),
                     max_retries=self._heartbeat_max_retries,
                     initial_backoff=self._initial_backoff,
+                    is_heartbeat=True,
                 )
+                self._heartbeat_pending.set()
                 self._queue.put(job)
                 logger.debug("Periodic job enqueued")
+
+    def _finish_job(self, job: _Job) -> None:
+        if job.is_heartbeat:
+            self._heartbeat_pending.clear()
+        self._queue.task_done()
 
     def _run_worker(self) -> None:
         """
@@ -214,7 +224,7 @@ class OpAMPAgent:
             except Exception:
                 # nothing was sent, so the job's callback is not called either
                 logger.exception("Failed to prepare message for job %r, dropping it", job)
-                self._queue.task_done()
+                self._finish_job(job)
                 continue
 
             response = None
@@ -263,7 +273,7 @@ class OpAMPAgent:
             except Exception as exc:
                 logging.warning("Callback for job failed: %s", exc)
             finally:
-                self._queue.task_done()
+                self._finish_job(job)
 
     def _process_message(self, message: opamp_pb2.ServerToAgent) -> None:
         # The server may send a new instance UID alongside an error_response
