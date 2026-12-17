@@ -486,7 +486,8 @@ class FastAPIInstrumentor(BaseInstrumentor):
         if original_build_middleware_stack:
             app.build_middleware_stack = original_build_middleware_stack
             del app._original_build_middleware_stack  # pyright: ignore[reportAttributeAccessIssue]
-        app.middleware_stack = app.build_middleware_stack()
+        if app.middleware_stack is not None:
+            app.middleware_stack = app.build_middleware_stack()
 
         if hasattr(BackgroundTask, "_otel_original_call"):
             BackgroundTask.__call__ = BackgroundTask._otel_original_call  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
