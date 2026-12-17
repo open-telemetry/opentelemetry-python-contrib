@@ -40,7 +40,7 @@ from opentelemetry.semconv.metrics.http_metrics import (
     HTTP_SERVER_REQUEST_DURATION,
 )
 from opentelemetry.trace.status import Status, StatusCode
-from opentelemetry.util.http import get_excluded_urls, redact_url
+from opentelemetry.util.http import get_excluded_urls, redact_url, sanitize_method
 
 TWEEN_NAME = "opentelemetry.instrumentation.pyramid.trace_tween_factory"
 SETTING_TRACE_ENABLED = "opentelemetry-pyramid.trace_enabled"
@@ -120,7 +120,10 @@ def _trace_before_traversal(event, tracer_provider):
     )
 
     if request.matched_route:
-        span_name = request.matched_route.pattern
+        method = sanitize_method(request_environ.get("REQUEST_METHOD", "").strip())
+        if method == "_OTHER":
+            method = "HTTP"
+        span_name = f"{method} {request.matched_route.pattern}"
     else:
         span_name = otel_wsgi.get_default_span_name(request_environ)
 

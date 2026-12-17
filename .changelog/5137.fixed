@@ -1,1 +1,0 @@
-`opentelemetry-instrumentation-falcon`: apply `instrument()` options to every app and stop modifying the caller's `middleware` list
