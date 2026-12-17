@@ -124,8 +124,6 @@ class OpenAIInstrumentor(BaseInstrumentor):
         This package only receives security patches.
     """
 
-    # BaseInstrumentor is a singleton and __init__ re-runs on every
-    # OpenAIInstrumentor() call, so state lives on the class.
     _legacy_instrumented: bool = False
 
     def __init__(self):
@@ -194,10 +192,10 @@ class OpenAIInstrumentor(BaseInstrumentor):
             async_embeddings_create(tracer, instruments, False),
         )
 
-        type(self)._legacy_instrumented = True
+        self._legacy_instrumented = True
 
     def _uninstrument(self, **kwargs):
-        if not type(self)._legacy_instrumented:
+        if not self._legacy_instrumented:
             return
 
         import openai  # pylint: disable=import-outside-toplevel  # noqa: PLC0415
@@ -206,4 +204,4 @@ class OpenAIInstrumentor(BaseInstrumentor):
         unwrap(openai.resources.chat.completions.AsyncCompletions, "create")
         unwrap(openai.resources.embeddings.Embeddings, "create")
         unwrap(openai.resources.embeddings.AsyncEmbeddings, "create")
-        type(self)._legacy_instrumented = False
+        self._legacy_instrumented = False
