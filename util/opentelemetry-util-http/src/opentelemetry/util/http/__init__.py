@@ -9,7 +9,14 @@ from re import IGNORECASE as RE_IGNORECASE
 from re import compile as re_compile
 from re import search
 from typing import overload
-from urllib.parse import parse_qs, unquote, urlencode, urlparse, urlunparse
+from urllib.parse import (
+    parse_qs,
+    unquote,
+    urlencode,
+    urlparse,
+    urlsplit,
+    urlunparse,
+)
 
 from opentelemetry.semconv._incubating.attributes.http_attributes import (
     HTTP_FLAVOR,
@@ -342,6 +349,38 @@ def redact_url(url: str) -> str:
     url = remove_url_credentials(url)
     url = redact_query_parameters(url)
     return url
+
+
+def redact_url_values_in_text(text: str, url: str) -> str:
+    """Redact the sensitive values of ``url`` wherever they appear in ``text``.
+
+    :func:`redact_url` cleans the URL itself, but the same secrets often leak
+    through free-form text built from it, such as an exception message or a
+    formatted traceback. This replaces the userinfo of ``url`` and the values
+    of the query parameters listed in ``PARAMS_TO_REDACT`` with ``REDACTED``,
+    matching both the encoded form sent on the wire and its decoded form.
+    """
+    if not text or not url:
+        return text
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return text
+    secrets: set[str] = set()
+    userinfo, sep, _ = parsed.netloc.rpartition("@")
+    if sep:
+        for value in userinfo.split(":", 1):
+            secrets.update((value, unquote(value)))
+    for part in parsed.query.split("&"):
+        name, sep, value = part.partition("=")
+        if sep and unquote(name) in PARAMS_TO_REDACT:
+            secrets.update((value, unquote(value)))
+    secrets.discard("")
+    # Replace longer values first so a value that contains another is not
+    # left half redacted.
+    for secret in sorted(secrets, key=len, reverse=True):
+        text = text.replace(secret, "REDACTED")
+    return text
 
 
 def normalize_user_agent(

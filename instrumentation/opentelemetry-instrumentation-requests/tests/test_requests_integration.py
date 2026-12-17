@@ -698,6 +698,50 @@ class TestRequestsIntegration(RequestsIntegrationTestBase, TestBase):
             "http://REDACTED:REDACTED@mock/status/200?AWSAccessKeyId=REDACTED",
         )
 
+    def test_sensitive_params_redacted_from_exception(self):
+        url = (
+            "http://username:password@mock/status/200"
+            "?X-Amz-Credential=AKIDEXAMPLE%2F20261203&X-Amz-Signature=deadbeef"
+            "&X-Amz-Security-Token=tokensecret&color=blue"
+        )
+
+        def fail(request, **_):
+            raise requests.ConnectionError(f"Max retries exceeded with url: {request.path_url} ({request.url})")
+
+        with mock.patch("requests.adapters.HTTPAdapter.send", side_effect=fail):
+            with self.assertRaises(requests.ConnectionError) as ctx:
+                self.perform_request(url)
+
+        # The exception raised to the caller is left untouched.
+        self.assertIn("deadbeef", str(ctx.exception))
+
+        span = self.assert_span()
+        self.assertEqual(len(span.events), 1)
+        event = span.events[0]
+        self.assertEqual(event.name, "exception")
+        recorded = [
+            span.status.description,
+            event.attributes["exception.message"],
+            event.attributes["exception.stacktrace"],
+        ]
+        for value in recorded:
+            for secret in ("AKIDEXAMPLE", "deadbeef", "tokensecret", "password"):
+                self.assertNotIn(secret, value)
+        self.assertIn("color=blue", event.attributes["exception.message"])
+        self.assertEqual(event.attributes["exception.type"], "requests.exceptions.ConnectionError")
+        self.assertEqual(span.status.status_code, StatusCode.ERROR)
+        self.assertTrue(span.status.description.startswith("ConnectionError: Max retries exceeded"))
+
+    @mock.patch("requests.adapters.HTTPAdapter.send", side_effect=requests.Timeout("timed out"))
+    def test_exception_without_sensitive_params_recorded_once(self, *_, **__):
+        with self.assertRaises(requests.Timeout):
+            self.perform_request(self.URL)
+
+        span = self.assert_span()
+        self.assertEqual(len(span.events), 1)
+        self.assertEqual(span.events[0].attributes["exception.message"], "timed out")
+        self.assertEqual(span.status.description, "Timeout: timed out")
+
     def test_if_headers_equals_none(self):
         result = requests.get(self.URL, headers=None, timeout=5)
         self.assertEqual(result.text, "Hello!")
