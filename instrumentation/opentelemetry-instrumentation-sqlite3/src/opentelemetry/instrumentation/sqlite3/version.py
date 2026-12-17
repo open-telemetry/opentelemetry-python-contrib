@@ -1,6 +1,6 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 
-__version__ = "0.67b1"
+__version__ = "0.67b2"
 
 _instruments = tuple()

@@ -1,1 +1,0 @@
-`opentelemetry-instrumentation-exceptions`: use stable logs API, requires bumping opentelemetry-api baseline to 1.46.0
