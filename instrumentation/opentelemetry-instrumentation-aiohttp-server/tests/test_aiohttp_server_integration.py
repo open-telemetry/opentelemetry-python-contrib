@@ -27,6 +27,8 @@ from opentelemetry.instrumentation._semconv import (
 )
 from opentelemetry.instrumentation.aiohttp_server import (
     AioHttpServerInstrumentor,
+    create_aiohttp_middleware,
+    middleware,
 )
 from opentelemetry.instrumentation.utils import suppress_http_instrumentation
 from opentelemetry.sdk.metrics.export import (
