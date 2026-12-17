@@ -10,16 +10,16 @@ from collections.abc import Generator
 
 import pytest
 
-from opentelemetry._logs import (
+from opentelemetry.instrumentation.exceptions import (
+    UnhandledExceptionInstrumentor,
+)
+from opentelemetry.logs import (
     SeverityNumber,
     get_logger_provider,
     set_logger_provider,
 )
-from opentelemetry.instrumentation.exceptions import (
-    UnhandledExceptionInstrumentor,
-)
-from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import (
+from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.logs.export import (
     InMemoryLogRecordExporter,
     SimpleLogRecordProcessor,
 )

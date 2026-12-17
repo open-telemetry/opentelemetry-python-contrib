@@ -6,18 +6,18 @@ import logging
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
-from opentelemetry._logs import get_logger
 from opentelemetry.instrumentation.botocore.extensions.types import (
     _AwsSdkCallContext,
     _AwsSdkExtension,
 )
 from opentelemetry.instrumentation.botocore.utils import _safe_invoke
 from opentelemetry.instrumentation.botocore.version import __version__
+from opentelemetry.logs import get_logger
 from opentelemetry.metrics import get_meter
 from opentelemetry.trace import get_tracer
 
 if TYPE_CHECKING:
-    from opentelemetry._logs import Logger, LoggerProvider
+    from opentelemetry.logs import Logger, LoggerProvider
     from opentelemetry.metrics import Instrument, Meter, MeterProvider
     from opentelemetry.trace import Tracer, TracerProvider
 
