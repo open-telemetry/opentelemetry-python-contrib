@@ -230,14 +230,12 @@ jobs:
           private-key: ${{ secrets.OTELBOT_PRIVATE_KEY }}
           permission-pull-requests: write
 
-      - name: Create pull request against main
+      - name: Push changelog update branch
+        id: push_changelog_branch
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # not using secrets.GITHUB_TOKEN for pr create since pull requests from that token do not run workflows
-          PR_TOKEN: ${{ steps.otelbot-token.outputs.token }}
         run: |
           message="Copy changelog updates from $GITHUB_REF_NAME"
-          body="Copy changelog updates from \`$GITHUB_REF_NAME\`."
           branch="otelbot/changelog-${GITHUB_REF_NAME//\//-}"
 
           if [[ -z $PRIOR_VERSION_WHEN_PATCH ]]; then
@@ -250,7 +248,19 @@ jobs:
           git commit -a -m "$message"
           gh auth setup-git
           git push origin HEAD:$branch
-          GITHUB_TOKEN="${PR_TOKEN}" gh pr create --title "$message" \
+          echo "message=$message" >> $GITHUB_OUTPUT
+          echo "branch=$branch" >> $GITHUB_OUTPUT
+
+      - name: Create pull request against main
+        if: steps.push_changelog_branch.outputs.branch != ''
+        env:
+          MESSAGE: ${{ steps.push_changelog_branch.outputs.message }}
+          BRANCH: ${{ steps.push_changelog_branch.outputs.branch }}
+          # not using secrets.GITHUB_TOKEN since pull requests from that token do not run workflows
+          GITHUB_TOKEN: ${{ steps.otelbot-token.outputs.token }}
+        run: |
+          body="Copy changelog updates from \`$GITHUB_REF_NAME\`."
+          gh pr create --title "$MESSAGE" \
                        --body "$body" \
-                       --head $branch \
+                       --head "$BRANCH" \
                        --base main
