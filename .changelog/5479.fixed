@@ -1,0 +1,1 @@
+`opentelemetry-processor-baggage`: use stable logs API, requiring 1.46.0 as `opentelemetry-sdk` baseline
