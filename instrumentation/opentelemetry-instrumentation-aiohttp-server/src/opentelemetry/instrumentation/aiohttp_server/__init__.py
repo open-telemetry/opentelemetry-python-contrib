@@ -139,6 +139,27 @@ will replace the value of headers such as ``session-id`` and ``set-cookie`` with
 Note:
     The environment variable names used to capture HTTP headers are still experimental, and thus are subject to change.
 
+Capture HTTP request body
+*************************
+To capture the HTTP request body in the ``http.request.body.content`` span attribute, pass
+``capture_request_body=True`` to ``instrument()``, or to ``create_aiohttp_middleware()`` when adding the middleware
+yourself. ``captured_request_body_size`` sets the maximum number of bytes of the body to capture and must be
+positive. Default is ``1024``.
+
+.. code-block:: python
+
+    from opentelemetry.instrumentation.aiohttp_server import AioHttpServerInstrumentor
+
+    AioHttpServerInstrumentor().instrument(capture_request_body=True, captured_request_body_size=4096)
+
+Only the bytes the application reads from the request, such as with ``request.read()``, ``request.json()`` or
+``request.content``, are captured. The body is recorded as a string for textual content types, else as bytes. Bodies
+with a ``Content-Encoding`` are not captured.
+
+Note:
+    The request body may contain sensitive data. This feature and the attribute are experimental, and thus are
+    subject to change.
+
 .. include:: /_includes/http-semconv.rst
 
 API
@@ -176,6 +197,9 @@ from opentelemetry.instrumentation._semconv import (
     _set_status,
     _StabilityMode,
 )
+from opentelemetry.instrumentation.aiohttp_server._body_capture import (
+    CapturingStreamReader,
+)
 from opentelemetry.instrumentation.aiohttp_server.package import _instruments
 from opentelemetry.instrumentation.aiohttp_server.version import __version__
 from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
@@ -186,6 +210,7 @@ from opentelemetry.propagate import extract
 from opentelemetry.propagators.textmap import Getter
 from opentelemetry.semconv._incubating.attributes.http_attributes import (
     HTTP_HOST,
+    HTTP_REQUEST_BODY_CONTENT,
     HTTP_ROUTE,
     HTTP_SERVER_NAME,
     HTTP_URL,
@@ -207,6 +232,10 @@ from opentelemetry.util.http import (
     redact_query_parameters,
     redact_url,
     sanitize_method,
+)
+from opentelemetry.util.http._body_capture import (
+    BodyBuffer,
+    create_body_buffer,
 )
 
 tracer = None
@@ -415,9 +444,55 @@ class AiohttpGetter(Getter):
 getter = AiohttpGetter()
 
 
+def _validate_captured_request_body_size(captured_request_body_size: int) -> None:
+    if captured_request_body_size <= 0:
+        raise ValueError(f"captured_request_body_size must be positive, got {captured_request_body_size}")
+
+
+def _wrap_request_body(span: trace.Span, request: web.Request, captured_request_body_size: int) -> BodyBuffer | None:
+    # aiohttp recognizes a request without a body by the type of its stream,
+    # so only wrap the stream of a request that has one.
+    if not (span.is_recording() and request.body_exists):
+        return None
+    body_buffer = create_body_buffer(
+        captured_request_body_size,
+        request.headers.get("Content-Type"),
+        request.headers.get("Content-Encoding"),
+    )
+    if body_buffer is not None:
+        # The request stream can only be replaced through its private
+        # attribute, and aiohttp may already have cached the original as
+        # request.content, so clear that too.
+        # pylint: disable=protected-access
+        request._payload = CapturingStreamReader(request._payload, body_buffer)
+        request._cache.pop("content", None)
+    return body_buffer
+
+
+def _set_request_body_attribute(span: trace.Span, body_buffer: BodyBuffer | None) -> None:
+    if body_buffer is None:
+        return
+    body = body_buffer.to_attribute_value()
+    if body is not None:
+        span.set_attribute(HTTP_REQUEST_BODY_CONTENT, body)
+
+
 def create_aiohttp_middleware(
     tracer_provider: trace.TracerProvider | None = None,
+    capture_request_body: bool = False,
+    captured_request_body_size: int = 1024,
 ):
+    """Creates the tracing middleware.
+
+    Args:
+        tracer_provider: Optional tracer provider to use. If omitted the
+            globally configured one is used.
+        capture_request_body: Whether to capture the request body as a span
+            attribute.
+        captured_request_body_size: Maximum number of bytes of the request body
+            to capture. Must be positive.
+    """
+    _validate_captured_request_body_size(captured_request_body_size)
     _tracer = tracer_provider.get_tracer(__name__, __version__) if tracer_provider else tracer
 
     @web.middleware
@@ -447,6 +522,9 @@ def create_aiohttp_middleware(
         ) as span:
             start = default_timer()
             active_requests_counter.add(1, active_requests_count_attrs)
+            body_buffer = (
+                _wrap_request_body(span, request, captured_request_body_size) if capture_request_body else None
+            )
             try:
                 resp = await handler(request)
                 set_status_code(
@@ -485,6 +563,7 @@ def create_aiohttp_middleware(
                 span.record_exception(ex)
                 raise
             finally:
+                _set_request_body_attribute(span, body_buffer)
                 duration_s = default_timer() - start
                 if duration_histogram_old:
                     duration_attrs_old = _parse_duration_attrs(request_attrs, _StabilityMode.DEFAULT)
@@ -503,8 +582,14 @@ middleware = create_aiohttp_middleware()  # for backwards compatibility
 
 def create_instrumented_application(
     tracer_provider: trace.TracerProvider | None = None,
+    capture_request_body: bool = False,
+    captured_request_body_size: int = 1024,
 ):
-    _middleware = create_aiohttp_middleware(tracer_provider=tracer_provider)
+    _middleware = create_aiohttp_middleware(
+        tracer_provider=tracer_provider,
+        capture_request_body=capture_request_body,
+        captured_request_body_size=captured_request_body_size,
+    )
 
     class _InstrumentedApplication(web.Application):
         """Insert tracing middleware"""
@@ -526,6 +611,11 @@ class AioHttpServerInstrumentor(BaseInstrumentor):
     """
 
     def _instrument(self, **kwargs):
+        capture_request_body = kwargs.get("capture_request_body", False)
+        captured_request_body_size = kwargs.get("captured_request_body_size", 1024)
+        # Validate before changing any global state.
+        _validate_captured_request_body_size(captured_request_body_size)
+
         _OpenTelemetrySemanticConventionStability._initialize()
         sem_conv_opt_in_mode = _OpenTelemetrySemanticConventionStability._get_opentelemetry_stability_opt_in_mode(
             _OpenTelemetryStabilitySignalType.HTTP,
@@ -586,7 +676,11 @@ class AioHttpServerInstrumentor(BaseInstrumentor):
 
         self._original_app = web.Application
 
-        _InstrumentedApplication = create_instrumented_application(tracer_provider=tracer_provider)
+        _InstrumentedApplication = create_instrumented_application(
+            tracer_provider=tracer_provider,
+            capture_request_body=capture_request_body,
+            captured_request_body_size=captured_request_body_size,
+        )
         web.Application = _InstrumentedApplication
 
     def _uninstrument(self, **kwargs):
