@@ -17,14 +17,15 @@ from aiokafka import (
 )
 from wrapt import BoundFunctionWrapper
 
-from opentelemetry import baggage, context
+from opentelemetry import baggage, context, propagate
 from opentelemetry.instrumentation.aiokafka import AIOKafkaInstrumentor
+from opentelemetry.instrumentation.aiokafka.utils import _aiokafka_getter
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.semconv._incubating.attributes import messaging_attributes
 from opentelemetry.semconv.attributes import server_attributes
 from opentelemetry.test.samplertestutil import CapturingSampler
 from opentelemetry.test.test_base import TestBase
-from opentelemetry.trace import SpanKind, format_trace_id, set_span_in_context
+from opentelemetry.trace import SpanKind, format_trace_id, get_current_span, set_span_in_context
 
 
 class TestAIOKafkaInstrumentor(TestCase):
@@ -503,6 +504,71 @@ class TestAIOKafkaInstrumentation(TestBase, IsolatedAsyncioTestCase):
             40.0,
             timestamp_ms=None,
             headers=[("traceparent", mock.ANY), ("baggage", b"foo=bar")],
+        )
+
+    async def test_send_replaces_forwarded_traceparent(self) -> None:
+        producer = await self.producer_factory()
+        self.addAsyncCleanup(producer.stop)
+        add_message_mock = cast(mock.AsyncMock, producer._message_accumulator.add_message)
+
+        forwarded_traceparent = b"00-11111111111111111111111111111111-2222222222222222-01"
+        headers = [("traceparent", forwarded_traceparent), ("key1", b"val1")]
+
+        tracer = self.tracer_provider.get_tracer(__name__)
+        with tracer.start_as_current_span("test_span"):
+            await producer.send("topic_1", b"value_1", headers=headers)
+
+        self.assertEqual(headers, [("traceparent", forwarded_traceparent), ("key1", b"val1")])
+
+        sent_headers = add_message_mock.call_args.kwargs["headers"]
+        self.assertEqual(sent_headers, [("key1", b"val1"), ("traceparent", mock.ANY)])
+
+        (send_span,) = [span for span in self.memory_exporter.get_finished_spans() if span.kind == SpanKind.PRODUCER]
+        sent_context = get_current_span(propagate.extract(sent_headers, getter=_aiokafka_getter)).get_span_context()
+        self.assertEqual(sent_context.trace_id, send_span.context.trace_id)
+        self.assertEqual(sent_context.span_id, send_span.context.span_id)
+
+        consumer = await self.consumer_factory()
+        self.addAsyncCleanup(consumer.stop)
+        next_record_mock = cast(mock.AsyncMock, consumer._fetcher.next_record)
+        next_record_mock.side_effect = [self.consumer_record_factory(1, headers=tuple(sent_headers))]
+        self.memory_exporter.clear()
+
+        await consumer.getone()
+
+        (receive_span,) = self.memory_exporter.get_finished_spans()
+        self.assertIsNotNone(receive_span.parent)
+        self.assertEqual(receive_span.parent.trace_id, send_span.context.trace_id)
+        self.assertEqual(receive_span.parent.span_id, send_span.context.span_id)
+
+    async def test_send_does_not_modify_reused_headers(self) -> None:
+        producer = await self.producer_factory()
+        self.addAsyncCleanup(producer.stop)
+        add_message_mock = cast(mock.AsyncMock, producer._message_accumulator.add_message)
+
+        headers = [("key1", b"val1")]
+        for _ in range(3):
+            await producer.send("topic_1", b"value_1", headers=headers)
+            self.assertEqual(
+                add_message_mock.call_args.kwargs["headers"],
+                [("key1", b"val1"), ("traceparent", mock.ANY)],
+            )
+
+        self.assertEqual(headers, [("key1", b"val1")])
+
+        trace_ids = {call.kwargs["headers"][1][1].split(b"-")[1] for call in add_message_mock.call_args_list}
+        self.assertEqual(len(trace_ids), 3)
+
+    async def test_send_with_tuple_headers(self) -> None:
+        producer = await self.producer_factory()
+        self.addAsyncCleanup(producer.stop)
+        add_message_mock = cast(mock.AsyncMock, producer._message_accumulator.add_message)
+
+        await producer.send("topic_1", b"value_1", headers=(("key1", b"val1"),))
+
+        self.assertEqual(
+            add_message_mock.call_args.kwargs["headers"],
+            [("key1", b"val1"), ("traceparent", mock.ANY)],
         )
 
     async def test_send_produce_hook(self) -> None:

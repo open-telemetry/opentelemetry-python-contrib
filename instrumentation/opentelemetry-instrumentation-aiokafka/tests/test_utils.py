@@ -37,6 +37,17 @@ class TestUtils(IsolatedAsyncioTestCase):
         context_setter.set(carrier_list, "key2", "val2")
         self.assertTrue(("key2", b"val2") in carrier_list)
 
+    def test_context_setter_replaces_existing_value(self) -> None:
+        context_setter = AIOKafkaContextSetter()
+
+        carrier_list = [
+            ("traceparent", b"old"),
+            ("key1", b"val1"),
+            ("traceparent", b"older"),
+        ]
+        context_setter.set(carrier_list, "traceparent", "new")
+        self.assertEqual(carrier_list, [("key1", b"val1"), ("traceparent", b"new")])
+
     def test_context_getter(self) -> None:
         context_setter = AIOKafkaContextSetter()
         context_getter = AIOKafkaContextGetter()
