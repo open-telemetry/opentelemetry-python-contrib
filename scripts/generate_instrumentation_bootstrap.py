@@ -3,18 +3,24 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 
+import argparse
 import ast
+import json
 import logging
 import os
 import subprocess
 import sys
+from pathlib import Path
+from urllib.parse import quote
 
 import astor
+import tomli
 from otel_packaging import (
     get_instrumentation_packages,
     root_path,
     scripts_path,
 )
+from packaging.version import Version
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("instrumentation_list_generator")
@@ -49,10 +55,9 @@ packages_to_exclude = [
     # by manually adding it to their environment.
     # See https://github.com/open-telemetry/opentelemetry-python-contrib/issues/2787
     "opentelemetry-instrumentation-aws-lambda",
-    # OpenAI Agents instrumentation is currently excluded because it is still in early
-    # development. This filter will get removed once it is further along in its
-    # development lifecycle and ready to be included by default.
+    # These packages have been superseded by the GenAI instrumentations.
     "opentelemetry-instrumentation-openai-agents-v2",
+    "opentelemetry-instrumentation-openai-v2",
     # Valkey instrumentation is currently a PyPI boilerplate package.
     # Include it in the bootstrap once its implementation is available.
     "opentelemetry-instrumentation-valkey-py",
@@ -60,15 +65,102 @@ packages_to_exclude = [
 
 # Static version specifiers for instrumentations that are released independently
 independent_packages = {
-    "opentelemetry-instrumentation-openai-v2": "",
     "opentelemetry-instrumentation-vertexai": ">=2.0b0",
 }
 
+genai_metadata_path = Path(scripts_path) / "genai_bootstrap.json"
+genai_repository = "repos/open-telemetry/opentelemetry-python-genai"
 
-def main():
+
+def refresh_genai_metadata() -> None:
+    tags = subprocess.check_output(
+        [
+            "gh",
+            "api",
+            f"{genai_repository}/releases?per_page=100",
+            "--paginate",
+            "--jq",
+            ".[] | select(.draft == false) | .tag_name",
+        ],
+        text=True,
+    ).splitlines()
+    versions: dict[str, list[str]] = {}
+    for tag in tags:
+        name, separator, version = tag.partition("==")
+        if (
+            separator
+            and name.startswith("opentelemetry-instrumentation-")
+            and name not in packages_to_exclude
+            and not Version(version).is_devrelease
+        ):
+            versions.setdefault(name, []).append(version)
+
+    if not versions:
+        raise ValueError("No GenAI instrumentation releases found")
+
+    source_commits = {}
+    instrumentations = []
+    for name, releases in sorted(versions.items()):
+        version = max(releases, key=Version)
+        requirement = f"{name}=={version}"
+        tag = quote(requirement, safe="")
+        commit = subprocess.check_output(
+            ["gh", "api", f"{genai_repository}/commits/{tag}", "--jq", ".sha"],
+            text=True,
+        ).strip()
+        project_path = f"{genai_repository}/contents/instrumentation/{name}/pyproject.toml?ref={commit}"
+        pyproject = subprocess.check_output(
+            ["gh", "api", project_path, "-H", "Accept: application/vnd.github.raw+json"],
+            text=True,
+        )
+        project = tomli.loads(pyproject)["project"]
+        extras = project.get("optional-dependencies", {})
+        instruments = extras.get("instruments", [])
+        instruments_any = extras.get("instruments-any", [])
+        if project["name"] != name or not (instruments or instruments_any):
+            raise ValueError(f"Unexpected bootstrap metadata for {requirement}")
+        entry: dict[str, str | list[str]] = {
+            "instrumentation": requirement,
+            "requires_python": project["requires-python"],
+        }
+        if instruments:
+            entry["instruments"] = instruments
+        if instruments_any:
+            entry["instruments_any"] = instruments_any
+        instrumentations.append(entry)
+        source_commits[requirement] = commit
+
+    metadata = {"source_commits": source_commits, "instrumentations": instrumentations}
+    genai_metadata_path.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate the bootstrap instrumentation list.")
+    parser.add_argument(
+        "--refresh-genai",
+        action="store_true",
+        help="Fetch the latest released GenAI package metadata from GitHub using gh.",
+    )
+    args = parser.parse_args()
+    if args.refresh_genai:
+        refresh_genai_metadata()
+    genai_metadata = json.loads(genai_metadata_path.read_text(encoding="utf-8"))
     # pylint: disable=no-member
     default_instrumentations = ast.List(elts=[])
-    libraries = ast.List(elts=[])
+    libraries = ast.List(
+        elts=[
+            ast.Dict(
+                keys=[ast.Str(key) for key in entry],
+                values=[
+                    ast.List(elts=[ast.Str(requirement) for requirement in value])
+                    if isinstance(value, list)
+                    else ast.Str(value)
+                    for value in entry.values()
+                ],
+            )
+            for entry in genai_metadata["instrumentations"]
+        ]
+    )
     for pkg in get_instrumentation_packages(independent_packages=independent_packages):
         pkg_name = pkg.get("name")
         if pkg_name in packages_to_exclude:
