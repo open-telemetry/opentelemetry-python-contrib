@@ -2561,20 +2561,13 @@ class TestAsgiRequestBodyCapture(AsyncAsgiTestBase):
 
     async def test_websocket_not_captured(self):
         self.scope["type"] = "websocket"
-
-        async def websocket_app(scope, receive, send):
-            assert (await receive())["type"] == "websocket.connect"
-            await send({"type": "websocket.accept"})
-            message = await receive()
-            await send({"type": "websocket.send", "bytes": message["bytes"]})
-            await receive()
-
         self.seed_app(otel_asgi.OpenTelemetryMiddleware(websocket_app, capture_request_body=True))
         await self.send_input({"type": "websocket.connect"})
-        await self.send_input({"type": "websocket.receive", "bytes": b"hello"})
+        await self.send_input({"type": "websocket.receive", "text": "ping"})
         await self.send_input({"type": "websocket.disconnect"})
-        await self.get_all_output()
+        outputs = await self.get_all_output()
         await self.communicator.wait()
+        self.assertEqual(outputs[-1], {"type": "websocket.send", "text": "pong"})
         for span in self.get_finished_spans():
             self.assertNotIn(HTTP_REQUEST_BODY_CONTENT, span.attributes)
 
