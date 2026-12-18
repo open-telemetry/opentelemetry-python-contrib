@@ -282,20 +282,21 @@ async def test_suppressed_legacy_middleware_without_instrumenting(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "url, expected_method, expected_status_code",
+    "url, expected_method, expected_status_code, expected_route",
     [
-        ("/test-path", HTTPMethod.GET, HTTPStatus.OK),
-        ("/not-found", HTTPMethod.GET, HTTPStatus.NOT_FOUND),
+        ("/test-path", HTTPMethod.GET, HTTPStatus.OK, "/test-path"),
+        ("/not-found", HTTPMethod.GET, HTTPStatus.NOT_FOUND, None),
     ],
 )
 async def test_status_code_instrumentation(
     test_base: TestBase,
     server_fixture,
     aiohttp_client,
-    url,
-    expected_method,
-    expected_status_code,
-):
+    url: str,
+    expected_method: HTTPMethod,
+    expected_status_code: HTTPStatus,
+    expected_route: str | None,
+) -> None:
     server, _ = server_fixture
 
     assert len(test_base.get_finished_spans()) == 0
@@ -313,6 +314,11 @@ async def test_status_code_instrumentation(
     assert expected_method.value == span.attributes[HTTP_METHOD]
     assert expected_status_code == span.attributes[HTTP_STATUS_CODE]
     assert url == span.attributes[HTTP_TARGET]
+
+    if expected_route is None:
+        assert HTTP_ROUTE not in span.attributes
+    else:
+        assert span.attributes[HTTP_ROUTE] == expected_route
 
 
 @pytest.mark.asyncio
