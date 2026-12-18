@@ -8,8 +8,8 @@ from unittest.mock import patch
 from urllib import request
 from urllib.parse import urlencode
 
-from mocket import Mocketizer
-from mocket.mocks.mockhttp import Entry
+from mocket import Mocket, Mocketizer
+from mocket.mocks.mockhttp import Entry, Response
 from pytest import mark
 
 from opentelemetry.instrumentation._semconv import (
@@ -20,9 +20,32 @@ from opentelemetry.instrumentation._semconv import (
 from opentelemetry.instrumentation.urllib import (  # pylint: disable=no-name-in-module,import-error
     URLLibInstrumentor,
 )
+from opentelemetry.semconv._incubating.attributes.http_attributes import (
+    HTTP_FLAVOR,
+    HTTP_HOST,
+    HTTP_METHOD,
+    HTTP_SCHEME,
+    HTTP_STATUS_CODE,
+    HTTP_URL,
+)
+from opentelemetry.semconv._incubating.attributes.net_attributes import (
+    NET_PEER_NAME,
+    NET_PEER_PORT,
+)
 from opentelemetry.semconv._incubating.metrics.http_metrics import (
     HTTP_CLIENT_REQUEST_BODY_SIZE,
     HTTP_CLIENT_RESPONSE_BODY_SIZE,
+)
+from opentelemetry.semconv.attributes.http_attributes import (
+    HTTP_REQUEST_METHOD,
+    HTTP_RESPONSE_STATUS_CODE,
+)
+from opentelemetry.semconv.attributes.network_attributes import (
+    NETWORK_PROTOCOL_VERSION,
+)
+from opentelemetry.semconv.attributes.server_attributes import (
+    SERVER_ADDRESS,
+    SERVER_PORT,
 )
 from opentelemetry.semconv.metrics import MetricInstruments
 from opentelemetry.semconv.metrics.http_metrics import (
@@ -31,6 +54,11 @@ from opentelemetry.semconv.metrics.http_metrics import (
 from opentelemetry.test.test_base import TestBase
 
 SCOPE = "opentelemetry.instrumentation.urllib"
+
+
+class _Http10Response(Response):
+    def get_protocol_data(self, str_format_fun_name: str = "capitalize") -> bytes:
+        return super().get_protocol_data(str_format_fun_name).replace(b"HTTP/1.1 ", b"HTTP/1.0 ", 1)
 
 
 class TestUrllibMetricsInstrumentation(TestBase):
@@ -578,4 +606,56 @@ class TestUrllibMetricsInstrumentation(TestBase):
             self.assertEqual(
                 sum(client_response_size.data.data_points[0].bucket_counts),
                 2,
+            )
+
+    def test_http10_protocol_version_both_semconv(self) -> None:
+        url = "http://mock:8080/http10"
+        Mocket.register(Entry(url, Entry.GET, responses=[_Http10Response(body=b"Hello!", status=200)]))
+
+        start_time = default_timer()
+        with request.urlopen(url) as result:
+            duration_s = default_timer() - start_time
+            duration_ms = max(round(duration_s * 1000), 0)
+            self.assertEqual(result.version, 10)
+
+            metrics = self.get_sorted_metrics(SCOPE)
+            client_duration = next(m for m in metrics if m.name == MetricInstruments.HTTP_CLIENT_DURATION)
+            client_request_duration = next(m for m in metrics if m.name == HTTP_CLIENT_REQUEST_DURATION)
+
+            old_point = client_duration.data.data_points[0]
+            new_point = client_request_duration.data.data_points[0]
+            self.assertIsInstance(old_point.attributes[HTTP_FLAVOR], str)
+            self.assertIsInstance(new_point.attributes[NETWORK_PROTOCOL_VERSION], str)
+
+            self.assert_metric_expected(
+                client_duration,
+                self.create_histogram_data_points(
+                    duration_ms,
+                    attributes={
+                        HTTP_STATUS_CODE: int(result.code),
+                        HTTP_METHOD: "GET",
+                        HTTP_URL: str(result.url),
+                        HTTP_FLAVOR: "1.0",
+                        HTTP_SCHEME: "http",
+                        HTTP_HOST: "mock",
+                        NET_PEER_NAME: "mock",
+                        NET_PEER_PORT: 8080,
+                    },
+                ),
+                est_value_delta=40,
+            )
+            self.assert_metric_expected(
+                client_request_duration,
+                self.create_histogram_data_points(
+                    duration_s,
+                    attributes={
+                        HTTP_RESPONSE_STATUS_CODE: int(result.code),
+                        HTTP_REQUEST_METHOD: "GET",
+                        NETWORK_PROTOCOL_VERSION: "1.0",
+                        SERVER_ADDRESS: "mock",
+                        SERVER_PORT: 8080,
+                    },
+                    explicit_bounds=HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
+                ),
+                est_value_delta=40,
             )
