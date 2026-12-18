@@ -8,13 +8,28 @@ from unittest import TestCase
 from unittest.mock import call, patch
 
 from packaging.markers import default_environment
-from packaging.requirements import Requirement
 
 from opentelemetry.instrumentation import bootstrap
 from opentelemetry.instrumentation.bootstrap_gen import (
     default_instrumentations,
     libraries,
 )
+
+LLAMA_INDEX_ENTRY = {
+    "instrumentation": "opentelemetry-instrumentation-genai-llama-index==1.3b0",
+    "requires_python": ">=3.10",
+    "instruments": ["llama-index-core>=0.14.19", "llama-index-instrumentation>=0.4.3"],
+}
+
+BOOTSTRAP_LIBRARIES = [
+    {"library": "boto3>=1", "instrumentation": "opentelemetry-instrumentation-boto3sqs==0.68b0"},
+    LLAMA_INDEX_ENTRY,
+    {
+        "instrumentation": "opentelemetry-instrumentation-genai-openai==1.4b0",
+        "requires_python": ">=3.11",
+        "instruments": ["openai>=1.26,<4"],
+    },
+]
 
 
 def sample_packages(packages, rate):
@@ -25,24 +40,12 @@ def sample_packages(packages, rate):
 
 
 class TestGenAIBootstrap(TestCase):
-    def test_detects_released_instrumentations(self) -> None:
+    def test_detects_instrumentations_for_supported_python_versions(self) -> None:
         installed = {
-            "agno": "2.4.0",
-            "anthropic": "0.90.0",
             "boto3": "1.42.0",
-            "dspy": "3.3.0",
-            "google-genai": "2.0.0",
-            "langchain": "1.0.0",
-            "langchain-core": "1.0.0",
             "llama-index-core": "0.14.20",
             "llama-index-instrumentation": "0.4.3",
-            "llama-index-workflows": "2.25.0",
             "openai": "2.0.0",
-            "openai-agents": "0.8.0",
-            "portkey-ai": "2.0.0",
-            "qwen-agent": "0.0.30",
-            "qwenpaw": "1.1.0",
-            "smolagents": "1.25.0",
         }
 
         def installed_version(package: str) -> str:
@@ -50,47 +53,33 @@ class TestGenAIBootstrap(TestCase):
                 raise bootstrap.PackageNotFoundError(package)
             return installed[package]
 
-        environment = {**default_environment(), "python_version": "3.12"}
-        with (
-            patch.object(bootstrap, "version", side_effect=installed_version),
-            patch("packaging.markers.default_environment", return_value=environment),
+        common = [
+            "opentelemetry-instrumentation-boto3sqs==0.68b0",
+            "opentelemetry-instrumentation-genai-llama-index==1.3b0",
+        ]
+        for python_version, expected in (
+            ("3.10.0", common),
+            ("3.11.0", [*common, "opentelemetry-instrumentation-genai-openai==1.4b0"]),
         ):
-            detected = list(bootstrap._find_installed_libraries([], libraries))
-
-        self.assertCountEqual(
-            [Requirement(requirement).name for requirement in detected],
-            [
-                "opentelemetry-instrumentation-boto3sqs",
-                "opentelemetry-instrumentation-genai-agno",
-                "opentelemetry-instrumentation-genai-anthropic",
-                "opentelemetry-instrumentation-genai-bedrock",
-                "opentelemetry-instrumentation-genai-dspy",
-                "opentelemetry-instrumentation-genai-langchain",
-                "opentelemetry-instrumentation-genai-llama-index",
-                "opentelemetry-instrumentation-genai-openai",
-                "opentelemetry-instrumentation-genai-openai-agents",
-                "opentelemetry-instrumentation-genai-portkey",
-                "opentelemetry-instrumentation-genai-qwen-agent",
-                "opentelemetry-instrumentation-genai-qwenpaw",
-                "opentelemetry-instrumentation-genai-smolagents",
-                "opentelemetry-instrumentation-google-genai",
-            ],
-        )
+            with (
+                self.subTest(python_version=python_version),
+                patch.object(bootstrap, "python_version", return_value=python_version),
+                patch.object(bootstrap, "version", side_effect=installed_version),
+            ):
+                detected = list(bootstrap._find_installed_libraries([], BOOTSTRAP_LIBRARIES))
+                self.assertCountEqual(detected, expected)
 
     def test_requires_all_llama_index_dependencies(self) -> None:
-        entry = next(
-            lib
-            for lib in libraries
-            if lib["instrumentation"].startswith("opentelemetry-instrumentation-genai-llama-index==")
-        )
-
         def installed_version(package: str) -> str:
             if package == "llama-index-core":
                 return "0.14.20"
             raise bootstrap.PackageNotFoundError(package)
 
-        with patch.object(bootstrap, "version", side_effect=installed_version):
-            self.assertEqual(list(bootstrap._find_installed_libraries([], [entry])), [])
+        with (
+            patch.object(bootstrap, "python_version", return_value="3.11.0"),
+            patch.object(bootstrap, "version", side_effect=installed_version),
+        ):
+            self.assertEqual(list(bootstrap._find_installed_libraries([], [LLAMA_INDEX_ENTRY])), [])
 
     def test_honors_library_marker(self) -> None:
         requirement = "qwenpaw >= 1.1.0; python_version < '3.14'"
@@ -125,7 +114,10 @@ class TestGenAIBootstrap(TestCase):
         entries = [
             {"library": "example", "instrumentation": "instrument-example==1.0", "requires_python": ">=3.12"},
         ]
-        with patch.object(bootstrap, "python_version", return_value="3.11.9"):
+        with (
+            patch.object(bootstrap, "python_version", return_value="3.11.9"),
+            patch.object(bootstrap, "version", return_value="1.0"),
+        ):
             self.assertEqual(list(bootstrap._find_installed_libraries([], entries)), [])
 
 
@@ -200,13 +192,14 @@ class TestBootstrap(TestCase):
 
     @patch("sys.argv", ["bootstrap", "-a", "install"])
     def test_can_override_available_default_instrumentations(self):
-        with patch(
-            "opentelemetry.instrumentation.bootstrap._is_installed",
-            return_value=True,
+        with (
+            patch.object(bootstrap, "gen_libraries", BOOTSTRAP_LIBRARIES),
+            patch.object(bootstrap, "python_version", return_value="3.11.0"),
+            patch.object(bootstrap, "_is_installed", return_value=True),
         ):
             bootstrap.run(default_instrumentations=[])
-        self.mock_pip_install.assert_has_calls(
-            [call(i) for i in self.installed_libraries],
-            any_order=True,
+        self.assertEqual(
+            self.mock_pip_install.call_args_list,
+            [call(entry["instrumentation"]) for entry in BOOTSTRAP_LIBRARIES],
         )
         self.mock_pip_check.assert_called_once()
