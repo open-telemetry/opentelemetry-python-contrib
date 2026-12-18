@@ -77,6 +77,22 @@ install](https://pip.pypa.io/en/stable/topics/local-project-installs/#editable-i
 pip install -e ./instrumentation/opentelemetry-instrumentation-{integration}
 ```
 
+Release artifacts can be verified using [GitHub Artifact Attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations):
+
+```sh
+# For general releases (tagged v<version>):
+gh attestation verify <wheel-or-sdist-file> \
+  --repo open-telemetry/opentelemetry-python-contrib \
+  --signer-workflow open-telemetry/opentelemetry-python-contrib/.github/workflows/release.yml \
+  --source-digest "$(git rev-parse v<version>^{commit})"
+
+# For per-package releases (tagged <package>==<version>):
+gh attestation verify <wheel-or-sdist-file> \
+  --repo open-telemetry/opentelemetry-python-contrib \
+  --signer-workflow open-telemetry/opentelemetry-python-contrib/.github/workflows/package-release.yml \
+  --source-digest "$(git rev-parse '<package>==<version>^{commit}')"
+```
+
 ## Releasing
 
 Maintainers release new versions of the packages in `opentelemetry-python-contrib` on a monthly cadence. See [releases](https://github.com/open-telemetry/opentelemetry-python-contrib/releases) for all previous releases.
