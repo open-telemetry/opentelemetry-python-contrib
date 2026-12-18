@@ -41,6 +41,14 @@ jobs:
             echo 'changed=true' >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Summarize the bootstrap changes
+        if: steps.refresh.outputs.changed == 'true'
+        run: |
+          git show HEAD:scripts/genai_bootstrap.json > "$RUNNER_TEMP/genai-bootstrap-previous.json"
+          python scripts/summarize_genai_bootstrap.py \
+            "$RUNNER_TEMP/genai-bootstrap-previous.json" scripts/genai_bootstrap.json \
+            > "$RUNNER_TEMP/genai-bootstrap-pr.md"
+
       - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         id: otelbot-token
         if: steps.refresh.outputs.changed == 'true'
@@ -57,7 +65,7 @@ jobs:
           token: ${{ steps.otelbot-token.outputs.token }}
           branch: otelbot/refresh-genai-bootstrap
           title: Refresh GenAI bootstrap metadata
-          body: Update the bootstrap snapshot and generated table from the latest published GenAI instrumentation releases.
+          body-path: ${{ runner.temp }}/genai-bootstrap-pr.md
           commit-message: Refresh GenAI bootstrap metadata
           author: otelbot <197425009+otelbot@users.noreply.github.com>
           committer: otelbot <197425009+otelbot@users.noreply.github.com>
