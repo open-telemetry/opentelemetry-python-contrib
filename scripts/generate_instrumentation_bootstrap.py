@@ -87,7 +87,12 @@ def refresh_genai_metadata() -> None:
     versions: dict[str, list[str]] = {}
     for tag in tags:
         name, separator, version = tag.partition("==")
-        if separator and name.startswith("opentelemetry-instrumentation-") and not Version(version).is_devrelease:
+        if (
+            separator
+            and name.startswith("opentelemetry-instrumentation-")
+            and name not in packages_to_exclude
+            and not Version(version).is_devrelease
+        ):
             versions.setdefault(name, []).append(version)
 
     if not versions:
