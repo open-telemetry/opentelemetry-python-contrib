@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-urllib`: format `HTTP/1.0` client metric protocol version as `1.0` instead of `1.1`
