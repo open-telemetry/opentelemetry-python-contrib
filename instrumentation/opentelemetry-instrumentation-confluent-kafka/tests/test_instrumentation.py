@@ -5,6 +5,7 @@
 
 from unittest import mock
 
+from opentelemetry import propagate
 from opentelemetry.instrumentation.confluent_kafka import (
     AutoInstrumentedConsumer,
     AutoInstrumentedProducer,
@@ -33,7 +34,7 @@ from opentelemetry.semconv.trace import (
 )
 from opentelemetry.test.samplertestutil import CapturingSampler
 from opentelemetry.test.test_base import TestBase
-from opentelemetry.trace import SpanKind
+from opentelemetry.trace import SpanKind, get_current_span
 
 from .utils import MockConsumer, MockedMessage, MockedProducer
 
@@ -606,3 +607,58 @@ class TestConfluentKafka(TestBase):
         process_span = next(s for s in self.memory_exporter.get_finished_spans() if s.name == "topic-1 process")
         self.assertEqual(process_span.attributes[SERVER_ADDRESS], "broker-1")
         self.assertEqual(process_span.attributes[SERVER_PORT], 9092)
+
+
+class TestConfluentKafkaTraceContextHeaders(TestBase):
+    def test_context_setter_replaces_existing_key(self) -> None:
+        context_setter = KafkaContextSetter()
+
+        carrier_list = [
+            ("traceparent", b"old"),
+            ("key1", b"val1"),
+            ("traceparent", b"older"),
+        ]
+        context_setter.set(carrier_list, "traceparent", "new")
+        self.assertEqual(carrier_list, [("key1", b"val1"), ("traceparent", b"new")])
+
+    def _produce_and_capture_headers(self, headers, produce_count=2):
+        original = MockedProducer([], {"bootstrap.servers": "localhost:9092"})
+        producer = ConfluentKafkaInstrumentor().instrument_producer(original, tracer_provider=self.tracer_provider)
+        sent_headers = []
+
+        def capture(*_args, **kwargs):
+            sent_headers.append(kwargs["headers"])
+
+        with mock.patch.object(original, "produce", side_effect=capture):
+            for _ in range(produce_count):
+                producer.produce("topic-1", value="value-1", headers=headers)
+
+        return sent_headers, self.memory_exporter.get_finished_spans()
+
+    def test_produce_replaces_forwarded_trace_context_without_modifying_caller_headers(self) -> None:
+        upstream = ("traceparent", b"00-11111111111111111111111111111111-2222222222222222-01")
+        headers = [upstream, ("x-app", b"1")]
+
+        sent_headers, spans = self._produce_and_capture_headers(headers)
+
+        self.assertEqual(headers, [upstream, ("x-app", b"1")])
+        self.assertEqual(len(spans), 2)
+        for sent, span in zip(sent_headers, spans):
+            self.assertIsNot(sent, headers)
+            self.assertIn(("x-app", b"1"), sent)
+            self.assertEqual([key for key, _ in sent].count("traceparent"), 1)
+            extracted = get_current_span(propagate.extract(sent, getter=KafkaContextGetter()))
+            self.assertEqual(extracted.get_span_context().span_id, span.context.span_id)
+
+    def test_produce_does_not_modify_caller_dict_headers(self) -> None:
+        headers = {"x-app": b"1"}
+
+        sent_headers, spans = self._produce_and_capture_headers(headers)
+
+        self.assertEqual(headers, {"x-app": b"1"})
+        self.assertEqual(len(spans), 2)
+        for sent, span in zip(sent_headers, spans):
+            self.assertIsNot(sent, headers)
+            self.assertEqual(sent["x-app"], b"1")
+            extracted = get_current_span(propagate.extract(sent, getter=KafkaContextGetter()))
+            self.assertEqual(extracted.get_span_context().span_id, span.context.span_id)
