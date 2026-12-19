@@ -179,6 +179,7 @@ API
 import collections.abc
 import inspect
 import io
+import sys
 import typing
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
@@ -564,18 +565,24 @@ def _get_response_size(content_length: str | None) -> int | None:
         return 0
 
     # RFC 9110 section 8.6 allows recovery when the same decimal length is repeated.
-    lengths = set()
+    size = None
     for value in content_length.split(","):
         value = value.strip(" \t")
         if not (value.isascii() and value.isdecimal()):
             return None
         try:
-            lengths.add(int(value))
+            length = int(value)
         except ValueError:
             # The value can exceed Python's integer string conversion limit.
             return None
+        # The SDK converts histogram measurements to floats to check finiteness.
+        if length > sys.float_info.max:
+            return None
+        if size is not None and length != size:
+            return None
+        size = length
 
-    return lengths.pop() if len(lengths) == 1 else None
+    return size
 
 
 def _get_body_size(body: object) -> int | None:

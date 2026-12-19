@@ -3,7 +3,7 @@
 
 import io
 from timeit import default_timer
-from unittest import mock
+from unittest import TestCase, mock
 
 import urllib3
 import urllib3.exceptions
@@ -24,6 +24,18 @@ from opentelemetry.test.httptest import HttpTestBase
 from opentelemetry.test.test_base import TestBase
 
 SCOPE = "opentelemetry.instrumentation.urllib3"
+
+
+class TestResponseSize(TestCase):
+    def test_valid_content_length(self) -> None:
+        for value, expected in (("0", 0), ("42", 42), (" 5 ,\t5,5 ", 5)):
+            with self.subTest(content_length=value):
+                self.assertEqual(urllib3_instrumentation._get_response_size(value), expected)
+
+    def test_nonstandard_content_length(self) -> None:
+        for value in ("", "5,", "5, 6", "-5", "+5", "1_0", "\u0665", "-0", "5, +5", "5,\u00a05", "9" * 5000):
+            with self.subTest(content_length=value):
+                self.assertIsNone(urllib3_instrumentation._get_response_size(value))
 
 
 class TestURLLib3InstrumentorMetric(HttpTestBase, TestBase):
@@ -77,14 +89,16 @@ class TestURLLib3InstrumentorMetric(HttpTestBase, TestBase):
         for name in (MetricInstruments.HTTP_CLIENT_RESPONSE_SIZE, HTTP_CLIENT_RESPONSE_BODY_SIZE):
             (point,) = metrics[name].data.data_points
             self.assertEqual(point.count, 1)
+            self.assertIsInstance(point.sum, int)
             self.assertEqual(point.sum, 5)
 
     def test_repeated_zero_content_length_with_whitespace(self) -> None:
         url = "http://mock/zero-length"
         Entry.single_register(Entry.GET, url, headers={"Content-Length": "0 ,\t0,0"})
 
-        self.pool.request("GET", url)
+        response = self.pool.request("GET", url)
 
+        self.assertEqual(response.headers["Content-Length"], "0 ,\t0,0")
         _, _, response_size = self.get_sorted_metrics(SCOPE)
         self.assertEqual(response_size.name, MetricInstruments.HTTP_CLIENT_RESPONSE_SIZE)
         self.assertEqual(response_size.data.data_points[0].sum, 0)
@@ -97,6 +111,7 @@ class TestURLLib3InstrumentorMetric(HttpTestBase, TestBase):
         response = self.pool.request("GET", url)
 
         self.assertNotIn("Content-Length", response.headers)
+        self.assertEqual(response.data, b"Hello")
         _, _, response_size = self.get_sorted_metrics(SCOPE)
         self.assertEqual(response_size.name, MetricInstruments.HTTP_CLIENT_RESPONSE_SIZE)
         self.assertEqual(response_size.data.data_points[0].sum, 0)
@@ -114,10 +129,17 @@ class TestURLLib3InstrumentorMetric(HttpTestBase, TestBase):
         self.assertNotIn(MetricInstruments.HTTP_CLIENT_RESPONSE_SIZE, names)
         self.assertNotIn(HTTP_CLIENT_RESPONSE_BODY_SIZE, names)
 
-    def test_nonstandard_content_length(self) -> None:
-        for value in ("+5", "1_0", "\u0665", "-0", "5, +5", "5,\u00a05"):
-            with self.subTest(content_length=value):
-                self.assertIsNone(urllib3_instrumentation._get_response_size(value))
+    def test_oversized_repeated_content_length_both_semconv(self) -> None:
+        url = "http://mock/oversized-length"
+        length = "9" * 400
+        Entry.single_register(Entry.GET, url, headers={"Content-Length": f"{length}, {length}"})
+
+        with self.pool.request("GET", url, preload_content=False) as response:
+            self.assertEqual(response.status, 200)
+
+        names = {metric.name for metric in self.get_sorted_metrics(SCOPE)}
+        self.assertNotIn(MetricInstruments.HTTP_CLIENT_RESPONSE_SIZE, names)
+        self.assertNotIn(HTTP_CLIENT_RESPONSE_BODY_SIZE, names)
 
     def test_conflicting_content_length(self) -> None:
         url = "http://mock/conflicting-length"
