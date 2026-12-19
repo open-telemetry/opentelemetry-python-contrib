@@ -1,7 +1,9 @@
+import asyncio
+
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
-from unittest import IsolatedAsyncioTestCase
 import unittest
+from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
 import grpc
@@ -344,12 +346,9 @@ class TestAioClientInterceptor(TestBase, IsolatedAsyncioTestCase):
             },
         )
 
-import unittest
+
 class TestAioClientCancellationPropagation(unittest.IsolatedAsyncioTestCase):
     async def test_unary_unary_cancellation_propagates_to_server(self):
-        import asyncio
-        import grpc
-        from opentelemetry.instrumentation.grpc import aio_client_interceptors
 
         server_started = asyncio.Event()
         server_cancelled = asyncio.Event()
@@ -391,9 +390,6 @@ class TestAioClientCancellationPropagation(unittest.IsolatedAsyncioTestCase):
             await server.stop(0)
 
     async def test_stream_unary_cancellation_propagates_to_server(self):
-        import asyncio
-        import grpc
-        from opentelemetry.instrumentation.grpc import aio_client_interceptors
 
         server_started = asyncio.Event()
         server_cancelled = asyncio.Event()
