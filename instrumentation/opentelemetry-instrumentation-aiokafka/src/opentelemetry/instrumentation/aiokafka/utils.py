@@ -4,13 +4,11 @@
 from __future__ import annotations
 
 import asyncio
-from timeit import default_timer
-from opentelemetry.metrics import Counter, Histogram
-from opentelemetry.semconv._incubating.attributes.messaging_attributes import MESSAGING_DESTINATION_NAME, MESSAGING_OPERATION_TYPE, MESSAGING_SYSTEM
 import contextlib
 import json
 from collections.abc import Awaitable, Callable, MutableSequence, Sequence
 from logging import getLogger
+from timeit import default_timer
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -22,8 +20,14 @@ import aiokafka
 
 from opentelemetry import context, propagate, trace
 from opentelemetry.context import Context
+from opentelemetry.metrics import Counter, Histogram
 from opentelemetry.propagators import textmap
 from opentelemetry.semconv._incubating.attributes import messaging_attributes
+from opentelemetry.semconv._incubating.attributes.messaging_attributes import (
+    MESSAGING_DESTINATION_NAME,
+    MESSAGING_OPERATION_TYPE,
+    MESSAGING_SYSTEM,
+)
 from opentelemetry.semconv.attributes import server_attributes
 from opentelemetry.trace import Tracer
 from opentelemetry.trace.span import Span

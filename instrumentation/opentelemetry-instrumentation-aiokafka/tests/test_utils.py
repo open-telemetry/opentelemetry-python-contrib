@@ -3,8 +3,10 @@
 # pylint: disable=unnecessary-dunder-call
 from __future__ import annotations
 
-from unittest import IsolatedAsyncioTestCase, mock
+import asyncio
 import unittest
+from unittest import IsolatedAsyncioTestCase, mock
+
 import aiokafka
 
 from opentelemetry.instrumentation.aiokafka.utils import (
@@ -18,6 +20,14 @@ from opentelemetry.instrumentation.aiokafka.utils import (
     _wrap_getmany,
     _wrap_getone,
     _wrap_send,
+)
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.semconv._incubating.metrics.messaging_metrics import (
+    MESSAGING_CLIENT_CONSUMED_MESSAGES,
+    MESSAGING_CLIENT_OPERATION_DURATION,
+    MESSAGING_CLIENT_SENT_MESSAGES,
 )
 from opentelemetry.trace import SpanKind
 
@@ -301,17 +311,9 @@ class TestUtils(IsolatedAsyncioTestCase):
         aiokafka_instance_mock.client._wait_on_metadata.side_effect = Exception("mocked error")
         assert await _extract_send_partition(aiokafka_instance_mock, self.args, self.kwargs) is None
 
+
 class TestAIOKafkaMetrics(unittest.IsolatedAsyncioTestCase):
     async def test_send_metrics_with_future(self):
-        import asyncio
-        from unittest import mock
-        from opentelemetry.sdk.metrics import MeterProvider
-        from opentelemetry.sdk.metrics.export import InMemoryMetricReader
-        from opentelemetry.sdk.trace import TracerProvider
-        from opentelemetry.semconv._incubating.metrics.messaging_metrics import (
-            MESSAGING_CLIENT_OPERATION_DURATION,
-            MESSAGING_CLIENT_SENT_MESSAGES,
-        )
 
         reader = InMemoryMetricReader()
         meter_provider = MeterProvider(metric_readers=[reader])
@@ -350,10 +352,7 @@ class TestAIOKafkaMetrics(unittest.IsolatedAsyncioTestCase):
 
         metrics_data = reader.get_metrics_data()
         metrics_by_name = {
-            m.name: m
-            for rm in metrics_data.resource_metrics
-            for sm in rm.scope_metrics
-            for m in sm.metrics
+            m.name: m for rm in metrics_data.resource_metrics for sm in rm.scope_metrics for m in sm.metrics
         }
         self.assertEqual(metrics_by_name[MESSAGING_CLIENT_SENT_MESSAGES].data.data_points[0].value, 1)
         self.assertEqual(metrics_by_name[MESSAGING_CLIENT_OPERATION_DURATION].data.data_points[0].count, 1)
@@ -367,15 +366,6 @@ class TestAIOKafkaMetrics(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_consume_metrics_getone_and_getmany(self):
-        from unittest import mock
-        import aiokafka
-        from opentelemetry.sdk.metrics import MeterProvider
-        from opentelemetry.sdk.metrics.export import InMemoryMetricReader
-        from opentelemetry.sdk.trace import TracerProvider
-        from opentelemetry.semconv._incubating.metrics.messaging_metrics import (
-            MESSAGING_CLIENT_CONSUMED_MESSAGES,
-            MESSAGING_CLIENT_OPERATION_DURATION,
-        )
 
         reader = InMemoryMetricReader()
         meter_provider = MeterProvider(metric_readers=[reader])
@@ -423,10 +413,7 @@ class TestAIOKafkaMetrics(unittest.IsolatedAsyncioTestCase):
 
         metrics_data = reader.get_metrics_data()
         metrics_by_name = {
-            m.name: m
-            for rm in metrics_data.resource_metrics
-            for sm in rm.scope_metrics
-            for m in sm.metrics
+            m.name: m for rm in metrics_data.resource_metrics for sm in rm.scope_metrics for m in sm.metrics
         }
         self.assertEqual(metrics_by_name[MESSAGING_CLIENT_CONSUMED_MESSAGES].data.data_points[0].value, 3)
         self.assertEqual(metrics_by_name[MESSAGING_CLIENT_OPERATION_DURATION].data.data_points[0].count, 2)

@@ -97,19 +97,14 @@ from __future__ import annotations
 
 from collections.abc import Collection
 from inspect import iscoroutinefunction
-
 from typing import TYPE_CHECKING
+
 import aiokafka
 from wrapt import (
     wrap_function_wrapper,
 )
 
 from opentelemetry import metrics, trace
-from opentelemetry.semconv._incubating.metrics.messaging_metrics import (
-    MESSAGING_CLIENT_CONSUMED_MESSAGES,
-    MESSAGING_CLIENT_OPERATION_DURATION,
-    MESSAGING_CLIENT_SENT_MESSAGES,
-)
 from opentelemetry.instrumentation.aiokafka.package import _instruments
 from opentelemetry.instrumentation.aiokafka.utils import (
     _wrap_getmany,
@@ -119,6 +114,11 @@ from opentelemetry.instrumentation.aiokafka.utils import (
 from opentelemetry.instrumentation.aiokafka.version import __version__
 from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
 from opentelemetry.instrumentation.utils import unwrap
+from opentelemetry.semconv._incubating.metrics.messaging_metrics import (
+    create_messaging_client_consumed_messages,
+    create_messaging_client_operation_duration,
+    create_messaging_client_sent_messages,
+)
 from opentelemetry.semconv.schemas import Schemas
 
 if TYPE_CHECKING:
@@ -178,21 +178,9 @@ class AIOKafkaInstrumentor(BaseInstrumentor):
             meter_provider=meter_provider,
             schema_url=Schemas.V1_27_0.value,
         )
-        operation_duration = meter.create_histogram(
-            name=MESSAGING_CLIENT_OPERATION_DURATION,
-            unit="s",
-            description="Duration of messaging operation initiated by a client or consumer library.",
-        )
-        sent_messages = meter.create_counter(
-            name=MESSAGING_CLIENT_SENT_MESSAGES,
-            unit="{message}",
-            description="Number of messages producer attempted to send to the broker.",
-        )
-        consumed_messages = meter.create_counter(
-            name=MESSAGING_CLIENT_CONSUMED_MESSAGES,
-            unit="{message}",
-            description="Number of messages that were delivered to the application.",
-        )
+        operation_duration = create_messaging_client_operation_duration(meter)
+        sent_messages = create_messaging_client_sent_messages(meter)
+        consumed_messages = create_messaging_client_consumed_messages(meter)
 
         wrap_function_wrapper(
             aiokafka.AIOKafkaProducer,
