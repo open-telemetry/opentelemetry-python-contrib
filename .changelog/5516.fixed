@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-urllib`: handle repeated identical, conflicting, or invalid `Content-Length` headers when recording response size metrics

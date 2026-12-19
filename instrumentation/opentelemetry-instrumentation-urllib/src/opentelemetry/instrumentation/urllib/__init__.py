@@ -419,7 +419,7 @@ def _instrument(
                     duration_s = default_timer() - start_time
             response_size = 0
             if result is not None:
-                response_size = int(result.headers.get("Content-Length", 0))
+                response_size = _parse_content_length(result.headers.get("Content-Length"))
                 code_ = result.getcode()
                 # set http status code based on semconv
                 if code_:
@@ -546,6 +546,23 @@ def _get_network_metric_labels(
     except ValueError:
         pass
     return metric_labels
+
+
+def _parse_content_length(value: str | int | None) -> int:
+    """Parse a Content-Length header value without raising on malformed or repeated headers."""
+    if value is None:
+        return 0
+    if isinstance(value, int):
+        return max(value, 0)
+    values = set()
+    for part in value.split(","):
+        try:
+            values.add(int(part.strip()))
+        except ValueError:
+            return 0
+    if len(values) != 1:
+        return 0
+    return max(values.pop(), 0)
 
 
 def _set_status_code_attribute(
