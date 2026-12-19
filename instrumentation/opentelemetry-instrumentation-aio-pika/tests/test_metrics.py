@@ -57,10 +57,7 @@ class TestAioPikaMetrics(unittest.IsolatedAsyncioTestCase):
 
         metrics_data = reader.get_metrics_data()
         metrics_by_name = {
-            m.name: m
-            for rm in metrics_data.resource_metrics
-            for sm in rm.scope_metrics
-            for m in sm.metrics
+            m.name: m for rm in metrics_data.resource_metrics for sm in rm.scope_metrics for m in sm.metrics
         }
 
         self.assertEqual(metrics_by_name[MESSAGING_CLIENT_SENT_MESSAGES].data.data_points[0].value, 1)

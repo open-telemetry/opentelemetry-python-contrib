@@ -1,10 +1,3 @@
-from opentelemetry.metrics import Counter, Histogram, get_meter
-from opentelemetry.semconv._incubating.metrics.messaging_metrics import (
-    MESSAGING_CLIENT_CONSUMED_MESSAGES,
-    MESSAGING_CLIENT_OPERATION_DURATION,
-    MESSAGING_CLIENT_SENT_MESSAGES,
-    MESSAGING_PROCESS_DURATION,
-)
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 from collections.abc import Callable, Collection
@@ -25,6 +18,13 @@ from opentelemetry.instrumentation.aio_pika.publish_decorator import (
 from opentelemetry.instrumentation.aio_pika.version import __version__
 from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
 from opentelemetry.instrumentation.utils import unwrap
+from opentelemetry.metrics import Counter, Histogram, get_meter
+from opentelemetry.semconv._incubating.metrics.messaging_metrics import (
+    create_messaging_client_consumed_messages,
+    create_messaging_client_operation_duration,
+    create_messaging_client_sent_messages,
+    create_messaging_process_duration,
+)
 from opentelemetry.trace import Tracer
 
 _INSTRUMENTATION_MODULE_NAME = "opentelemetry.instrumentation.aio_pika"
@@ -32,14 +32,18 @@ _INSTRUMENTATION_MODULE_NAME = "opentelemetry.instrumentation.aio_pika"
 
 class AioPikaInstrumentor(BaseInstrumentor):
     @staticmethod
-    def _instrument_queue(tracer: Tracer, process_duration: Histogram | None = None, consumed_messages: Counter | None = None):
+    def _instrument_queue(
+        tracer: Tracer, process_duration: Histogram | None = None, consumed_messages: Counter | None = None
+    ):
         async def wrapper(wrapped, instance, args, kwargs):
             async def consume(
                 callback: Callable[[AbstractIncomingMessage], Any],
                 *fargs,
                 **fkwargs,
             ):
-                decorated_callback = CallbackDecorator(tracer, instance, process_duration, consumed_messages).decorate(callback)
+                decorated_callback = CallbackDecorator(tracer, instance, process_duration, consumed_messages).decorate(
+                    callback
+                )
                 return await wrapped(decorated_callback, *fargs, **fkwargs)
 
             return await consume(*args, **kwargs)
@@ -47,7 +51,9 @@ class AioPikaInstrumentor(BaseInstrumentor):
         wrapt.wrap_function_wrapper(Queue, "consume", wrapper)
 
     @staticmethod
-    def _instrument_exchange(tracer: Tracer, operation_duration: Histogram | None = None, sent_messages: Counter | None = None):
+    def _instrument_exchange(
+        tracer: Tracer, operation_duration: Histogram | None = None, sent_messages: Counter | None = None
+    ):
         async def wrapper(wrapped, instance, args, kwargs):
             decorated_publish = PublishDecorator(tracer, instance, operation_duration, sent_messages).decorate(wrapped)
             return await decorated_publish(*args, **kwargs)
@@ -64,26 +70,10 @@ class AioPikaInstrumentor(BaseInstrumentor):
         )
         meter_provider = kwargs.get("meter_provider")
         meter = get_meter(__name__, __version__, meter_provider=meter_provider)
-        operation_duration = meter.create_histogram(
-            name=MESSAGING_CLIENT_OPERATION_DURATION,
-            unit="s",
-            description="Duration of messaging operation initiated by a client or consumer library.",
-        )
-        sent_messages = meter.create_counter(
-            name=MESSAGING_CLIENT_SENT_MESSAGES,
-            unit="{message}",
-            description="Number of messages producer attempted to send to the broker.",
-        )
-        process_duration = meter.create_histogram(
-            name=MESSAGING_PROCESS_DURATION,
-            unit="s",
-            description="Duration of processing operation.",
-        )
-        consumed_messages = meter.create_counter(
-            name=MESSAGING_CLIENT_CONSUMED_MESSAGES,
-            unit="{message}",
-            description="Number of messages that were delivered to the application.",
-        )
+        operation_duration = create_messaging_client_operation_duration(meter)
+        sent_messages = create_messaging_client_sent_messages(meter)
+        process_duration = create_messaging_process_duration(meter)
+        consumed_messages = create_messaging_client_consumed_messages(meter)
         self._instrument_queue(tracer, process_duration, consumed_messages)
         self._instrument_exchange(tracer, operation_duration, sent_messages)
 

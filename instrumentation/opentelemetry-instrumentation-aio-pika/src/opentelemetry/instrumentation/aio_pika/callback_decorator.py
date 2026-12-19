@@ -1,13 +1,7 @@
-from timeit import default_timer
-from opentelemetry.metrics import Counter, Histogram
-from opentelemetry.semconv._incubating.attributes.messaging_attributes import (
-    MESSAGING_DESTINATION_NAME,
-    MESSAGING_OPERATION_TYPE,
-    MESSAGING_SYSTEM,
-)
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 from collections.abc import Callable
+from timeit import default_timer
 from typing import Any
 
 from aio_pika import Queue
@@ -16,12 +10,24 @@ from aio_pika.abc import AbstractIncomingMessage
 from opentelemetry import context, propagate, trace
 from opentelemetry.instrumentation.aio_pika.span_builder import SpanBuilder
 from opentelemetry.instrumentation.utils import is_instrumentation_enabled
+from opentelemetry.metrics import Counter, Histogram
+from opentelemetry.semconv._incubating.attributes.messaging_attributes import (
+    MESSAGING_DESTINATION_NAME,
+    MESSAGING_OPERATION_TYPE,
+    MESSAGING_SYSTEM,
+)
 from opentelemetry.semconv.trace import MessagingOperationValues
 from opentelemetry.trace import Span, Tracer
 
 
 class CallbackDecorator:
-    def __init__(self, tracer: Tracer, queue: Queue, process_duration: Histogram | None = None, consumed_messages: Counter | None = None):
+    def __init__(
+        self,
+        tracer: Tracer,
+        queue: Queue,
+        process_duration: Histogram | None = None,
+        consumed_messages: Counter | None = None,
+    ):
         self._tracer = tracer
         self._queue = queue
         self._process_duration = process_duration

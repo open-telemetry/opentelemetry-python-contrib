@@ -1,13 +1,7 @@
-from timeit import default_timer
-from opentelemetry.metrics import Counter, Histogram
-from opentelemetry.semconv._incubating.attributes.messaging_attributes import (
-    MESSAGING_DESTINATION_NAME,
-    MESSAGING_OPERATION_TYPE,
-    MESSAGING_SYSTEM,
-)
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 from collections.abc import Callable
+from timeit import default_timer
 
 import aiormq
 from aio_pika import Exchange
@@ -15,11 +9,23 @@ from aio_pika.abc import AbstractMessage
 
 from opentelemetry import propagate, trace
 from opentelemetry.instrumentation.aio_pika.span_builder import SpanBuilder
+from opentelemetry.metrics import Counter, Histogram
+from opentelemetry.semconv._incubating.attributes.messaging_attributes import (
+    MESSAGING_DESTINATION_NAME,
+    MESSAGING_OPERATION_TYPE,
+    MESSAGING_SYSTEM,
+)
 from opentelemetry.trace import Span, Tracer
 
 
 class PublishDecorator:
-    def __init__(self, tracer: Tracer, exchange: Exchange, operation_duration: Histogram | None = None, sent_messages: Counter | None = None):
+    def __init__(
+        self,
+        tracer: Tracer,
+        exchange: Exchange,
+        operation_duration: Histogram | None = None,
+        sent_messages: Counter | None = None,
+    ):
         self._tracer = tracer
         self._exchange = exchange
         self._operation_duration = operation_duration
