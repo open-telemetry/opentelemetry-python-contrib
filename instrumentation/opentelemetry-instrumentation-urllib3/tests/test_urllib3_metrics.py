@@ -7,16 +7,19 @@ from unittest import mock
 
 import urllib3
 import urllib3.exceptions
-from mocket import Mocketizer
+from mocket import MocketEntry, Mocketizer
 from mocket.mocks.mockhttp import Entry
 from urllib3 import encode_multipart_formdata
 
+from opentelemetry.instrumentation import urllib3 as urllib3_instrumentation
 from opentelemetry.instrumentation._semconv import (
     HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
     OTEL_SEMCONV_STABILITY_OPT_IN,
     _OpenTelemetrySemanticConventionStability,
 )
 from opentelemetry.instrumentation.urllib3 import URLLib3Instrumentor
+from opentelemetry.semconv._incubating.metrics.http_metrics import HTTP_CLIENT_RESPONSE_BODY_SIZE
+from opentelemetry.semconv.metrics import MetricInstruments
 from opentelemetry.test.httptest import HttpTestBase
 from opentelemetry.test.test_base import TestBase
 
@@ -60,6 +63,68 @@ class TestURLLib3InstrumentorMetric(HttpTestBase, TestBase):
         URLLib3Instrumentor().uninstrument()
 
         self.mocketizer.exit()
+
+    def test_repeated_identical_content_length_both_semconv(self) -> None:
+        url = "http://mock/repeated-length"
+        Entry.single_register(Entry.GET, url, body="Hello", headers={"Content-Length": "5, 5"})
+
+        response = self.pool.request("GET", url)
+
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.data, b"Hello")
+        self.assertEqual(response.headers["Content-Length"], "5, 5")
+        metrics = {metric.name: metric for metric in self.get_sorted_metrics(SCOPE)}
+        for name in (MetricInstruments.HTTP_CLIENT_RESPONSE_SIZE, HTTP_CLIENT_RESPONSE_BODY_SIZE):
+            (point,) = metrics[name].data.data_points
+            self.assertEqual(point.count, 1)
+            self.assertEqual(point.sum, 5)
+
+    def test_repeated_zero_content_length_with_whitespace(self) -> None:
+        url = "http://mock/zero-length"
+        Entry.single_register(Entry.GET, url, headers={"Content-Length": "0 ,\t0,0"})
+
+        self.pool.request("GET", url)
+
+        _, _, response_size = self.get_sorted_metrics(SCOPE)
+        self.assertEqual(response_size.name, MetricInstruments.HTTP_CLIENT_RESPONSE_SIZE)
+        self.assertEqual(response_size.data.data_points[0].sum, 0)
+
+    def test_missing_content_length(self) -> None:
+        url = "http://mock/missing-length"
+        # Mocket's HTTP response builder adds Content-Length automatically.
+        Entry.register(Entry.GET, url, MocketEntry.Response(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nHello"))
+
+        response = self.pool.request("GET", url)
+
+        self.assertNotIn("Content-Length", response.headers)
+        _, _, response_size = self.get_sorted_metrics(SCOPE)
+        self.assertEqual(response_size.name, MetricInstruments.HTTP_CLIENT_RESPONSE_SIZE)
+        self.assertEqual(response_size.data.data_points[0].sum, 0)
+
+    def test_malformed_content_length_both_semconv(self) -> None:
+        url = "http://mock/malformed-length"
+        Entry.single_register(Entry.GET, url, body="Hello", headers={"Content-Length": "5, invalid"})
+
+        response = self.pool.request("GET", url)
+
+        self.assertEqual(response.data, b"Hello")
+        metrics = self.get_sorted_metrics(SCOPE)
+        self.assertEqual(len(metrics), 4)
+        names = {metric.name for metric in metrics}
+        self.assertNotIn(MetricInstruments.HTTP_CLIENT_RESPONSE_SIZE, names)
+        self.assertNotIn(HTTP_CLIENT_RESPONSE_BODY_SIZE, names)
+
+    def test_nonstandard_content_length(self) -> None:
+        for value in ("+5", "1_0", "\u0665", "-0", "5, +5", "5,\u00a05"):
+            with self.subTest(content_length=value):
+                self.assertIsNone(urllib3_instrumentation._get_response_size(value))
+
+    def test_conflicting_content_length(self) -> None:
+        url = "http://mock/conflicting-length"
+        Entry.single_register(Entry.GET, url, body="Hello", headers={"Content-Length": "5, 6"})
+
+        with self.assertRaises(urllib3.exceptions.InvalidHeader):
+            self.pool.request("GET", url)
 
     def test_basic_metrics(self):
         start_time = default_timer()
