@@ -496,7 +496,7 @@ def _instrument(
                 response_hook(span, instance, response)
 
             request_size = _get_body_size(body)
-            response_size = int(response.headers.get("Content-Length", 0))
+            response_size = _parse_content_length(response.headers.get("Content-Length"))
 
             _set_metric_attributes(
                 metric_attributes,
@@ -568,6 +568,29 @@ def _get_body_size(body: object) -> int | None:
     if isinstance(body, io.BytesIO):
         return body.getbuffer().nbytes
     return None
+
+
+def _parse_content_length(content_length: str | None) -> int:
+    """Parse Content-Length header value like urllib3 does.
+
+    Handles repeated identical values (e.g., "5, 5") by taking the first value.
+    Returns 0 if the header is missing, invalid, contains mismatched values,
+    or the value is negative.
+    """
+    if content_length is None:
+        return 0
+    try:
+        # RFC 7230 section 3.3.2: multiple content lengths can be sent
+        # (e.g., Content-Length: 42, 42). All values must be identical.
+        lengths = {int(val.strip()) for val in content_length.split(",")}
+        if len(lengths) > 1:
+            return 0
+        length = lengths.pop()
+        if length < 0:
+            return 0
+        return length
+    except (ValueError, AttributeError):
+        return 0
 
 
 def _should_append_port(scheme: str, port: int | None) -> bool:
