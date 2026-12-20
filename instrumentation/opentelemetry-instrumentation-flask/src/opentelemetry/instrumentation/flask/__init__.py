@@ -252,6 +252,7 @@ API
 
 import weakref
 from collections.abc import Collection
+from contextlib import nullcontext
 from logging import getLogger
 from time import time_ns
 from timeit import default_timer
@@ -344,12 +345,25 @@ class _StreamingResponse:
     def __iter__(self):
         return self
 
+    def _span_context(self):
+        # stream_with_context keeps the Flask request context (and this span)
+        # attached until iteration completes. Re-entering trace.use_span would
+        # snapshot that pre-teardown context and restore it after teardown
+        # detaches the span, leaking the span into subsequent requests.
+        if trace.get_current_span() is self._span:
+            return nullcontext()
+        return trace.use_span(
+            self._span,
+            record_exception=False,
+            set_status_on_exception=False,
+        )
+
     def __next__(self):
         if self._closed:
             raise StopIteration
         try:
             # StopIteration is not a streaming error.
-            with trace.use_span(self._span, record_exception=False, set_status_on_exception=False):
+            with self._span_context():
                 if self._iterator is None:
                     self._iterator = iter(self._result)
                 return next(self._iterator)
@@ -367,7 +381,7 @@ class _StreamingResponse:
         try:
             close = getattr(self._result, "close", None)
             if close is not None:
-                with trace.use_span(self._span, record_exception=False, set_status_on_exception=False):
+                with self._span_context():
                     close()
         except Exception:  # pylint: disable=broad-except
             _logger.debug("Streaming response close failed", exc_info=True)
