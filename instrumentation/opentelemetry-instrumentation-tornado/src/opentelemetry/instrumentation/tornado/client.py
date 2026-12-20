@@ -3,6 +3,7 @@
 
 import functools
 from time import time_ns
+from urllib.parse import urlsplit
 
 from tornado.httpclient import HTTPError, HTTPRequest
 
@@ -79,26 +80,23 @@ def fetch_async(  # pylint: disable=too-many-locals
     span_name = sanitize_method(request.method)
     if span_name == "_OTHER":
         span_name = "HTTP"
+
+    attributes = {}
+    _set_http_url(attributes, redact_url(request.url), sem_conv_opt_in_mode)
+    _set_http_method(
+        attributes,
+        request.method,
+        sanitize_method(request.method),
+        sem_conv_opt_in_mode,
+    )
     span = tracer.start_span(
         span_name,
         kind=trace.SpanKind.CLIENT,
+        attributes=attributes,
         start_time=start_time,
     )
     if request_hook:
         request_hook(span, request)
-
-    if span.is_recording():
-        attributes = {}
-        _set_http_url(attributes, redact_url(request.url), sem_conv_opt_in_mode)
-        _set_http_method(
-            attributes,
-            request.method,
-            sanitize_method(request.method),
-            sem_conv_opt_in_mode,
-        )
-
-        for key, value in attributes.items():
-            span.set_attribute(key, value)
 
     with trace.use_span(span):
         inject(request.headers)
@@ -205,17 +203,20 @@ def _create_metric_attributes_new(response):
         HTTP_REQUEST_METHOD: sanitize_method(response.request.method),
     }
 
-    # Add server address and port if available
-    if hasattr(response.request, "host") and response.request.host:
-        host = response.request.host
-        if ":" in host:
-            server_address, port_str = host.rsplit(":", 1)
-            metric_attributes[SERVER_ADDRESS] = server_address
-            try:
-                metric_attributes[SERVER_PORT] = int(port_str)
-            except ValueError:
-                pass
-        else:
-            metric_attributes[SERVER_ADDRESS] = host
+    try:
+        parsed_url = urlsplit(response.request.url)
+    except ValueError:
+        return metric_attributes
+    if parsed_url.hostname:
+        metric_attributes[SERVER_ADDRESS] = parsed_url.hostname
+
+    try:
+        port = parsed_url.port
+    except ValueError:
+        return metric_attributes
+    if port is None:
+        port = {"http": 80, "https": 443}.get(parsed_url.scheme)
+    if port is not None:
+        metric_attributes[SERVER_PORT] = port
 
     return metric_attributes
