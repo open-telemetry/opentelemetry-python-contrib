@@ -132,6 +132,8 @@ For example,
 
 will extract ``content-type`` and ``custom_request_header`` from the request headers and add them as span attributes.
 
+Captured request headers are sanitized and included when SERVER spans are created, so they can be used by samplers.
+
 Request header names in WSGI are case-insensitive and ``-`` characters are replaced by ``_``. So, giving the header
 name as ``CUStom_Header`` in the environment variable will capture the header named ``custom-header``.
 
@@ -205,11 +207,32 @@ will replace the value of headers such as ``session-id`` and ``set-cookie`` with
 Note:
     The environment variable names used to capture HTTP headers are still experimental, and thus are subject to change.
 
+Capture HTTP request body
+*************************
+To capture the HTTP request body in the ``http.request.body.content`` span attribute, pass
+``capture_request_body=True``. ``captured_request_body_size`` sets the maximum number of bytes of the body to
+capture and must be positive. Default is ``1024``.
+
+.. code-block:: python
+
+    from opentelemetry.instrumentation.wsgi import OpenTelemetryMiddleware
+
+    OpenTelemetryMiddleware(app, capture_request_body=True, captured_request_body_size=4096)
+
+Only the bytes the application reads from ``wsgi.input`` are captured, and only on SERVER spans. The body is
+recorded as a string for textual content types, else as bytes. Bodies with a ``Content-Encoding`` are not captured.
+
+Note:
+    The request body may contain sensitive data. This feature and the attribute are experimental, and thus are
+    subject to change.
+
 Sanitizing methods
 ******************
 In order to prevent unbound cardinality for HTTP methods by default nonstandard ones are labeled as ``NONSTANDARD``.
 To record all of the names set the environment variable  ``OTEL_PYTHON_INSTRUMENTATION_HTTP_CAPTURE_ALL_METHODS``
 to a value that evaluates to true, e.g. ``1``.
+
+.. include:: /_includes/http-semconv.rst
 
 API
 ---
@@ -256,6 +279,7 @@ from opentelemetry.metrics import MeterProvider, get_meter
 from opentelemetry.propagators.textmap import Getter
 from opentelemetry.semconv._incubating.attributes.http_attributes import (
     HTTP_HOST,
+    HTTP_REQUEST_BODY_CONTENT,
     HTTP_SERVER_NAME,
     HTTP_URL,
 )
@@ -279,8 +303,14 @@ from opentelemetry.util.http import (
     normalise_request_header_name,
     normalise_response_header_name,
     normalize_user_agent,
+    redact_query_string,
     redact_url,
     sanitize_method,
+)
+from opentelemetry.util.http._body_capture import (
+    BodyBuffer,
+    CapturingStream,
+    create_body_buffer,
 )
 
 if TYPE_CHECKING:
@@ -325,13 +355,31 @@ class WSGIGetter(Getter[dict[str, Any]]):
 wsgi_getter = WSGIGetter()
 
 
+def _redact_target(target: str) -> str:
+    """Redact sensitive query parameter values in a raw request target.
+
+    The target comes straight from the request line and may not be a valid
+    URL, so it is never parsed as one; only the part after its first "?" is
+    rewritten.
+    """
+    prefix, sep, query = target.partition("?")
+    if not sep:
+        return target
+    return f"{prefix}?{redact_query_string(query)}"
+
+
 # pylint: disable=too-many-branches
 def collect_request_attributes(
     environ: WSGIEnvironment,
     sem_conv_opt_in_mode: _StabilityMode = _StabilityMode.DEFAULT,
+    *,
+    capture_custom_headers: bool = False,
 ):
     """Collects HTTP request attributes from the PEP3333-conforming
     WSGI environ and returns a dictionary to be used as span creation attributes.
+
+    Set capture_custom_headers to include configured, sanitized request headers
+    when creating a SERVER span. Existing callers omit these headers by default.
     """
     result: dict[str, str | None] = {}
     _set_http_method(
@@ -369,8 +417,14 @@ def collect_request_attributes(
     if target is None:  # Note: `"" or None is None`
         target = environ.get("REQUEST_URI")
     if target:
+        # Redact sensitive query parameter values so they do not leak through
+        # `http.target`/`url.query`. `QUERY_STRING` is redacted separately
+        # since a server need not supply both.
+        target = _redact_target(target)
         path = environ.get("PATH_INFO")
         query = environ.get("QUERY_STRING")
+        if query:
+            query = redact_query_string(query)
         _set_http_target(result, target, path, query, sem_conv_opt_in_mode)
     else:
         # old semconv v1.20.0
@@ -397,6 +451,9 @@ def collect_request_attributes(
     if flavor:
         _set_http_flavor_version(result, flavor, sem_conv_opt_in_mode)
 
+    if capture_custom_headers:
+        result.update(collect_custom_request_headers_attributes(environ))
+
     return result
 
 
@@ -419,12 +476,16 @@ def _apply_user_agent_attributes(
         result[USER_AGENT_SYNTHETIC_TYPE] = synthetic_type
 
 
-def collect_custom_request_headers_attributes(environ: WSGIEnvironment):
+def collect_custom_request_headers_attributes(environ: WSGIEnvironment) -> dict[str, list[str]]:
     """Returns custom HTTP request headers which are configured by the user
     from the PEP3333-conforming WSGI environ to be used as span creation attributes as described
     in the semantic conventions https://github.com/open-telemetry/semantic-conventions/blob/main/docs/http/http-spans.md#http-server-span.
     See also https://peps.python.org/pep-3333/
     """
+
+    captured_headers = get_custom_headers(OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SERVER_REQUEST)
+    if not captured_headers:
+        return {}
 
     sanitize = SanitizeValue(get_custom_headers(OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS))
     headers = {
@@ -435,7 +496,7 @@ def collect_custom_request_headers_attributes(environ: WSGIEnvironment):
 
     return sanitize.sanitize_header_values(
         headers,
-        get_custom_headers(OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SERVER_REQUEST),
+        captured_headers,
         normalise_request_header_name,
     )
 
@@ -559,6 +620,10 @@ class OpenTelemetryMiddleware:
                          globally configured one is used.
         meter_provider: Optional meter provider to use. If omitted the current
                          globally configured one is used.
+        capture_request_body: Whether to capture the request body as a span
+                              attribute.
+        captured_request_body_size: Maximum number of bytes of the request body
+                                    to capture. Must be positive.
     """
 
     def __init__(
@@ -568,7 +633,11 @@ class OpenTelemetryMiddleware:
         response_hook: ResponseHook | None = None,
         tracer_provider: TracerProvider | None = None,
         meter_provider: MeterProvider | None = None,
+        capture_request_body: bool = False,
+        captured_request_body_size: int = 1024,
     ):
+        if captured_request_body_size <= 0:
+            raise ValueError(f"captured_request_body_size must be positive, got {captured_request_body_size}")
         # initialize semantic conventions opt-in if needed
         _OpenTelemetrySemanticConventionStability._initialize()
         sem_conv_opt_in_mode = _OpenTelemetrySemanticConventionStability._get_opentelemetry_stability_opt_in_mode(
@@ -612,6 +681,23 @@ class OpenTelemetryMiddleware:
         self.request_hook = request_hook
         self.response_hook = response_hook
         self._sem_conv_opt_in_mode = sem_conv_opt_in_mode
+        self._capture_request_body = capture_request_body
+        self._captured_request_body_size = captured_request_body_size
+
+    def _wrap_request_body(self, span: trace.Span, environ: WSGIEnvironment) -> BodyBuffer | None:
+        if not (self._capture_request_body and span.is_recording() and span.kind == trace.SpanKind.SERVER):
+            return None
+        stream = environ.get("wsgi.input")
+        if stream is None:
+            return None
+        body_buffer = create_body_buffer(
+            self._captured_request_body_size,
+            environ.get("CONTENT_TYPE"),
+            environ.get("HTTP_CONTENT_ENCODING"),
+        )
+        if body_buffer is not None:
+            environ["wsgi.input"] = CapturingStream(stream, body_buffer)
+        return body_buffer
 
     @staticmethod
     def _create_start_response(
@@ -654,7 +740,13 @@ class OpenTelemetryMiddleware:
             environ: A WSGI environment.
             start_response: The WSGI start_response callable.
         """
-        req_attrs = collect_request_attributes(environ, self._sem_conv_opt_in_mode)
+        req_attrs = collect_request_attributes(
+            environ,
+            self._sem_conv_opt_in_mode,
+            # Custom headers are only recorded on SERVER spans, which are
+            # created when there is no current span.
+            capture_custom_headers=trace.get_current_span() is trace.INVALID_SPAN,
+        )
         active_requests_count_attrs = _parse_active_request_count_attrs(
             req_attrs,
             self._sem_conv_opt_in_mode,
@@ -668,10 +760,7 @@ class OpenTelemetryMiddleware:
             context_getter=wsgi_getter,
             attributes=req_attrs,
         )
-        if span.is_recording() and span.kind == trace.SpanKind.SERVER:
-            custom_attributes = collect_custom_request_headers_attributes(environ)
-            if len(custom_attributes) > 0:
-                span.set_attributes(custom_attributes)
+        body_buffer = self._wrap_request_body(span, environ)
 
         if self.request_hook:
             self.request_hook(span, environ)
@@ -692,13 +781,14 @@ class OpenTelemetryMiddleware:
                     self._sem_conv_opt_in_mode,
                 )
                 iterable = self.wsgi(environ, start_response)
-                return _end_span_after_iterating(iterable, span, token)
+                return _end_span_after_iterating(iterable, span, token, body_buffer)
         except Exception as ex:
             if _report_new(self._sem_conv_opt_in_mode):
                 req_attrs[ERROR_TYPE] = type(ex).__qualname__
                 if span.is_recording():
                     span.set_attribute(ERROR_TYPE, type(ex).__qualname__)
                 span.set_status(Status(StatusCode.ERROR, str(ex)))
+            _set_request_body_attribute(span, body_buffer)
             span.end()
             if token is not None:
                 context.detach(token)
@@ -723,10 +813,23 @@ class OpenTelemetryMiddleware:
             self.active_requests_counter.add(-1, active_requests_count_attrs)
 
 
+def _set_request_body_attribute(span: trace.Span, body_buffer: BodyBuffer | None) -> None:
+    if body_buffer is None:
+        return
+    body = body_buffer.to_attribute_value()
+    if body is not None:
+        span.set_attribute(HTTP_REQUEST_BODY_CONTENT, body)
+
+
 # Put this in a subfunction to not delay the call to the wrapped
 # WSGI application (instrumentation should change the application
 # behavior as little as possible).
-def _end_span_after_iterating(iterable: Iterable[T], span: trace.Span, token: object) -> Iterable[T]:
+def _end_span_after_iterating(
+    iterable: Iterable[T],
+    span: trace.Span,
+    token: object,
+    body_buffer: BodyBuffer | None,
+) -> Iterable[T]:
     try:
         with trace.use_span(span):
             yield from iterable
@@ -734,6 +837,7 @@ def _end_span_after_iterating(iterable: Iterable[T], span: trace.Span, token: ob
         close = getattr(iterable, "close", None)
         if close:
             close()
+        _set_request_body_attribute(span, body_buffer)
         span.end()
         if token is not None:
             context.detach(token)

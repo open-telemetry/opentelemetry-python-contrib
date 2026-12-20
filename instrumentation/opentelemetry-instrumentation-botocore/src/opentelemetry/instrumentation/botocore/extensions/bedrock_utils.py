@@ -17,11 +17,11 @@ try:
 except ImportError:
     from wrapt import ObjectProxy as BaseObjectProxy
 
-from opentelemetry._logs import LogRecord
 from opentelemetry.context import get_current
 from opentelemetry.instrumentation.botocore.environment_variables import (
     OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT,
 )
+from opentelemetry.logs import LogRecord
 from opentelemetry.semconv._incubating.attributes.gen_ai_attributes import (
     GEN_AI_SYSTEM,
     GenAiSystemValues,
@@ -127,6 +127,12 @@ class ConverseStreamWrapper(BaseObjectProxy):
 
                 if output_tokens := usage.get("outputTokens"):
                     self._response["usage"]["outputTokens"] = output_tokens
+
+                if cache_read := usage.get("cacheReadInputTokens"):
+                    self._response["usage"]["cacheReadInputTokens"] = cache_read
+
+                if cache_write := usage.get("cacheWriteInputTokens"):
+                    self._response["usage"]["cacheWriteInputTokens"] = cache_write
             self._complete_stream(self._response)
 
             return

@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-structlog`: use stable logs API, requiring 1.46.0 as `opentelemetry-api` baseline

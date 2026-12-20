@@ -84,7 +84,7 @@ You can run `tox` with the following arguments:
 * `tox` to run all existing tox commands, including unit tests for all packages
   under multiple Python versions
 * `tox -e docs` to regenerate all docs
-* `tox -e py314-test-instrumentation-aiopg` to e.g. run the aiopg instrumentation unit tests under a specific
+* `tox -f py315-test-instrumentation-aiopg` to e.g. run the aiopg instrumentation unit tests under a specific
   Python version
 * `tox -e spellcheck` to run a spellcheck on all the code
 * `tox -e lint-some-package` to run lint checks on `some-package`
@@ -260,7 +260,7 @@ This project uses [towncrier](https://towncrier.readthedocs.io/) to manage chang
 **Where to add fragments:**
 
 - **Coordinated packages** (most instrumentations, exporters, propagators): add to the root `.changelog/` directory
-- **Independently released packages** (`opentelemetry-opamp-client`, `opentelemetry-propagator-aws-xray`, `opentelemetry-resource-detector-azure`, `opentelemetry-resourcedetector-gcp`, `opentelemetry-sdk-extension-aws`): add to `<package>/.changelog/`
+- **Independently released packages** (`opentelemetry-opamp-client`, `opentelemetry-propagator-aws-xray`, `opentelemetry-resource-detector-azure`, `opentelemetry-resourcedetector-gcp`, `opentelemetry-sdk-extension-aws`, `opentelemetry-instrumentation-valkey-py`): add to `<package>/.changelog/`
 
 **Creating a changelog fragment:**
 
@@ -325,11 +325,11 @@ Some tests can be slow due to pre-steps that do dependencies installs. To help w
 
 1. First time run (e.g., opentelemetry-instrumentation-aiopg)
 ```console
-tox -e py314-test-instrumentation-aiopg
+tox -e py315-test-instrumentation-aiopg-wrapt2
 ```
 2. Run tests again without pre-steps:
 ```console
-.tox/py314-test-instrumentation-aiopg/bin/pytest instrumentation/opentelemetry-instrumentation-aiopg
+.tox/py315-test-instrumentation-aiopg-wrapt2/bin/pytest instrumentation/opentelemetry-instrumentation-aiopg
 ```
 
 ### Testing against a different Core repo branch/commit
@@ -340,7 +340,7 @@ Some of the tox targets install packages from the [OpenTelemetry Python Core Rep
 CORE_REPO_SHA=c49ad57bfe35cfc69bfa863d74058ca9bec55fc3 tox
 ```
 
-The continuous integration overrides that environment variable with as per the configuration [here](https://github.com/open-telemetry/opentelemetry-python-contrib/blob/main/.github/workflows/test.yml#L17).
+The continuous integration overrides that environment variable with as per the configuration [here](https://github.com/open-telemetry/opentelemetry-python-contrib/blob/main/.github/workflows/generate_workflows_lib/src/generate_workflows_lib/test.yml.j2#L17).
 
 ## Style Guide
 
