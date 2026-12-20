@@ -185,6 +185,8 @@ will replace the value of headers such as ``session-id`` and ``set-cookie`` with
 Note:
     Environment variable names to capture http headers are still experimental, and thus are subject to change.
 
+.. include:: /_includes/http-semconv.rst
+
 API
 ---
 """
@@ -291,6 +293,7 @@ _HANDLER_CONTEXT_KEY = "_otel_trace_context_key"
 _OTEL_PATCHED_KEY = "_otel_patched_key"
 
 _START_TIME = "start_time"
+_METRICS_RECORDED = "metrics_recorded"
 
 _excluded_urls = get_excluded_urls("TORNADO")
 _traced_request_attrs = get_traced_request_attrs("TORNADO")
@@ -567,7 +570,11 @@ def patch_handler_class(
 
 
 def unpatch_handler_class(cls):
-    if not getattr(cls, _OTEL_PATCHED_KEY, False):
+    # Look at the class' own __dict__ instead of using getattr, which would
+    # also find the marker on a base class. A subclass of a patched class
+    # inherits the marker but owns neither it nor the wrapped methods, so
+    # there is nothing to undo on it.
+    if _OTEL_PATCHED_KEY not in cls.__dict__:
         return
 
     unwrap(cls, "prepare")
@@ -658,7 +665,8 @@ def _log_exception(
     if len(args) == 3:
         error = args[1]
 
-    _record_on_finish_metrics(server_histograms, handler, error, sem_conv_opt_in_mode)
+    if handler._headers_written or isinstance(handler, tornado.websocket.WebSocketHandler):
+        _record_on_finish_metrics(server_histograms, handler, error, sem_conv_opt_in_mode)
 
     _finish_span(tracer, handler, error, sem_conv_opt_in_mode)
     return func(*args, **kwargs)
@@ -772,6 +780,10 @@ def _get_full_handler_name(handler):
 
 def _start_span(tracer, handler, sem_conv_opt_in_mode) -> _TraceContext:
     attributes = _get_attributes_from_request(handler.request, sem_conv_opt_in_mode)
+    # Captured request headers are only added to SERVER spans, which
+    # _start_internal_or_server_span creates when there is no current span.
+    if trace.get_current_span() is trace.INVALID_SPAN:
+        attributes.update(_collect_custom_request_headers_attributes(handler.request.headers))
     span, token = _start_internal_or_server_span(
         tracer=tracer,
         span_name=_get_default_span_name(handler),
@@ -783,10 +795,6 @@ def _start_span(tracer, handler, sem_conv_opt_in_mode) -> _TraceContext:
 
     if span.is_recording():
         span.set_attribute("tornado.handler", _get_full_handler_name(handler))
-        if span.kind == trace.SpanKind.SERVER:
-            custom_attributes = _collect_custom_request_headers_attributes(handler.request.headers)
-            if len(custom_attributes) > 0:
-                span.set_attributes(custom_attributes)
 
     activation = trace.use_span(span, end_on_exit=True)
     activation.__enter__()  # pylint: disable=unnecessary-dunder-call
@@ -873,9 +881,15 @@ def _record_prepare_metrics(server_histograms, handler, sem_conv_opt_in_mode):
 
 
 def _record_on_finish_metrics(server_histograms, handler, error, sem_conv_opt_in_mode):
-    otel_handler_state = getattr(handler, _HANDLER_STATE_KEY, None) or {}
-    if otel_handler_state.get("exclude_request"):
+    otel_handler_state = getattr(handler, _HANDLER_STATE_KEY, None)
+    if otel_handler_state is None:
+        otel_handler_state = {}
+        setattr(handler, _HANDLER_STATE_KEY, otel_handler_state)
+    # Tornado calls both log_exception and on_finish for a failed request,
+    # record metrics only from whichever runs first.
+    if otel_handler_state.get("exclude_request") or otel_handler_state.get(_METRICS_RECORDED):
         return
+    otel_handler_state[_METRICS_RECORDED] = True
     start_time = otel_handler_state.get(_START_TIME, None) or default_timer()
     elapsed_time_s = default_timer() - start_time
     elapsed_time_ms = round(elapsed_time_s * 1000)
@@ -883,13 +897,14 @@ def _record_on_finish_metrics(server_histograms, handler, error, sem_conv_opt_in
     response_size = int(handler._headers.get("Content-Length", 0))
     status_code = handler.get_status()
 
-    if isinstance(error, tornado.web.HTTPError):
-        status_code = error.status_code
+    if error is not None and not handler._headers_written:
+        # send_error runs after log_exception returns
+        status_code = error.status_code if isinstance(error, tornado.web.HTTPError) else 500
 
     # Record old semconv metrics
     if _report_old(sem_conv_opt_in_mode):
         metric_attributes_old = _create_metric_attributes_old(handler)
-        if isinstance(error, tornado.web.HTTPError):
+        if error is not None:
             metric_attributes_old[HTTP_STATUS_CODE] = status_code
 
         server_histograms["old_response_size"].record(response_size, attributes=metric_attributes_old)
@@ -908,7 +923,7 @@ def _record_on_finish_metrics(server_histograms, handler, error, sem_conv_opt_in
     # Record new semconv metrics
     if _report_new(sem_conv_opt_in_mode):
         metric_attributes_new = _create_metric_attributes_new(handler)
-        if isinstance(error, tornado.web.HTTPError):
+        if error is not None:
             metric_attributes_new[HTTP_RESPONSE_STATUS_CODE] = status_code
 
         server_histograms["new_response_size"].record(response_size, attributes=metric_attributes_new)
