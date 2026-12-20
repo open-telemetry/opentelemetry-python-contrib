@@ -662,6 +662,38 @@ class TestAsgiApplication(AsyncAsgiTestBase):
                 for excluded_span in excluded_spans:
                     self.assertNotEqual(span.name, excluded_span)
 
+    async def test_exclude_internal_spans_from_env(self):
+        cases = [
+            ("receive,send", {"GET /"}),
+            (" send ", {"GET /", "GET / http receive"}),
+            ("receive", {"GET /", "GET / http send"}),
+            ("", {"GET /", "GET / http receive", "GET / http send"}),
+        ]
+        for env_value, expected_span_names in cases:
+            with self.subTest(env_value=env_value):
+                with mock.patch.dict(
+                    "os.environ",
+                    {otel_asgi.OTEL_PYTHON_ASGI_EXCLUDE_SPANS: env_value},
+                ):
+                    app = otel_asgi.OpenTelemetryMiddleware(simple_asgi)
+                self.seed_app(app)
+                await self.send_default_request()
+                await self.get_all_output()
+                span_names = {span.name for span in self.get_finished_spans()}
+                self.assertEqual(span_names, expected_span_names)
+
+    async def test_exclude_spans_argument_overrides_env(self):
+        with mock.patch.dict(
+            "os.environ",
+            {otel_asgi.OTEL_PYTHON_ASGI_EXCLUDE_SPANS: "receive,send"},
+        ):
+            app = otel_asgi.OpenTelemetryMiddleware(simple_asgi, exclude_spans=[])
+        self.seed_app(app)
+        await self.send_default_request()
+        await self.get_all_output()
+        span_names = {span.name for span in self.get_finished_spans()}
+        self.assertEqual(span_names, {"GET /", "GET / http receive", "GET / http send"})
+
     async def test_trailers(self):
         """Test that trailers are emitted as expected and that the server span is ended
         BEFORE the background task is finished."""
@@ -2016,6 +2048,17 @@ class TestAsgiAttributes(unittest.TestCase):
             attrs[HTTP_URL],
             "http://REDACTED:REDACTED@mock/status/200?X-Goog-Signature=REDACTED",
         )
+
+    def test_remove_sensitive_params_from_url_query(self) -> None:
+        self.scope["query_string"] = b"X-Goog-Signature=test-value&foo=b%61r"
+
+        for mode in (_StabilityMode.DEFAULT, _StabilityMode.HTTP, _StabilityMode.HTTP_DUP):
+            with self.subTest(mode=mode):
+                attrs = otel_asgi.collect_request_attributes(self.scope, mode)
+                if mode in (_StabilityMode.HTTP, _StabilityMode.HTTP_DUP):
+                    self.assertEqual(attrs[URL_QUERY], "X-Goog-Signature=REDACTED&foo=b%61r")
+                if mode in (_StabilityMode.DEFAULT, _StabilityMode.HTTP_DUP):
+                    self.assertEqual(attrs[HTTP_URL], "http://127.0.0.1/?X-Goog-Signature=REDACTED&foo=bar")
 
     def test_collect_target_attribute_missing(self):
         self.assertIsNone(otel_asgi._collect_target_attribute(self.scope))
