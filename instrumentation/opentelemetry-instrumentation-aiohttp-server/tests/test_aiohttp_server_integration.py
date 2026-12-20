@@ -281,6 +281,103 @@ async def test_suppressed_legacy_middleware_without_instrumenting(
 
 
 @pytest.mark.asyncio
+async def test_create_aiohttp_middleware_without_instrumenting(
+    test_base: TestBase, aiohttp_client: AiohttpClient
+) -> None:
+    provider, exporter = TestBase.create_tracer_provider()
+    try:
+        app = aiohttp.web.Application(middlewares=[create_aiohttp_middleware(tracer_provider=provider)])
+        app.router.add_get("/test-path", default_handler)
+        client = await aiohttp_client(app)
+
+        response = await client.get("/test-path")
+        assert response.status == HTTPStatus.OK
+
+        spans = exporter.get_finished_spans()
+        assert len(spans) == 1
+        assert spans[0].name == "GET /test-path"
+        assert spans[0].kind == trace.SpanKind.SERVER
+        assert spans[0].attributes[HTTP_METHOD] == "GET"
+        assert spans[0].attributes[HTTP_STATUS_CODE] == HTTPStatus.OK
+
+        metrics = test_base.get_sorted_metrics(SCOPE)
+        assert len(metrics) == 2
+        assert metrics[0].name == MetricInstruments.HTTP_SERVER_ACTIVE_REQUESTS
+        assert metrics[0].data.data_points[0].value == 0
+        assert metrics[1].name == MetricInstruments.HTTP_SERVER_DURATION
+        assert metrics[1].data.data_points[0].count == 1
+    finally:
+        provider.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_create_aiohttp_middleware_default_provider_without_instrumenting(
+    test_base: TestBase, aiohttp_client: AiohttpClient
+) -> None:
+    app = aiohttp.web.Application(middlewares=[create_aiohttp_middleware()])
+    app.router.add_get("/test-path", default_handler)
+    client = await aiohttp_client(app)
+
+    response = await client.get("/test-path")
+    assert response.status == HTTPStatus.OK
+
+    spans = test_base.get_finished_spans()
+    assert len(spans) == 1
+    assert spans[0].name == "GET /test-path"
+
+    metrics = test_base.get_sorted_metrics(SCOPE)
+    assert len(metrics) == 2
+    assert metrics[0].name == MetricInstruments.HTTP_SERVER_ACTIVE_REQUESTS
+    assert metrics[0].data.data_points[0].value == 0
+    assert metrics[1].name == MetricInstruments.HTTP_SERVER_DURATION
+    assert metrics[1].data.data_points[0].count == 1
+
+
+@pytest.mark.asyncio
+async def test_create_aiohttp_middleware_excluded_urls_without_instrumenting(
+    test_base: TestBase, aiohttp_client: AiohttpClient, monkeypatch
+) -> None:
+    monkeypatch.setenv("OTEL_PYTHON_AIOHTTP_SERVER_EXCLUDED_URLS", "/excluded")
+    provider, exporter = TestBase.create_tracer_provider()
+    try:
+        app = aiohttp.web.Application(middlewares=[create_aiohttp_middleware(tracer_provider=provider)])
+        app.router.add_get("/excluded", default_handler)
+        app.router.add_get("/included", default_handler)
+        client = await aiohttp_client(app)
+
+        assert (await client.get("/excluded")).status == HTTPStatus.OK
+        assert len(exporter.get_finished_spans()) == 0
+        assert len(test_base.get_sorted_metrics(SCOPE)) == 0
+
+        assert (await client.get("/included")).status == HTTPStatus.OK
+        assert len(exporter.get_finished_spans()) == 1
+        assert len(test_base.get_sorted_metrics(SCOPE)) == 2
+    finally:
+        provider.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_legacy_middleware_without_instrumenting(test_base: TestBase, aiohttp_client: AiohttpClient) -> None:
+    app = aiohttp.web.Application(middlewares=[middleware])
+    app.router.add_get("/test-path", default_handler)
+    client = await aiohttp_client(app)
+
+    response = await client.get("/test-path")
+    assert response.status == HTTPStatus.OK
+
+    spans = test_base.get_finished_spans()
+    assert len(spans) == 1
+    assert spans[0].name == "GET /test-path"
+
+    metrics = test_base.get_sorted_metrics(SCOPE)
+    assert len(metrics) == 2
+    assert metrics[0].name == MetricInstruments.HTTP_SERVER_ACTIVE_REQUESTS
+    assert metrics[0].data.data_points[0].value == 0
+    assert metrics[1].name == MetricInstruments.HTTP_SERVER_DURATION
+    assert metrics[1].data.data_points[0].count == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "url, expected_method, expected_status_code, expected_route",
     [
