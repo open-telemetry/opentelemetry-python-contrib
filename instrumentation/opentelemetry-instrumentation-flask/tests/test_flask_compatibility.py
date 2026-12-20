@@ -462,5 +462,6 @@ class TestFlaskCompatibility(WsgiTestBase):
             chunk_delay * num_chunks * 0.5,
             "streaming server span ended before the stream was consumed (#3401)",
         )
+        self.assertIs(trace.get_current_span(), trace.INVALID_SPAN)
 
         FlaskInstrumentor().uninstrument_app(app)
