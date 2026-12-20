@@ -5,7 +5,7 @@
 from io import StringIO
 from random import sample
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from opentelemetry.instrumentation import bootstrap
 from opentelemetry.instrumentation.bootstrap_gen import (
@@ -74,18 +74,14 @@ class TestBootstrap(TestCase):
     def test_run_cmd_install(self):
         self.pkg_patcher.start()
         bootstrap.run()
-        self.mock_pip_install.assert_called_once_with(
-            self.installed_libraries
-        )
+        self.mock_pip_install.assert_called_once_with(self.installed_libraries)
         self.mock_pip_check.assert_called_once()
         self.pkg_patcher.stop()
 
     @patch("sys.argv", ["bootstrap", "-a", "install"])
     def test_can_override_available_libraries(self):
         bootstrap.run(libraries=[])
-        self.mock_pip_install.assert_called_once_with(
-            list(default_instrumentations)
-        )
+        self.mock_pip_install.assert_called_once_with(list(default_instrumentations))
         self.mock_pip_check.assert_called_once()
 
     @patch("sys.argv", ["bootstrap", "-a", "install"])
@@ -98,6 +94,44 @@ class TestBootstrap(TestCase):
         expected = [lib["instrumentation"] for lib in libraries]
         self.mock_pip_install.assert_called_once_with(expected)
         self.mock_pip_check.assert_called_once()
+
+    @patch("sys.argv", ["bootstrap", "-a", "install"])
+    def test_run_install_batch_failure_falls_back_per_package(self):
+        self.pkg_patcher.start()
+        # batched install fails, individual installs succeed
+        self.mock_pip_install.side_effect = [
+            RuntimeError("batch failed"),
+            *([None] * len(self.installed_libraries)),
+        ]
+        bootstrap.run()
+        expected_calls = [call(self.installed_libraries)] + [call([lib]) for lib in self.installed_libraries]
+        self.assertEqual(
+            self.mock_pip_install.call_args_list,
+            expected_calls,
+        )
+        self.mock_pip_check.assert_called_once()
+        self.pkg_patcher.stop()
+
+    @patch("sys.argv", ["bootstrap", "-a", "install"])
+    def test_run_install_per_package_failure_raises(self):
+        self.pkg_patcher.start()
+        failed_lib = self.installed_libraries[0]
+
+        def install_side_effect(packages):
+            if packages == self.installed_libraries or packages == [failed_lib]:
+                raise RuntimeError("install failed")
+
+        self.mock_pip_install.side_effect = install_side_effect
+        with self.assertRaises(RuntimeError) as ctx:
+            bootstrap.run()
+        self.assertIn(failed_lib, str(ctx.exception))
+        # every remaining package was still attempted individually
+        self.assertEqual(
+            self.mock_pip_install.call_count,
+            1 + len(self.installed_libraries),
+        )
+        self.mock_pip_check.assert_not_called()
+        self.pkg_patcher.stop()
 
     @patch("sys.argv", ["bootstrap", "-a", "install"])
     def test_run_install_with_nothing_to_install(self):

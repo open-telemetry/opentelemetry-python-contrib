@@ -4,13 +4,7 @@
 import argparse
 import logging
 import sys
-from subprocess import (
-    PIPE,
-    CalledProcessError,
-    Popen,
-    SubprocessError,
-    check_call,
-)
+from subprocess import PIPE, Popen, SubprocessError, check_call
 
 from packaging.requirements import Requirement
 
@@ -53,21 +47,20 @@ def _syscall(func):
 @_syscall
 def _sys_pip_install(packages):
     # explicit upgrade strategy to override potential pip config
-    try:
-        check_call(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "install",
-                "-U",
-                "--upgrade-strategy",
-                "only-if-needed",
-                *packages,
-            ]
-        )
-    except CalledProcessError as error:
-        print(error)
+    # failures propagate (as RuntimeError via _syscall) so callers can
+    # fall back or surface them instead of silently installing nothing
+    check_call(
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "install",
+            "-U",
+            "--upgrade-strategy",
+            "only-if-needed",
+            *packages,
+        ]
+    )
 
 
 def _pip_check(libraries):
@@ -121,7 +114,20 @@ def _run_requirements(default_instrumentations, libraries):
 def _run_install(default_instrumentations, libraries):
     libs = list(_find_installed_libraries(default_instrumentations, libraries))
     if libs:
-        _sys_pip_install(libs)
+        try:
+            _sys_pip_install(libs)
+        except RuntimeError:
+            # Batching is all-or-nothing: one unresolvable requirement
+            # makes pip reject every package. Fall back to installing
+            # packages individually so the rest still install.
+            failed = []
+            for lib in libs:
+                try:
+                    _sys_pip_install([lib])
+                except RuntimeError:
+                    failed.append(lib)
+            if failed:
+                raise RuntimeError(f"Failed to install instrumentations: {', '.join(failed)}")
     _pip_check(libraries)
 
 
