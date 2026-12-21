@@ -685,7 +685,9 @@ class OpenTelemetryMiddleware:
         self._captured_request_body_size = captured_request_body_size
 
     def _wrap_request_body(self, span: trace.Span, environ: WSGIEnvironment) -> BodyBuffer | None:
-        if not (self._capture_request_body and span.is_recording() and span.kind == trace.SpanKind.SERVER):
+        if not (
+            self._capture_request_body and span.is_recording() and getattr(span, "kind", None) == trace.SpanKind.SERVER
+        ):
             return None
         stream = environ.get("wsgi.input")
         if stream is None:

@@ -1661,18 +1661,22 @@ class TestNonSdkSpanWithoutKind(unittest.TestCase):
             start_response("200 OK", [("Content-Type", "text/plain")])
             return [b"ok"]
 
-        app = otel_wsgi.OpenTelemetryMiddleware(
-            simple_app, tracer_provider=tracer_provider
-        )
-        environ = {
-            "REQUEST_METHOD": "GET",
-            "SERVER_NAME": "localhost",
-            "SERVER_PORT": "80",
-            "PATH_INFO": "/",
-            "wsgi.url_scheme": "http",
-        }
-        result = list(app(environ, lambda status, headers: None))
-        self.assertEqual(result, [b"ok"])
+        for capture_request_body in (False, True):
+            with self.subTest(capture_request_body=capture_request_body):
+                app = otel_wsgi.OpenTelemetryMiddleware(
+                    simple_app,
+                    tracer_provider=tracer_provider,
+                    capture_request_body=capture_request_body,
+                )
+                environ = {
+                    "REQUEST_METHOD": "GET",
+                    "SERVER_NAME": "localhost",
+                    "SERVER_PORT": "80",
+                    "PATH_INFO": "/",
+                    "wsgi.url_scheme": "http",
+                }
+                result = list(app(environ, lambda status, headers: None))
+                self.assertEqual(result, [b"ok"])
 
 
 if __name__ == "__main__":
