@@ -212,8 +212,8 @@
         allowedVersions: "<3.4.3",
       },
       {
-        description: "grpc test matrix slot 0 covers grpcio 1.62, the oldest release the instrumentation is tested against.",
-        matchFileNames: ["instrumentation/opentelemetry-instrumentation-grpc/test-requirements-0.txt"],
+        description: "grpc oldest test requirements cover grpcio 1.62, the oldest release the instrumentation is tested against.",
+        matchFileNames: ["instrumentation/opentelemetry-instrumentation-grpc/test-requirements.oldest.txt"],
         matchPackageNames: ["grpcio"],
         allowedVersions: "<1.63.0",
       },
