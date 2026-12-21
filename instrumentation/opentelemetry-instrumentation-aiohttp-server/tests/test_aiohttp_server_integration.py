@@ -1284,9 +1284,7 @@ async def test_middleware_handles_none_response(test_base: TestBase):
 
         resource = app.router.add_resource("/ws")
         route = resource.add_route("GET", handler)
-        request = make_mocked_request(
-            "GET", "/ws", match_info=UrlMappingMatchInfo({}, route)
-        )
+        request = make_mocked_request("GET", "/ws", match_info=UrlMappingMatchInfo({}, route))
 
         middleware = create_aiohttp_middleware()
         result = await middleware(request, handler)

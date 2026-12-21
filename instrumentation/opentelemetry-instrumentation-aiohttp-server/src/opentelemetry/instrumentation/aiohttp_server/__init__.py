@@ -457,9 +457,7 @@ def create_aiohttp_middleware(
                         _sem_conv_opt_in_mode,
                     )
                     if span.is_recording():
-                        response_headers_attributes = (
-                            collect_response_headers_attributes(resp)
-                        )
+                        response_headers_attributes = collect_response_headers_attributes(resp)
                         span.set_attributes(response_headers_attributes)
             except web.HTTPServerError as ex:
                 set_status_code(
