@@ -135,7 +135,7 @@ class TestAzureAppServiceResourceDetector(unittest.TestCase):
                 self.assertEqual(attributes["cloud.platform"], "azure_functions")
                 self.assertEqual(attributes["cloud.region"], TEST_REGION_NAME)
                 self.assertEqual(attributes["faas.instance"], TEST_WEBSITE_INSTANCE_ID)
-                self.assertEqual(attributes["faas.max_memory"], 1024)
+                self.assertEqual(attributes["faas.max_memory"], 1073741824)
                 for key, value in expected.items():
                     self.assertEqual(attributes[key], value)
                 for key in omitted_attributes[missing_environment_variable]:
