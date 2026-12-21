@@ -75,6 +75,7 @@ class TestRun(TestCase):
 
 
 class TestExecl(TestCase):
+    @patch("sys.platform", "linux")
     @patch("sys.argv", ["1", "2", "3"])
     @patch("opentelemetry.instrumentation.auto_instrumentation.which")
     @patch("opentelemetry.instrumentation.auto_instrumentation.execl")
@@ -99,10 +100,7 @@ class TestExecl(TestCase):
 
         mock_execl.assert_called_with(
             r"C:\Program Files\Python\python.exe",
-            r'"C:\Program Files\Python\python.exe"',
-            r'"C:\My Temp\app.py"',
-            '"arg with space"',
-            '""',
+            r'"C:\Program Files\Python\python.exe" "C:\My Temp\app.py" "arg with space" ""',
         )
 
     @patch("sys.platform", "linux")

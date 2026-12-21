@@ -107,12 +107,11 @@ def run() -> None:
     environ["PYTHONPATH"] = pathsep.join(python_path)
 
     executable = which(args.command)
-    command_args = [executable, *args.command_args]
-    if executable is not None and sys.platform == "win32":
-        # On Windows os.exec* joins the arguments with spaces without quoting
-        # them, so quote each one to keep arguments containing spaces intact.
-        command_args = [list2cmdline([arg]) for arg in command_args]
-    execl(executable, *command_args)
+    if sys.platform == "win32" and executable is not None:
+        # The Windows CRT joins arguments with spaces without quoting them.
+        execl(executable, list2cmdline([executable, *args.command_args]))
+    else:
+        execl(executable, executable, *args.command_args)
 
 
 def _initialize(*, swallow_exceptions: bool = True) -> None:
