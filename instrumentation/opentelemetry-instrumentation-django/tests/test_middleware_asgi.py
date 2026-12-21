@@ -586,6 +586,16 @@ class TestMiddlewareAsgi(SimpleTestCase, TestBase):
         span = span_list[0]
         self.assertEqual(span.name, "GET ^span_name/([0-9]{4})/$")
 
+    async def test_span_name_with_root_path(self):
+        # the app is mounted under a prefix: Django resolves the route from
+        # path_info, not from the path that includes the root path
+        await self.async_client.request(method="GET", path="/prefix/span_name/1234/", root_path="/prefix")
+        span_list = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(span_list), 1)
+
+        span = span_list[0]
+        self.assertEqual(span.name, "GET ^span_name/([0-9]{4})/$")
+
     async def test_span_name_404(self):
         await self.async_client.get("/span_name/1234567890/")
         span_list = self.memory_exporter.get_finished_spans()
