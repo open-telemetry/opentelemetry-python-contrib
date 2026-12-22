@@ -727,8 +727,12 @@ class TestAsgiApplication(AsyncAsgiTestBase):
             self.scope["background_task_start_ns"],
         )
 
-    def _assert_duration_metric(self, metric_name: str, max_duration: float):
-        """Find a histogram metric by name and assert its sum is below max_duration."""
+    async def _assert_background_duration_excluded(self, asgi_app, metric_name: str, max_duration: float):
+        app = otel_asgi.OpenTelemetryMiddleware(asgi_app)
+        self.seed_app(app)
+        await self.send_default_request()
+        await self.get_all_output()
+
         metrics = self.get_sorted_metrics(SCOPE)
         duration_found = False
         for metric in metrics:
@@ -737,45 +741,29 @@ class TestAsgiApplication(AsyncAsgiTestBase):
                     if isinstance(point, HistogramDataPoint):
                         duration_found = True
                         self.assertLess(point.sum, max_duration)
-        self.assertTrue(
-            duration_found, f"{metric_name} metric not found"
-        )
+        self.assertTrue(duration_found, f"{metric_name} metric not found")
 
     async def test_background_execution_metrics_duration(self):
         """Test that http.server.duration excludes background task time."""
-        app = otel_asgi.OpenTelemetryMiddleware(background_execution_asgi)
-        self.seed_app(app)
-        await self.send_default_request()
-        await self.get_all_output()
-
-        self._assert_duration_metric(
-            "http.server.duration",
+        await self._assert_background_duration_excluded(
+            background_execution_asgi,
+            MetricInstruments.HTTP_SERVER_DURATION,
             _SIMULATED_BACKGROUND_TASK_EXECUTION_TIME_S * 1000,
         )
 
     async def test_background_execution_metrics_duration_new_semconv(self):
         """Test that http.server.request.duration excludes background task time."""
-        app = otel_asgi.OpenTelemetryMiddleware(background_execution_asgi)
-        self.seed_app(app)
-        await self.send_default_request()
-        await self.get_all_output()
-
-        self._assert_duration_metric(
-            "http.server.request.duration",
+        await self._assert_background_duration_excluded(
+            background_execution_asgi,
+            HTTP_SERVER_REQUEST_DURATION,
             _SIMULATED_BACKGROUND_TASK_EXECUTION_TIME_S,
         )
 
     async def test_trailers_background_execution_metrics_duration(self):
         """Test that http.server.duration excludes background task time for trailer responses."""
-        app = otel_asgi.OpenTelemetryMiddleware(
-            background_execution_trailers_asgi
-        )
-        self.seed_app(app)
-        await self.send_default_request()
-        await self.get_all_output()
-
-        self._assert_duration_metric(
-            "http.server.duration",
+        await self._assert_background_duration_excluded(
+            background_execution_trailers_asgi,
+            MetricInstruments.HTTP_SERVER_DURATION,
             _SIMULATED_BACKGROUND_TASK_EXECUTION_TIME_S * 1000,
         )
 
