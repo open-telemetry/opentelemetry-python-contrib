@@ -63,7 +63,7 @@ def _ns_to_time(nanoseconds):
 
 
 def _child_to_tree(child: Tree, span: ReadableSpan, *, suppress_resource: bool):
-    child.add(Text.from_markup(f"[bold cyan]Kind :[/bold cyan] {span.kind.name}"))
+    child.add(Text.assemble(("Kind :", "bold cyan"), f" {span.kind.name}"))
     _add_status(child, span)
     _child_add_optional_attributes(child, span, suppress_resource=suppress_resource)
 
@@ -71,32 +71,32 @@ def _child_to_tree(child: Tree, span: ReadableSpan, *, suppress_resource: bool):
 def _add_status(child: Tree, span: ReadableSpan):
     if not span.status.is_unset:
         if not span.status.is_ok:
-            child.add(Text.from_markup(f"[bold cyan]Status :[/bold cyan] [red]{span.status.status_code}[/red]"))
+            child.add(Text.assemble(("Status :", "bold cyan"), " ", (str(span.status.status_code), "red")))
         else:
-            child.add(Text.from_markup(f"[bold cyan]Status :[/bold cyan] {span.status.status_code}"))
+            child.add(Text.assemble(("Status :", "bold cyan"), f" {span.status.status_code}"))
     if span.status.description:
-        child.add(Text.from_markup(f"[bold cyan]Description :[/bold cyan] {span.status.description}"))
+        child.add(Text.assemble(("Description :", "bold cyan"), f" {span.status.description}"))
 
 
 def _child_add_optional_attributes(child: Tree, span: ReadableSpan, *, suppress_resource: bool):
     if span.events:
-        events = child.add(label=Text.from_markup("[bold cyan]Events :[/bold cyan] "))
+        events = child.add(label=Text.assemble(("Events :", "bold cyan"), " "))
         for event in span.events:
             event_node = events.add(Text(event.name))
             for key, val in event.attributes.items():
-                event_node.add(Text.from_markup(f"[bold cyan]{key} :[/bold cyan] {val}"))
+                event_node.add(Text.assemble((f"{key} :", "bold cyan"), f" {val}"))
     if span.attributes:
-        attributes = child.add(label=Text.from_markup("[bold cyan]Attributes :[/bold cyan] "))
+        attributes = child.add(label=Text.assemble(("Attributes :", "bold cyan"), " "))
         for attribute in span.attributes:
             if attribute == DB_STATEMENT:
-                attributes.add(Text.from_markup(f"[bold cyan]{attribute} :[/bold cyan] "))
+                attributes.add(Text.assemble((f"{attribute} :", "bold cyan"), " "))
                 attributes.add(Syntax(span.attributes[attribute], "sql"))
             else:
-                attributes.add(Text.from_markup(f"[bold cyan]{attribute} :[/bold cyan] {span.attributes[attribute]}"))
+                attributes.add(Text.assemble((f"{attribute} :", "bold cyan"), f" {span.attributes[attribute]}"))
     if span.resource and not suppress_resource:
-        resources = child.add(label=Text.from_markup("[bold cyan]Resources :[/bold cyan] "))
+        resources = child.add(label=Text.assemble(("Resources :", "bold cyan"), " "))
         for resource in span.resource.attributes:
-            resources.add(Text.from_markup(f"[bold cyan]{resource} :[/bold cyan] {span.resource.attributes[resource]}"))
+            resources.add(Text.assemble((f"{resource} :", "bold cyan"), f" {span.resource.attributes[resource]}"))
 
 
 class RichConsoleSpanExporter(SpanExporter):
@@ -140,8 +140,11 @@ class RichConsoleSpanExporter(SpanExporter):
                     trace_id = opentelemetry.trace.format_trace_id(span.context.trace_id)
                     tree = trees.setdefault(trace_id, Tree(label=f"Trace {trace_id}"))
                     child = tree.add(
-                        label=Text.from_markup(
-                            f"[blue][{_ns_to_time(span.start_time)}][/blue] [bold]{span.name}[/bold], span {opentelemetry.trace.format_span_id(span.context.span_id)}"
+                        label=Text.assemble(
+                            (f"[{_ns_to_time(span.start_time)}]", "blue"),
+                            " ",
+                            (span.name, "bold"),
+                            f", span {opentelemetry.trace.format_span_id(span.context.span_id)}",
                         )
                     )
                     parents[span.context.span_id] = child
@@ -149,8 +152,11 @@ class RichConsoleSpanExporter(SpanExporter):
                     spans.remove(span)
                 elif span.parent and span.parent.span_id in parents:
                     child = parents[span.parent.span_id].add(
-                        label=Text.from_markup(
-                            f"[blue][{_ns_to_time(span.start_time)}][/blue] [bold]{span.name}[/bold], span {opentelemetry.trace.format_span_id(span.context.span_id)}"
+                        label=Text.assemble(
+                            (f"[{_ns_to_time(span.start_time)}]", "blue"),
+                            " ",
+                            (span.name, "bold"),
+                            f", span {opentelemetry.trace.format_span_id(span.context.span_id)}",
                         )
                     )
                     parents[span.context.span_id] = child
