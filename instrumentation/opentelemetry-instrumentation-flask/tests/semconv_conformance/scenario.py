@@ -21,15 +21,15 @@ import sys
 from pathlib import Path
 
 from flask import Flask
+from otel_http_test_client import serve
 
 from opentelemetry.instrumentation.flask import FlaskInstrumentor
-from otel_http_test_client import serve
 
 # The shared Flask app is a sibling module. Import it by path so the scenario
 # runs the same whether or not the caller exported a PYTHONPATH.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from server import create_app  # noqa: E402
+from server import create_app  # pylint: disable=wrong-import-position
 
 
 def instrumented() -> Flask:

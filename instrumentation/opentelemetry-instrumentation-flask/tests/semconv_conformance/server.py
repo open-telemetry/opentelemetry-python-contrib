@@ -19,7 +19,6 @@ statuses and bodies.
 from __future__ import annotations
 
 from flask import Flask, Response, request
-
 from otel_http_test_client import CONTENT_TYPE, respond
 
 
