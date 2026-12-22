@@ -1,0 +1,1 @@
+`opentelemetry-exporter-richconsole`: avoid parsing span data as Rich markup
