@@ -7,6 +7,7 @@ from unittest import IsolatedAsyncioTestCase, mock
 
 import aiokafka
 
+from opentelemetry import propagate
 from opentelemetry.instrumentation.aiokafka.utils import (
     AIOKafkaContextGetter,
     AIOKafkaContextSetter,
@@ -19,6 +20,7 @@ from opentelemetry.instrumentation.aiokafka.utils import (
     _wrap_getone,
     _wrap_send,
 )
+from opentelemetry.propagators.textmap import TextMapPropagator
 from opentelemetry.trace import SpanKind
 
 
@@ -37,17 +39,6 @@ class TestUtils(IsolatedAsyncioTestCase):
         context_setter.set(carrier_list, "key2", "val2")
         self.assertTrue(("key2", b"val2") in carrier_list)
 
-    def test_context_setter_replaces_existing_value(self) -> None:
-        context_setter = AIOKafkaContextSetter()
-
-        carrier_list = [
-            ("traceparent", b"old"),
-            ("key1", b"val1"),
-            ("traceparent", b"older"),
-        ]
-        context_setter.set(carrier_list, "traceparent", "new")
-        self.assertEqual(carrier_list, [("key1", b"val1"), ("traceparent", b"new")])
-
     def test_context_getter(self) -> None:
         context_setter = AIOKafkaContextSetter()
         context_getter = AIOKafkaContextGetter()
@@ -56,6 +47,43 @@ class TestUtils(IsolatedAsyncioTestCase):
         context_setter.set(carrier_list, "key1", "val1")
         self.assertEqual(context_getter.get(carrier_list, "key1"), ["val1"])
         self.assertEqual(["key1"], context_getter.keys(carrier_list))
+
+    @mock.patch("opentelemetry.instrumentation.aiokafka.utils._extract_send_partition")
+    @mock.patch("opentelemetry.instrumentation.aiokafka.utils._extract_bootstrap_servers", return_value="localhost")
+    async def test_wrap_send_clears_only_configured_propagation_fields(
+        self,
+        extract_bootstrap_servers: mock.MagicMock,
+        extract_send_partition: mock.AsyncMock,
+    ) -> None:
+        self.addCleanup(propagate.set_global_textmap, propagate.get_global_textmap())
+        propagator = mock.Mock(spec=TextMapPropagator)
+        propagator.fields = {"custom-context"}
+        propagate.set_global_textmap(propagator)
+        headers = [
+            ("custom-context", b"old"),
+            ("key1", b"val1"),
+            ("traceparent", b"not-managed-by-this-propagator"),
+            ("custom-context", b"older"),
+            ("key1", b"val2"),
+        ]
+        original_headers = list(headers)
+        send = mock.AsyncMock()
+        wrapped_send = _wrap_send(mock.MagicMock(), None)
+
+        await wrapped_send(send, mock.MagicMock(), (self.topic_name,), {"headers": headers})
+
+        self.assertEqual(
+            send.call_args.kwargs["headers"],
+            [
+                ("key1", b"val1"),
+                ("traceparent", b"not-managed-by-this-propagator"),
+                ("key1", b"val2"),
+            ],
+        )
+        propagator.inject.assert_called_once()
+        extract_bootstrap_servers.assert_called_once()
+        extract_send_partition.assert_awaited_once()
+        self.assertEqual(headers, original_headers)
 
     @mock.patch("opentelemetry.instrumentation.aiokafka.utils._extract_bootstrap_servers")
     @mock.patch("opentelemetry.instrumentation.aiokafka.utils._extract_send_partition")

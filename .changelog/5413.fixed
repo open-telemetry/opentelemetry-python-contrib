@@ -1,1 +1,1 @@
-`opentelemetry-instrumentation-aiokafka`: replace existing trace headers without modifying caller headers
+`opentelemetry-instrumentation-aiokafka`: clear existing propagation headers before injection without modifying caller headers

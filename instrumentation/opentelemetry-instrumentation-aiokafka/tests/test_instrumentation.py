@@ -512,13 +512,24 @@ class TestAIOKafkaInstrumentation(TestBase, IsolatedAsyncioTestCase):
         add_message_mock = cast(mock.AsyncMock, producer._message_accumulator.add_message)
 
         forwarded_traceparent = b"00-11111111111111111111111111111111-2222222222222222-01"
-        headers = [("traceparent", forwarded_traceparent), ("key1", b"val1")]
+        headers = [
+            ("traceparent", forwarded_traceparent),
+            ("key1", b"val1"),
+            ("traceparent", forwarded_traceparent),
+            ("tracestate", b"vendor=old"),
+            ("baggage", b"user=old"),
+        ]
+        original_headers = list(headers)
 
         tracer = self.tracer_provider.get_tracer(__name__)
-        with tracer.start_as_current_span("test_span"):
-            await producer.send("topic_1", b"value_1", headers=headers)
+        token = context.attach(context.Context())
+        try:
+            with tracer.start_as_current_span("test_span"):
+                await producer.send("topic_1", b"value_1", headers=headers)
+        finally:
+            context.detach(token)
 
-        self.assertEqual(headers, [("traceparent", forwarded_traceparent), ("key1", b"val1")])
+        self.assertEqual(headers, original_headers)
 
         sent_headers = add_message_mock.call_args.kwargs["headers"]
         self.assertEqual(sent_headers, [("key1", b"val1"), ("traceparent", mock.ANY)])
@@ -564,12 +575,23 @@ class TestAIOKafkaInstrumentation(TestBase, IsolatedAsyncioTestCase):
         self.addAsyncCleanup(producer.stop)
         add_message_mock = cast(mock.AsyncMock, producer._message_accumulator.add_message)
 
-        await producer.send("topic_1", b"value_1", headers=(("key1", b"val1"),))
+        for field in (None, "traceparent", "tracestate", "baggage"):
+            with self.subTest(field=field):
+                headers = (("key1", b"val1"),)
+                if field is not None:
+                    headers = ((field, b"old"), *headers)
+                original_headers = headers
+                token = context.attach(context.Context())
+                try:
+                    await producer.send("topic_1", b"value_1", headers=headers)
+                finally:
+                    context.detach(token)
 
-        self.assertEqual(
-            add_message_mock.call_args.kwargs["headers"],
-            [("key1", b"val1"), ("traceparent", mock.ANY)],
-        )
+                self.assertEqual(
+                    add_message_mock.call_args.kwargs["headers"],
+                    [("key1", b"val1"), ("traceparent", mock.ANY)],
+                )
+                self.assertEqual(headers, original_headers)
 
     async def test_send_produce_hook(self) -> None:
         async_produce_hook_mock = mock.AsyncMock()
