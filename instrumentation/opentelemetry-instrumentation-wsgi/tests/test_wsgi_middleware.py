@@ -648,9 +648,23 @@ class TestWsgiAttributes(unittest.TestCase):
             with self.subTest(mode=mode):
                 attrs = otel_wsgi.collect_request_attributes(self.environ, mode)
                 self.assertEqual(attrs[URL_PATH], "/app/users/1")
+                self.assertNotIn(URL_QUERY, attrs)
 
         attrs = otel_wsgi.collect_request_attributes(self.environ)
         self.assertNotIn(URL_PATH, attrs)
+
+    def test_request_attributes_url_query_without_raw_target(self):
+        self.environ["PATH_INFO"] = "/download"
+        self.environ["QUERY_STRING"] = self._SENSITIVE_QUERY
+
+        for mode in (_StabilityMode.HTTP, _StabilityMode.HTTP_DUP):
+            with self.subTest(mode=mode):
+                attrs = otel_wsgi.collect_request_attributes(self.environ, mode)
+                self.assertEqual(attrs[URL_QUERY], self._REDACTED_QUERY)
+                self.assert_no_secrets_leaked(attrs)
+
+        attrs = otel_wsgi.collect_request_attributes(self.environ)
+        self.assertNotIn(URL_QUERY, attrs)
 
     _SENSITIVE_QUERY = "file=a.txt&Signature=SUPERSECRET&AWSAccessKeyId=AKIA123"
     _REDACTED_QUERY = "file=a.txt&Signature=REDACTED&AWSAccessKeyId=REDACTED"

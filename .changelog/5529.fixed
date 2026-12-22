@@ -1,1 +1,1 @@
-`opentelemetry-instrumentation-wsgi`: set `url.path` when the server sets neither `RAW_URI` nor `REQUEST_URI`
+`opentelemetry-instrumentation-wsgi`: set `url.path` and `url.query` when the server sets neither `RAW_URI` nor `REQUEST_URI`
