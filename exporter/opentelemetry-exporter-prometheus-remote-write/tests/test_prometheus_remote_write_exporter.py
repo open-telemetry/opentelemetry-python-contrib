@@ -79,11 +79,13 @@ def test_parse_histogram_dp(prom_rw):
     label_sample_pairs = prom_rw._parse_histogram_data_point(dp, name)
     timestamp = timestamp // 1_000_000
     bounds.append("+Inf")
+    expected_cumulative_counts = [1, 5, 9]
     for pos, bound in enumerate(bounds):
+        assert ("__name__", f"{name}_bucket") in label_sample_pairs[pos][0]
         # We have to attributes, we kinda assume the bucket label is last...
         assert ("le", str(bound)) == label_sample_pairs[pos][0][-1]
-        # Check and make sure we are putting the bucket counts in there
-        assert (dp.bucket_counts[pos], timestamp) == label_sample_pairs[pos][1]
+        # Check and make sure we are putting the cumulative bucket counts in there
+        assert (expected_cumulative_counts[pos], timestamp) == label_sample_pairs[pos][1]
 
     # Last two are the sum & total count
     assert ("__name__", f"{name}_sum") in label_sample_pairs[-2][0]
@@ -91,6 +93,42 @@ def test_parse_histogram_dp(prom_rw):
 
     assert ("__name__", f"{name}_count") in label_sample_pairs[-1][0]
     assert (dp.count, timestamp) == label_sample_pairs[-1][1]
+
+
+def test_parse_histogram_dp_zero_bound_and_cumulative_counts(prom_rw):
+    timestamp = 1641946016139533244
+    dp = HistogramDataPoint(
+        attributes={"route": "/api"},
+        start_time_unix_nano=timestamp,
+        time_unix_nano=timestamp,
+        count=4,
+        sum=28,
+        bucket_counts=[1, 1, 1, 1, 0],
+        explicit_bounds=[0.0, 5.0, 10.0, 25.0],
+        min=0,
+        max=20,
+    )
+    pairs = prom_rw._parse_histogram_data_point(dp, "lat")
+    expected_ts = timestamp // 1_000_000
+
+    expected_buckets = [
+        ("0.0", 1),
+        ("5.0", 2),
+        ("10.0", 3),
+        ("25.0", 4),
+        ("+Inf", 4),
+    ]
+    assert len(pairs[:-2]) == len(expected_buckets)
+    for (labels, sample), (expected_le, expected_count) in zip(pairs[:-2], expected_buckets):
+        labels_dict = dict(labels)
+        assert labels_dict["__name__"] == "lat_bucket"
+        assert labels_dict["le"] == expected_le
+        assert sample == (expected_count, expected_ts)
+
+    assert dict(pairs[-2][0]) == {"route": "/api", "__name__": "lat_sum"}
+    assert pairs[-2][1] == (28, expected_ts)
+    assert dict(pairs[-1][0]) == {"route": "/api", "__name__": "lat_count"}
+    assert pairs[-1][1] == (4, expected_ts)
 
 
 @pytest.mark.parametrize(
@@ -127,11 +165,12 @@ def test_parse_metric(metric, prom_rw):
             assert prom_rw._sanitize_string(name, "label") in labels
             assert str(value) in labels
         if isinstance(metric.data, Histogram):
+            dp = metric.data.data_points[0]
             values = [
-                metric.data.data_points[0].count,
-                metric.data.data_points[0].sum,
-                metric.data.data_points[0].bucket_counts[0],
-                metric.data.data_points[0].bucket_counts[1],
+                dp.count,
+                dp.sum,
+                dp.bucket_counts[0],
+                dp.bucket_counts[0] + dp.bucket_counts[1],
             ]
         else:
             values = [
