@@ -223,6 +223,25 @@ will replace the value of headers such as ``session-id`` and ``set-cookie`` with
 Note:
     The environment variable names used to capture HTTP headers are still experimental, and thus are subject to change.
 
+Capture HTTP request body
+*************************
+To capture the HTTP request body in the ``http.request.body.content`` span attribute, pass
+``capture_request_body=True``. ``captured_request_body_size`` sets the maximum number of bytes of the body to
+capture and must be positive. Default is ``1024``.
+
+.. code-block:: python
+
+    from opentelemetry.instrumentation.asgi import OpenTelemetryMiddleware
+
+    OpenTelemetryMiddleware(app, capture_request_body=True, captured_request_body_size=4096)
+
+Only the ``http.request`` messages the application receives are captured, and only on SERVER spans. The body is
+recorded as a string for textual content types, else as bytes. Bodies with a ``Content-Encoding`` are not captured.
+
+Note:
+    The request body may contain sensitive data. This feature and the attribute are experimental, and thus are
+    subject to change.
+
 .. include:: /_includes/http-semconv.rst
 
 API
@@ -284,6 +303,7 @@ from opentelemetry.instrumentation.utils import (
 from opentelemetry.metrics import get_meter
 from opentelemetry.propagators.textmap import Getter, Setter
 from opentelemetry.semconv._incubating.attributes.http_attributes import (
+    HTTP_REQUEST_BODY_CONTENT,
     HTTP_SERVER_NAME,
     HTTP_TARGET,
 )
@@ -317,6 +337,10 @@ from opentelemetry.util.http import (
     redact_query_string,
     redact_url,
     sanitize_method,
+)
+from opentelemetry.util.http._body_capture import (
+    BodyBuffer,
+    create_body_buffer,
 )
 
 OTEL_PYTHON_ASGI_EXCLUDE_SPANS = "OTEL_PYTHON_ASGI_EXCLUDE_SPANS"
@@ -598,6 +622,10 @@ class OpenTelemetryMiddleware:
             the current globally configured one is used.
         exclude_spans: Optionally exclude HTTP `send` and/or `receive` spans from the trace.
             Defaults to the value of ``OTEL_PYTHON_ASGI_EXCLUDE_SPANS``.
+        capture_request_body: Whether to capture the request body as a span
+            attribute.
+        captured_request_body_size: Maximum number of bytes of the request body
+            to capture. Must be positive.
     """
 
     # pylint: disable=too-many-branches,too-many-positional-arguments
@@ -617,7 +645,11 @@ class OpenTelemetryMiddleware:
         http_capture_headers_server_response: list[str] | None = None,
         http_capture_headers_sanitize_fields: list[str] | None = None,
         exclude_spans: list[typing.Literal["receive", "send"]] | None = None,
+        capture_request_body: bool = False,
+        captured_request_body_size: int = 1024,
     ):
+        if captured_request_body_size <= 0:
+            raise ValueError(f"captured_request_body_size must be positive, got {captured_request_body_size}")
         # initialize semantic conventions opt-in if needed
         _OpenTelemetrySemanticConventionStability._initialize()
         sem_conv_opt_in_mode = _OpenTelemetrySemanticConventionStability._get_opentelemetry_stability_opt_in_mode(
@@ -724,6 +756,24 @@ class OpenTelemetryMiddleware:
             exclude_spans = get_custom_headers(OTEL_PYTHON_ASGI_EXCLUDE_SPANS)
         self.exclude_receive_span = "receive" in exclude_spans
         self.exclude_send_span = "send" in exclude_spans
+        self._capture_request_body = capture_request_body
+        self._captured_request_body_size = captured_request_body_size
+
+    def _create_request_body_buffer(self, span: Span, scope: typing.Mapping[str, Any]) -> BodyBuffer | None:
+        if not (
+            self._capture_request_body
+            and scope["type"] == "http"
+            and span.is_recording()
+            and span.kind == trace.SpanKind.SERVER
+        ):
+            return None
+        content_type = asgi_getter.get(scope, "content-type")
+        content_encoding = asgi_getter.get(scope, "content-encoding")
+        return create_body_buffer(
+            self._captured_request_body_size,
+            content_type[0] if content_type else None,
+            ",".join(content_encoding) if content_encoding else None,
+        )
 
     def _collect_custom_request_headers_attributes(self, scope) -> dict[str, list[str]]:
         if not self.http_capture_headers_server_request:
@@ -783,6 +833,7 @@ class OpenTelemetryMiddleware:
 
         if scope["type"] == "http":
             self.active_requests_counter.add(1, active_requests_count_attrs)
+        body_buffer: BodyBuffer | None = None
         try:
             with trace.use_span(span, end_on_exit=False) as current_span:
                 if current_span.is_recording():
@@ -790,6 +841,10 @@ class OpenTelemetryMiddleware:
 
                 if callable(self.server_request_hook):
                     self.server_request_hook(current_span, scope)
+
+                body_buffer = self._create_request_body_buffer(current_span, scope)
+                if body_buffer is not None:
+                    receive = _get_capturing_receive(receive, body_buffer)
 
                 otel_receive = self._get_otel_receive(span_name, scope, receive)
 
@@ -799,6 +854,7 @@ class OpenTelemetryMiddleware:
                     scope,
                     send,
                     attributes,
+                    body_buffer,
                 )
 
                 await self.app(scope, otel_receive, otel_send)
@@ -886,6 +942,7 @@ class OpenTelemetryMiddleware:
             if token:
                 context.detach(token)
             if span.is_recording():
+                _set_request_body_attribute(span, body_buffer)
                 span.end()
 
     # pylint: enable=too-many-branches
@@ -977,6 +1034,7 @@ class OpenTelemetryMiddleware:
         scope,
         send,
         duration_attrs,
+        body_buffer: BodyBuffer | None = None,
     ):
         expecting_trailers = False
 
@@ -1029,9 +1087,38 @@ class OpenTelemetryMiddleware:
                 and message["type"] == "http.response.trailers"
                 and not message.get("more_trailers", False)
             ):
+                _set_request_body_attribute(server_span, body_buffer)
                 server_span.end()
 
         return otel_send
+
+
+def _get_capturing_receive(
+    receive: Callable[[], Awaitable[typing.MutableMapping[str, Any]]],
+    body_buffer: BodyBuffer,
+) -> Callable[[], Awaitable[typing.MutableMapping[str, Any]]]:
+    """Wraps receive to copy the request body chunks the application reads."""
+    position = 0
+
+    @wraps(receive)
+    async def capturing_receive() -> typing.MutableMapping[str, Any]:
+        nonlocal position
+        message = await receive()
+        if message.get("type") == "http.request":
+            body = message.get("body", b"")
+            body_buffer.write(position, body)
+            position += len(body)
+        return message
+
+    return capturing_receive
+
+
+def _set_request_body_attribute(span: Span, body_buffer: BodyBuffer | None) -> None:
+    if body_buffer is None or not span.is_recording():
+        return
+    body = body_buffer.to_attribute_value()
+    if body is not None:
+        span.set_attribute(HTTP_REQUEST_BODY_CONTENT, body)
 
 
 def _parse_duration_attrs(req_attrs, sem_conv_opt_in_mode=_StabilityMode.DEFAULT):
