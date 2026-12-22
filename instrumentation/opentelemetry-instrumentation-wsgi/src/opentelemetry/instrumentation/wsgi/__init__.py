@@ -287,6 +287,7 @@ from opentelemetry.semconv._incubating.attributes.user_agent_attributes import (
     USER_AGENT_SYNTHETIC_TYPE,
 )
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
+from opentelemetry.semconv.attributes.url_attributes import URL_PATH
 from opentelemetry.semconv.metrics import MetricInstruments
 from opentelemetry.semconv.metrics.http_metrics import (
     HTTP_SERVER_REQUEST_DURATION,
@@ -430,6 +431,10 @@ def collect_request_attributes(
         # old semconv v1.20.0
         if _report_old(sem_conv_opt_in_mode):
             result[HTTP_URL] = redact_url(wsgiref_util.request_uri(environ))
+        if _report_new(sem_conv_opt_in_mode):
+            path = environ.get("SCRIPT_NAME", "") + environ.get("PATH_INFO", "")
+            if path:
+                result[URL_PATH] = path
 
     remote_addr = environ.get("REMOTE_ADDR")
     if remote_addr:

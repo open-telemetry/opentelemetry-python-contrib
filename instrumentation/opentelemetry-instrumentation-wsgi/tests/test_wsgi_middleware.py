@@ -274,6 +274,7 @@ class TestWsgiApplication(WsgiTestBase):
             SERVER_ADDRESS: "127.0.0.1",
             NETWORK_PROTOCOL_VERSION: "1.0",
             HTTP_RESPONSE_STATUS_CODE: 200,
+            URL_PATH: "/",
             URL_SCHEME: "http",
         }
         if old_sem_conv:
@@ -638,6 +639,18 @@ class TestWsgiAttributes(unittest.TestCase):
                 URL_SCHEME: "http",
             },
         )
+
+    def test_request_attributes_url_path_without_raw_target(self):
+        self.environ["SCRIPT_NAME"] = "/app"
+        self.environ["PATH_INFO"] = "/users/1"
+
+        for mode in (_StabilityMode.HTTP, _StabilityMode.HTTP_DUP):
+            with self.subTest(mode=mode):
+                attrs = otel_wsgi.collect_request_attributes(self.environ, mode)
+                self.assertEqual(attrs[URL_PATH], "/app/users/1")
+
+        attrs = otel_wsgi.collect_request_attributes(self.environ)
+        self.assertNotIn(URL_PATH, attrs)
 
     _SENSITIVE_QUERY = "file=a.txt&Signature=SUPERSECRET&AWSAccessKeyId=AKIA123"
     _REDACTED_QUERY = "file=a.txt&Signature=REDACTED&AWSAccessKeyId=REDACTED"
