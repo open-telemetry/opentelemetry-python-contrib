@@ -4,10 +4,12 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from itertools import product
 from socket import gethostname
 from threading import Event
+from time import monotonic, sleep
 from typing import Any
 
 import celery
@@ -19,7 +21,7 @@ import opentelemetry.instrumentation.celery
 from opentelemetry import trace as trace_api
 from opentelemetry.instrumentation.celery import CeleryInstrumentor
 from opentelemetry.sdk import resources
-from opentelemetry.sdk.trace import TracerProvider, export
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider, export
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.semconv._incubating.attributes.exception_attributes import (
     EXCEPTION_MESSAGE,
@@ -33,6 +35,20 @@ from opentelemetry.trace import StatusCode
 
 # set a high timeout for async executions due to issues in CI
 ASYNC_GET_TIMEOUT = 120
+
+
+def _wait_for_spans(memory_exporter: InMemorySpanExporter, expected_count: int) -> tuple[ReadableSpan, ...]:
+    # Celery stores the result before task_postrun finishes exporting the run span.
+    deadline = monotonic() + ASYNC_GET_TIMEOUT
+    spans = memory_exporter.get_finished_spans()
+    while len(spans) < expected_count:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            break
+        sleep(min(0.01, remaining))
+        spans = memory_exporter.get_finished_spans()
+    assert len(spans) == expected_count, f"Expected {expected_count} spans, got {len(spans)}"
+    return spans
 
 
 class MyException(Exception):
@@ -153,7 +169,6 @@ def _assert_task_attributes(
     assert run_span.status.status_code == (StatusCode.ERROR if fail else StatusCode.UNSET)
 
 
-@mark.skip(reason="inconsistent test results")
 def test_instrumentation_info(celery_app, memory_exporter):
     @celery_app.task
     def fn_task():
@@ -162,19 +177,16 @@ def test_instrumentation_info(celery_app, memory_exporter):
     result = fn_task.apply_async()
     assert result.get(timeout=ASYNC_GET_TIMEOUT) == 42
 
-    spans = memory_exporter.get_finished_spans()
-    assert len(spans) == 2
+    spans = _wait_for_spans(memory_exporter, 2)
+    async_span = next(span for span in spans if span.attributes.get("celery.action") == "apply_async")
+    run_span = next(span for span in spans if span.attributes.get("celery.action") == "run")
 
-    async_span, run_span = spans
-
-    assert run_span.parent == async_span.context
     assert run_span.parent.span_id == async_span.context.span_id
     assert run_span.context.trace_id == async_span.context.trace_id
 
-    assert async_span.instrumentation_info.name == f"apply_async/{opentelemetry.instrumentation.celery.__name__}"
-    assert async_span.instrumentation_info.version == f"apply_async/{opentelemetry.instrumentation.celery.__version__}"
-    assert run_span.instrumentation_info.name == f"run/{opentelemetry.instrumentation.celery.__name__}"
-    assert run_span.instrumentation_info.version == f"run/{opentelemetry.instrumentation.celery.__version__}"
+    for span in spans:
+        assert span.instrumentation_scope.name == opentelemetry.instrumentation.celery.__name__
+        assert span.instrumentation_scope.version == opentelemetry.instrumentation.celery.__version__
 
 
 def test_fn_task_run(celery_app, memory_exporter):
@@ -245,7 +257,6 @@ def test_fn_task_apply_bind(celery_app, memory_exporter):
     assert span.attributes.get("celery.state") == "SUCCESS"
 
 
-@mark.skip(reason="inconsistent test results")
 def test_fn_task_apply_async(celery_app, memory_exporter):
     @celery_app.task
     def fn_task_parameters(user, force_logout=False):
@@ -254,12 +265,12 @@ def test_fn_task_apply_async(celery_app, memory_exporter):
     result = fn_task_parameters.apply_async(args=["user"], kwargs={"force_logout": True})
     assert result.get(timeout=ASYNC_GET_TIMEOUT) == ["user", True]
 
-    spans = memory_exporter.get_finished_spans()
-    assert len(spans) == 2
+    spans = _wait_for_spans(memory_exporter, 2)
+    async_span = next(span for span in spans if span.attributes.get("celery.action") == "apply_async")
+    run_span = next(span for span in spans if span.attributes.get("celery.action") == "run")
 
-    async_span, run_span = spans
-
-    assert run_span.context.trace_id != async_span.context.trace_id
+    assert run_span.parent.span_id == async_span.context.span_id
+    assert run_span.context.trace_id == async_span.context.trace_id
 
     assert async_span.status.is_ok is True
     assert async_span.name == "apply_async/test_celery_functional.fn_task_parameters"
@@ -268,14 +279,13 @@ def test_fn_task_apply_async(celery_app, memory_exporter):
     assert async_span.attributes.get("celery.task_name") == "test_celery_functional.fn_task_parameters"
 
     assert run_span.status.is_ok is True
-    assert run_span.name == "test_celery_functional.fn_task_parameters"
+    assert run_span.name == "run/test_celery_functional.fn_task_parameters"
     assert run_span.attributes.get("celery.action") == "run"
     assert run_span.attributes.get("celery.state") == "SUCCESS"
     assert run_span.attributes.get(MESSAGING_MESSAGE_ID) == result.task_id
     assert run_span.attributes.get("celery.task_name") == "test_celery_functional.fn_task_parameters"
 
 
-@mark.skip(reason="inconsistent test results")
 def test_concurrent_delays(celery_app, memory_exporter):
     @celery_app.task
     def fn_task():
@@ -286,12 +296,12 @@ def test_concurrent_delays(celery_app, memory_exporter):
     for result in results:
         assert result.get(timeout=ASYNC_GET_TIMEOUT) == 42
 
-    spans = memory_exporter.get_finished_spans()
+    spans = _wait_for_spans(memory_exporter, 2 * len(results))
+    assert Counter(
+        (span.attributes[MESSAGING_MESSAGE_ID], span.attributes["celery.action"]) for span in spans
+    ) == Counter((result.id, action) for result in results for action in ("apply_async", "run"))
 
-    assert len(spans) == 200
 
-
-@mark.skip(reason="inconsistent test results")
 def test_fn_task_delay(celery_app, memory_exporter):
     @celery_app.task
     def fn_task_parameters(user, force_logout=False):
@@ -300,12 +310,12 @@ def test_fn_task_delay(celery_app, memory_exporter):
     result = fn_task_parameters.delay("user", force_logout=True)
     assert result.get(timeout=ASYNC_GET_TIMEOUT) == ["user", True]
 
-    spans = memory_exporter.get_finished_spans()
-    assert len(spans) == 2
+    spans = _wait_for_spans(memory_exporter, 2)
+    async_span = next(span for span in spans if span.attributes.get("celery.action") == "apply_async")
+    run_span = next(span for span in spans if span.attributes.get("celery.action") == "run")
 
-    async_span, run_span = spans
-
-    assert run_span.context.trace_id != async_span.context.trace_id
+    assert run_span.parent.span_id == async_span.context.span_id
+    assert run_span.context.trace_id == async_span.context.trace_id
 
     assert async_span.status.is_ok is True
     assert async_span.name == "apply_async/test_celery_functional.fn_task_parameters"
@@ -514,37 +524,37 @@ def test_shared_task(celery_app, memory_exporter):
     assert span.attributes.get(MESSAGING_MESSAGE_ID) == result.task_id
 
 
-@mark.skip(reason="inconsistent test results")
 def test_apply_async_previous_style_tasks(celery_app, celery_worker, memory_exporter):
-    """Ensures apply_async is properly patched if Celery 1.0 style tasks are
-    used even in newer versions. This should extend support to previous versions
-    of Celery."""
+    """Ensure inherited class-based tasks overriding apply_async are instrumented."""
 
-    class CelerySuperClass(celery.task.Task):
+    class CelerySuperClass(celery_app.Task):
         abstract = True
 
-        @classmethod
-        def apply_async(cls, args=None, kwargs=None, **kwargs_):
+        def apply_async(self, args=None, kwargs=None, **kwargs_):
             return super().apply_async(args=args, kwargs=kwargs, **kwargs_)
 
         def run(self, *args, **kwargs):
             if "stop" in kwargs:
                 # avoid call loop
                 return
-            CelerySubClass.apply_async(args=[], kwargs={"stop": True}).get(timeout=ASYNC_GET_TIMEOUT)
+            # The outer task runs eagerly in the test thread, so it can join the worker result.
+            with celery.result.allow_join_result():
+                self.apply_async(args=[], kwargs={"stop": True}).get(timeout=ASYNC_GET_TIMEOUT)
 
     class CelerySubClass(CelerySuperClass):
         pass
 
+    task = celery_app.register_task(CelerySubClass())
     celery_worker.reload()
-
-    task = CelerySubClass()
     result = task.apply()
+    assert result.successful()
 
-    spans = memory_exporter.get_finished_spans()
-    assert len(spans) == 3
-
-    async_span, async_run_span, run_span = spans
+    spans = _wait_for_spans(memory_exporter, 3)
+    async_span = next(span for span in spans if span.attributes.get("celery.action") == "apply_async")
+    run_span = next(span for span in spans if span.attributes.get(MESSAGING_MESSAGE_ID) == result.task_id)
+    async_run_span = next(
+        span for span in spans if span.attributes.get("celery.action") == "run" and span is not run_span
+    )
 
     assert run_span.status.is_ok is True
     assert run_span.name == "run/test_celery_functional.CelerySubClass"
@@ -603,8 +613,7 @@ def test_use_span_links(celery_app, tracer_provider, memory_exporter):
     result = fn_task.apply_async()
     assert result.get(timeout=ASYNC_GET_TIMEOUT) == 42
 
-    spans = memory_exporter.get_finished_spans()
-    assert len(spans) == 2
+    spans = _wait_for_spans(memory_exporter, 2)
 
     run_span = next(s for s in spans if s.attributes.get("celery.action") == "run")
     async_span = next(s for s in spans if s.attributes.get("celery.action") == "apply_async")
