@@ -47,9 +47,7 @@ import pytest
 _WEAVER_VERSION = "v0.25.1"
 
 # Where the downloaded Weaver binary is cached between runs.
-_WEAVER_CACHE = (
-    Path.home() / ".cache" / "otel-conformance" / "weaver" / _WEAVER_VERSION
-)
+_WEAVER_CACHE = Path.home() / ".cache" / "otel-conformance" / "weaver" / _WEAVER_VERSION
 
 # Set by _provision() to a human-readable reason when the conformance test
 # cannot run in this environment; None means it can.
@@ -81,7 +79,7 @@ def _weaver_on_path_version() -> str | None:
     if weaver is None:
         return None
     try:
-        completed = subprocess.run(  # noqa: S603
+        completed = subprocess.run(
             [weaver, "--version"],
             capture_output=True,
             text=True,
@@ -114,21 +112,15 @@ def _ensure_weaver() -> str | None:
 
     asset = _weaver_asset()
     if asset is None:
-        return (
-            f"no Weaver {_WEAVER_VERSION} release asset for this platform "
-            f"({platform.system()} {platform.machine()})"
-        )
+        return f"no Weaver {_WEAVER_VERSION} release asset for this platform ({platform.system()} {platform.machine()})"
 
-    url = (
-        "https://github.com/open-telemetry/weaver/releases/download/"
-        f"{_WEAVER_VERSION}/{asset}"
-    )
+    url = f"https://github.com/open-telemetry/weaver/releases/download/{_WEAVER_VERSION}/{asset}"
     _WEAVER_CACHE.mkdir(parents=True, exist_ok=True)
     try:
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / asset
             with (
-                urllib.request.urlopen(url, timeout=60) as response,  # noqa: S310
+                urllib.request.urlopen(url, timeout=60) as response,
                 archive.open("wb") as out,
             ):
                 shutil.copyfileobj(response, out)
@@ -158,6 +150,7 @@ def _ensure_registry() -> str | None:
     """
     try:
         from http_conformance import DOMAIN  # noqa: PLC0415
+
         from opentelemetry.conformance import provision  # noqa: PLC0415
     except ImportError as error:
         return f"conformance tooling is not installed: {error}"

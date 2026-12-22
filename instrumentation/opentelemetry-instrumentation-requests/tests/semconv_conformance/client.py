@@ -20,7 +20,6 @@ from __future__ import annotations
 import os
 
 import requests
-
 from otel_http_test_client import CONTENT_TYPE, USER_AGENT, drive
 
 
@@ -28,10 +27,7 @@ def run() -> None:
     """Send the contract at the mock server the runner started."""
     base_url = os.environ.get("MOCK_SERVER_URL")
     if not base_url:
-        raise RuntimeError(
-            "MOCK_SERVER_URL is not set — the runner publishes it for the "
-            "server the package declares"
-        )
+        raise RuntimeError("MOCK_SERVER_URL is not set — the runner publishes it for the server the package declares")
 
     # One session for the whole sequence, so the requests share a connection
     # the way an application's would.

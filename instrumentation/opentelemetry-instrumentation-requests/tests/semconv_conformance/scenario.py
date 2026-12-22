@@ -27,7 +27,7 @@ from opentelemetry.instrumentation.requests import RequestsInstrumentor
 # scenario runs the same whether or not the caller exported a PYTHONPATH.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from client import run  # noqa: E402
+from client import run
 
 RequestsInstrumentor().instrument()
 run()
