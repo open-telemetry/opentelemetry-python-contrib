@@ -326,6 +326,7 @@ class TestAsyncPGInstrumentation(TestBase):
         self.assertFalse(spans[0].status.is_ok)
 
 
+# pylint: disable-next=too-many-public-methods
 class TestAsyncPGSemconvMigration(TestBase):
     def setUp(self):
         super().setUp()
