@@ -118,7 +118,7 @@ class TestBootstrap(TestCase):
         failed_lib = self.installed_libraries[0]
 
         def install_side_effect(packages):
-            if packages == self.installed_libraries or packages == [failed_lib]:
+            if packages in (self.installed_libraries, [failed_lib]):
                 raise RuntimeError("install failed")
 
         self.mock_pip_install.side_effect = install_side_effect
