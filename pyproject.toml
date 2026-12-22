@@ -294,11 +294,8 @@ dev = [
     "pre-commit",
 ]
 build = [
-    "build",
+    "hatchling",
     "packaging",
-    "pip",
-    "setuptools",
-    "wheel",
 ]
 tox = [
     "tox",
