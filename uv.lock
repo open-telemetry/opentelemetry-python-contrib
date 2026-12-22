@@ -4449,7 +4449,6 @@ dependencies = [
     { name = "opentelemetry-instrumentation-wsgi" },
     { name = "opentelemetry-semantic-conventions" },
     { name = "opentelemetry-util-http" },
-    { name = "packaging" },
 ]
 
 [package.optional-dependencies]
@@ -4465,7 +4464,6 @@ requires-dist = [
     { name = "opentelemetry-instrumentation-wsgi", editable = "instrumentation/opentelemetry-instrumentation-wsgi" },
     { name = "opentelemetry-semantic-conventions", git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-semantic-conventions&branch=main" },
     { name = "opentelemetry-util-http", editable = "util/opentelemetry-util-http" },
-    { name = "packaging", specifier = ">=20.0" },
 ]
 provides-extras = ["instruments"]
 
@@ -4505,7 +4503,6 @@ dependencies = [
     { name = "opentelemetry-instrumentation-wsgi" },
     { name = "opentelemetry-semantic-conventions" },
     { name = "opentelemetry-util-http" },
-    { name = "packaging" },
 ]
 
 [package.optional-dependencies]
@@ -4521,7 +4518,6 @@ requires-dist = [
     { name = "opentelemetry-instrumentation-wsgi", editable = "instrumentation/opentelemetry-instrumentation-wsgi" },
     { name = "opentelemetry-semantic-conventions", git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-semantic-conventions&branch=main" },
     { name = "opentelemetry-util-http", editable = "util/opentelemetry-util-http" },
-    { name = "packaging", specifier = ">=21.0" },
 ]
 provides-extras = ["instruments"]
 
@@ -4750,7 +4746,6 @@ dependencies = [
     { name = "opentelemetry-api" },
     { name = "opentelemetry-instrumentation" },
     { name = "opentelemetry-semantic-conventions" },
-    { name = "packaging" },
     { name = "wrapt" },
 ]
 
@@ -4764,7 +4759,6 @@ requires-dist = [
     { name = "opentelemetry-api", git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-api&branch=main" },
     { name = "opentelemetry-instrumentation", editable = "opentelemetry-instrumentation" },
     { name = "opentelemetry-semantic-conventions", git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-semantic-conventions&branch=main" },
-    { name = "packaging", specifier = ">=20.0" },
     { name = "pika", marker = "extra == 'instruments'", specifier = ">=0.12.0" },
     { name = "wrapt", specifier = ">=1.0.0,<3.0.0" },
 ]
@@ -5024,7 +5018,6 @@ dependencies = [
     { name = "opentelemetry-api" },
     { name = "opentelemetry-instrumentation" },
     { name = "opentelemetry-semantic-conventions" },
-    { name = "packaging" },
     { name = "wrapt" },
 ]
 
@@ -5039,7 +5032,6 @@ requires-dist = [
     { name = "opentelemetry-api", git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-api&branch=main" },
     { name = "opentelemetry-instrumentation", editable = "opentelemetry-instrumentation" },
     { name = "opentelemetry-semantic-conventions", git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-semantic-conventions&branch=main" },
-    { name = "packaging", specifier = ">=21.0" },
     { name = "sqlalchemy", marker = "extra == 'instruments'", specifier = ">=1.4.3,<2.2.0" },
     { name = "wrapt", specifier = ">=1.11.2" },
 ]
