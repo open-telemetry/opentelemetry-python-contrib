@@ -27,7 +27,7 @@ from opentelemetry.instrumentation.requests import RequestsInstrumentor
 # scenario runs the same whether or not the caller exported a PYTHONPATH.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from client import run
+from client import run  # pylint: disable=wrong-import-position
 
 RequestsInstrumentor().instrument()
 run()

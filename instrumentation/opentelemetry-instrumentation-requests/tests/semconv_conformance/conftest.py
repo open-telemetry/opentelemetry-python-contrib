@@ -149,6 +149,7 @@ def _ensure_registry() -> str | None:
     the tooling's own provisioner and cache.
     """
     try:
+        # pylint: disable=import-outside-toplevel
         from http_conformance import DOMAIN  # noqa: PLC0415
 
         from opentelemetry.conformance import provision  # noqa: PLC0415
@@ -167,7 +168,7 @@ def _ensure_registry() -> str | None:
 
 def _provision() -> None:
     """Provision Weaver and the registry once, recording any skip reason."""
-    global _skip_reason
+    global _skip_reason  # pylint: disable=global-statement
     reason = _ensure_weaver()
     if reason is not None:
         _skip_reason = reason
