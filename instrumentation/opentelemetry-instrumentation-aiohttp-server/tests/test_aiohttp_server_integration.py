@@ -5,6 +5,7 @@
 
 from enum import Enum
 from http import HTTPStatus
+from unittest.mock import patch
 
 import aiohttp
 import pytest
@@ -13,6 +14,7 @@ from multidict import CIMultiDict
 from pytest_aiohttp.plugin import AiohttpClient
 
 from opentelemetry import trace
+from opentelemetry.instrumentation import aiohttp_server
 from opentelemetry.instrumentation._semconv import (
     HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
     OTEL_SEMCONV_STABILITY_OPT_IN,
@@ -357,22 +359,65 @@ async def test_create_aiohttp_middleware_excluded_urls_without_instrumenting(
 
 
 @pytest.mark.asyncio
-async def test_legacy_middleware_without_instrumenting(test_base: TestBase, aiohttp_client: AiohttpClient) -> None:
+async def test_legacy_middleware_without_instrumenting(
+    test_base: TestBase, aiohttp_client: AiohttpClient, monkeypatch
+) -> None:
+    monkeypatch.setattr(aiohttp_server, "_uninstrumented", False)
+    monkeypatch.setattr(aiohttp_server, "_legacy_fallback_state", None)
+    monkeypatch.setattr(aiohttp_server, "_legacy_fallback_providers", None)
+
     app = aiohttp.web.Application(middlewares=[middleware])
     app.router.add_get("/test-path", default_handler)
     client = await aiohttp_client(app)
 
-    response = await client.get("/test-path")
-    assert response.status == HTTPStatus.OK
+    with (
+        patch.object(
+            aiohttp_server,
+            "get_excluded_urls",
+            wraps=aiohttp_server.get_excluded_urls,
+        ) as mock_excluded_urls,
+        patch.object(
+            aiohttp_server,
+            "_create_metrics",
+            wraps=aiohttp_server._create_metrics,
+        ) as mock_create_metrics,
+    ):
+        assert (await client.get("/test-path")).status == HTTPStatus.OK
+        assert (await client.get("/test-path")).status == HTTPStatus.OK
+
+    assert mock_excluded_urls.call_count == 1
+    assert mock_create_metrics.call_count == 1
 
     spans = test_base.get_finished_spans()
-    assert len(spans) == 1
+    assert len(spans) == 2
     assert spans[0].name == "GET /test-path"
 
     metrics = test_base.get_sorted_metrics(SCOPE)
     assert len(metrics) == 2
     assert metrics[0].name == MetricInstruments.HTTP_SERVER_ACTIVE_REQUESTS
     assert metrics[0].data.data_points[0].value == 0
+    assert metrics[1].name == MetricInstruments.HTTP_SERVER_DURATION
+    assert metrics[1].data.data_points[0].count == 2
+
+
+@pytest.mark.asyncio
+async def test_legacy_middleware_after_uninstrumenting(test_base: TestBase, aiohttp_client: AiohttpClient) -> None:
+    app = aiohttp.web.Application(middlewares=[middleware])
+    app.router.add_get("/test-path", default_handler)
+
+    AioHttpServerInstrumentor().instrument()
+    try:
+        client = await aiohttp_client(app)
+        assert (await client.get("/test-path")).status == HTTPStatus.OK
+        assert len(test_base.get_finished_spans()) == 1
+    finally:
+        AioHttpServerInstrumentor().uninstrument()
+
+    test_base.memory_exporter.clear()
+    assert (await client.get("/test-path")).status == HTTPStatus.OK
+    assert len(test_base.get_finished_spans()) == 0
+    metrics = test_base.get_sorted_metrics(SCOPE)
+    assert len(metrics) == 2
     assert metrics[1].name == MetricInstruments.HTTP_SERVER_DURATION
     assert metrics[1].data.data_points[0].count == 1
 

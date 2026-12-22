@@ -217,6 +217,9 @@ duration_histogram_new = None
 active_requests_counter = None
 _excluded_urls = None
 _sem_conv_opt_in_mode = _StabilityMode.DEFAULT
+_legacy_fallback_state = None
+_legacy_fallback_providers = None
+_uninstrumented = False
 
 
 def _parse_active_request_count_attrs(req_attrs, sem_conv_opt_in_mode: _StabilityMode = _StabilityMode.DEFAULT):
@@ -475,6 +478,10 @@ def _build_aiohttp_middleware(get_state):
         if not is_http_instrumentation_enabled():
             return await handler(request)
 
+        state = get_state()
+        if state is None:
+            return await handler(request)
+
         (
             request_tracer,
             excluded_urls,
@@ -482,7 +489,7 @@ def _build_aiohttp_middleware(get_state):
             hist_old,
             hist_new,
             active_counter,
-        ) = get_state()
+        ) = state
 
         if excluded_urls.url_disabled(request.url.path):
             return await handler(request)
@@ -588,6 +595,9 @@ def create_aiohttp_middleware(
 
 
 def _get_legacy_middleware_state():
+    if _uninstrumented:
+        return None
+
     if tracer is not None and _excluded_urls is not None and active_requests_counter is not None:
         return (
             tracer,
@@ -597,6 +607,13 @@ def _get_legacy_middleware_state():
             duration_histogram_new,
             active_requests_counter,
         )
+
+    global _legacy_fallback_state  # pylint: disable=global-statement
+    global _legacy_fallback_providers  # pylint: disable=global-statement
+
+    current_providers = (trace.get_tracer_provider(), metrics.get_meter_provider())
+    if _legacy_fallback_state is not None and _legacy_fallback_providers == current_providers:
+        return _legacy_fallback_state
 
     sem_conv_opt_in_mode = _get_sem_conv_opt_in_mode()
     excluded_urls = get_excluded_urls("AIOHTTP_SERVER")
@@ -609,7 +626,7 @@ def _get_legacy_middleware_state():
         hist_new,
         active_counter,
     ) = _create_metrics(sem_conv_opt_in_mode)
-    return (
+    _legacy_fallback_state = (
         fallback_tracer,
         excluded_urls,
         sem_conv_opt_in_mode,
@@ -617,6 +634,8 @@ def _get_legacy_middleware_state():
         hist_new,
         active_counter,
     )
+    _legacy_fallback_providers = current_providers
+    return _legacy_fallback_state
 
 
 middleware = _build_aiohttp_middleware(_get_legacy_middleware_state)  # for backwards compatibility
@@ -647,6 +666,14 @@ class AioHttpServerInstrumentor(BaseInstrumentor):
     """
 
     def _instrument(self, **kwargs):
+        global _legacy_fallback_state  # pylint: disable=global-statement
+        global _legacy_fallback_providers  # pylint: disable=global-statement
+        global _uninstrumented  # pylint: disable=global-statement
+
+        _legacy_fallback_state = None
+        _legacy_fallback_providers = None
+        _uninstrumented = False
+
         sem_conv_opt_in_mode = _get_sem_conv_opt_in_mode()
 
         tracer_provider = kwargs.get("tracer_provider", None)
@@ -687,6 +714,9 @@ class AioHttpServerInstrumentor(BaseInstrumentor):
         web.Application = self._original_app
         global _excluded_urls  # pylint: disable=global-statement
         global _sem_conv_opt_in_mode  # pylint: disable=global-statement
+        global _legacy_fallback_state  # pylint: disable=global-statement
+        global _legacy_fallback_providers  # pylint: disable=global-statement
+        global _uninstrumented  # pylint: disable=global-statement
         global tracer  # pylint: disable=global-statement
         global meter_old  # pylint: disable=global-statement
         global meter_new  # pylint: disable=global-statement
@@ -696,6 +726,9 @@ class AioHttpServerInstrumentor(BaseInstrumentor):
 
         _excluded_urls = None
         _sem_conv_opt_in_mode = _StabilityMode.DEFAULT
+        _legacy_fallback_state = None
+        _legacy_fallback_providers = None
+        _uninstrumented = True
         tracer = None
         meter_old = None
         meter_new = None
