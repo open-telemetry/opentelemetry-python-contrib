@@ -119,6 +119,20 @@ For example,
         client_response_hook=client_response_hook,
     )
 
+Exclude internal send/receive spans
+***********************************
+To skip the internal ``http send`` and ``http receive`` spans, set the environment variable
+``OTEL_PYTHON_ASGI_EXCLUDE_SPANS`` to a comma delimited list of ``send`` and/or ``receive``,
+or pass the ``exclude_spans`` keyword argument to ``OpenTelemetryMiddleware``.
+
+For example,
+::
+
+    export OTEL_PYTHON_ASGI_EXCLUDE_SPANS="send,receive"
+
+The ``exclude_spans`` argument takes precedence over the environment variable. The setting also applies
+to instrumentations built on this middleware, such as FastAPI and Starlette.
+
 Capture HTTP request and response headers
 *****************************************
 You can configure the agent to capture specified HTTP headers as span attributes, according to the
@@ -209,6 +223,27 @@ will replace the value of headers such as ``session-id`` and ``set-cookie`` with
 Note:
     The environment variable names used to capture HTTP headers are still experimental, and thus are subject to change.
 
+Capture HTTP request body
+*************************
+To capture the HTTP request body in the ``http.request.body.content`` span attribute, pass
+``capture_request_body=True``. ``captured_request_body_size`` sets the maximum number of bytes of the body to
+capture and must be positive. Default is ``1024``.
+
+.. code-block:: python
+
+    from opentelemetry.instrumentation.asgi import OpenTelemetryMiddleware
+
+    OpenTelemetryMiddleware(app, capture_request_body=True, captured_request_body_size=4096)
+
+Only the ``http.request`` messages the application receives are captured, and only on SERVER spans. The body is
+recorded as a string for textual content types, else as bytes. Bodies with a ``Content-Encoding`` are not captured.
+
+Note:
+    The request body may contain sensitive data. This feature and the attribute are experimental, and thus are
+    subject to change.
+
+.. include:: /_includes/http-semconv.rst
+
 API
 ---
 """
@@ -268,6 +303,7 @@ from opentelemetry.instrumentation.utils import (
 from opentelemetry.metrics import get_meter
 from opentelemetry.propagators.textmap import Getter, Setter
 from opentelemetry.semconv._incubating.attributes.http_attributes import (
+    HTTP_REQUEST_BODY_CONTENT,
     HTTP_SERVER_NAME,
     HTTP_TARGET,
 )
@@ -279,6 +315,7 @@ from opentelemetry.semconv._incubating.metrics.http_metrics import (
     create_http_server_request_body_size,
     create_http_server_response_body_size,
 )
+from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.semconv.metrics import MetricInstruments
 from opentelemetry.semconv.metrics.http_metrics import (
     HTTP_SERVER_REQUEST_DURATION,
@@ -297,9 +334,16 @@ from opentelemetry.util.http import (
     normalise_response_header_name,
     normalize_user_agent,
     parse_excluded_urls,
+    redact_query_string,
     redact_url,
     sanitize_method,
 )
+from opentelemetry.util.http._body_capture import (
+    BodyBuffer,
+    create_body_buffer,
+)
+
+OTEL_PYTHON_ASGI_EXCLUDE_SPANS = "OTEL_PYTHON_ASGI_EXCLUDE_SPANS"
 
 
 class ASGIGetter(Getter[dict]):
@@ -363,9 +407,12 @@ def collect_request_attributes(scope, sem_conv_opt_in_mode=_StabilityMode.DEFAUL
     dictionary to be used as span creation attributes."""
     server_host, port, http_url = get_host_port_url_tuple(scope)
     query_string = scope.get("query_string")
-    if query_string and http_url:
+    if query_string:
         if isinstance(query_string, bytes):
             query_string = query_string.decode("utf8")
+        # Redact before unquoting so encoded delimiters stay within their values.
+        query_string = redact_query_string(query_string)
+    if query_string and http_url:
         http_url += "?" + urllib.parse.unquote(query_string)
     result = {}
 
@@ -574,6 +621,11 @@ class OpenTelemetryMiddleware:
         meter_provider: The optional meter provider to use. If omitted
             the current globally configured one is used.
         exclude_spans: Optionally exclude HTTP `send` and/or `receive` spans from the trace.
+            Defaults to the value of ``OTEL_PYTHON_ASGI_EXCLUDE_SPANS``.
+        capture_request_body: Whether to capture the request body as a span
+            attribute.
+        captured_request_body_size: Maximum number of bytes of the request body
+            to capture. Must be positive.
     """
 
     # pylint: disable=too-many-branches,too-many-positional-arguments
@@ -593,7 +645,11 @@ class OpenTelemetryMiddleware:
         http_capture_headers_server_response: list[str] | None = None,
         http_capture_headers_sanitize_fields: list[str] | None = None,
         exclude_spans: list[typing.Literal["receive", "send"]] | None = None,
+        capture_request_body: bool = False,
+        captured_request_body_size: int = 1024,
     ):
+        if captured_request_body_size <= 0:
+            raise ValueError(f"captured_request_body_size must be positive, got {captured_request_body_size}")
         # initialize semantic conventions opt-in if needed
         _OpenTelemetrySemanticConventionStability._initialize()
         sem_conv_opt_in_mode = _OpenTelemetrySemanticConventionStability._get_opentelemetry_stability_opt_in_mode(
@@ -696,8 +752,38 @@ class OpenTelemetryMiddleware:
             or (get_custom_headers(OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS))
             or []
         )
-        self.exclude_receive_span = "receive" in exclude_spans if exclude_spans else False
-        self.exclude_send_span = "send" in exclude_spans if exclude_spans else False
+        if exclude_spans is None:
+            exclude_spans = get_custom_headers(OTEL_PYTHON_ASGI_EXCLUDE_SPANS)
+        self.exclude_receive_span = "receive" in exclude_spans
+        self.exclude_send_span = "send" in exclude_spans
+        self._capture_request_body = capture_request_body
+        self._captured_request_body_size = captured_request_body_size
+
+    def _create_request_body_buffer(self, span: Span, scope: typing.Mapping[str, Any]) -> BodyBuffer | None:
+        if not (
+            self._capture_request_body
+            and scope["type"] == "http"
+            and span.is_recording()
+            and span.kind == trace.SpanKind.SERVER
+        ):
+            return None
+        content_type = asgi_getter.get(scope, "content-type")
+        content_encoding = asgi_getter.get(scope, "content-encoding")
+        return create_body_buffer(
+            self._captured_request_body_size,
+            content_type[0] if content_type else None,
+            ",".join(content_encoding) if content_encoding else None,
+        )
+
+    def _collect_custom_request_headers_attributes(self, scope) -> dict[str, list[str]]:
+        if not self.http_capture_headers_server_request:
+            return {}
+        return collect_custom_headers_attributes(
+            scope,
+            self.http_capture_headers_sanitize_fields,
+            self.http_capture_headers_server_request,
+            normalise_request_header_name,
+        )
 
     # pylint: disable=too-many-statements
     async def __call__(
@@ -728,6 +814,10 @@ class OpenTelemetryMiddleware:
 
         attributes = collect_request_attributes(scope, self._sem_conv_opt_in_mode)
         attributes.update(additional_attributes)
+        # Captured request headers are only added to SERVER spans, which
+        # _start_internal_or_server_span creates when there is no current span.
+        if trace.get_current_span() is trace.INVALID_SPAN:
+            attributes.update(self._collect_custom_request_headers_attributes(scope))
         span, token = _start_internal_or_server_span(
             tracer=self.tracer,
             span_name=span_name,
@@ -743,28 +833,18 @@ class OpenTelemetryMiddleware:
 
         if scope["type"] == "http":
             self.active_requests_counter.add(1, active_requests_count_attrs)
+        body_buffer: BodyBuffer | None = None
         try:
             with trace.use_span(span, end_on_exit=False) as current_span:
                 if current_span.is_recording():
-                    for key, value in attributes.items():
-                        current_span.set_attribute(key, value)
-
-                    if current_span.kind == trace.SpanKind.SERVER:
-                        custom_attributes = (
-                            collect_custom_headers_attributes(
-                                scope,
-                                self.http_capture_headers_sanitize_fields,
-                                self.http_capture_headers_server_request,
-                                normalise_request_header_name,
-                            )
-                            if self.http_capture_headers_server_request
-                            else {}
-                        )
-                        if len(custom_attributes) > 0:
-                            current_span.set_attributes(custom_attributes)
+                    current_span.set_attributes(attributes)
 
                 if callable(self.server_request_hook):
                     self.server_request_hook(current_span, scope)
+
+                body_buffer = self._create_request_body_buffer(current_span, scope)
+                if body_buffer is not None:
+                    receive = _get_capturing_receive(receive, body_buffer)
 
                 otel_receive = self._get_otel_receive(span_name, scope, receive)
 
@@ -774,9 +854,27 @@ class OpenTelemetryMiddleware:
                     scope,
                     send,
                     attributes,
+                    body_buffer,
                 )
 
                 await self.app(scope, otel_receive, otel_send)
+        except Exception as exc:
+            # When an error status was already sent, _set_status has derived
+            # error.type from it ("500"), and the conventions accept either that
+            # or the exception type. Keep the status-derived value rather than
+            # overwriting it, so a streaming response that sends 5xx and then
+            # fails keeps reporting the code its consumers already query on.
+            #
+            # Cancellation is not reported: asyncio.CancelledError derives from
+            # BaseException, so `except Exception` never sees it, which is the
+            # same line trace.use_span draws for what counts as an error
+            # (open-telemetry/opentelemetry-python#4484).
+            if _report_new(self._sem_conv_opt_in_mode) and ERROR_TYPE not in attributes:
+                error_type = type(exc).__qualname__
+                attributes[ERROR_TYPE] = error_type
+                if span.is_recording():
+                    span.set_attribute(ERROR_TYPE, error_type)
+            raise
         finally:
             if scope["type"] == "http":
                 target = _collect_target_attribute(scope)
@@ -844,6 +942,7 @@ class OpenTelemetryMiddleware:
             if token:
                 context.detach(token)
             if span.is_recording():
+                _set_request_body_attribute(span, body_buffer)
                 span.end()
 
     # pylint: enable=too-many-branches
@@ -931,6 +1030,7 @@ class OpenTelemetryMiddleware:
         scope,
         send,
         duration_attrs,
+        body_buffer: BodyBuffer | None = None,
     ):
         expecting_trailers = False
 
@@ -983,9 +1083,38 @@ class OpenTelemetryMiddleware:
                 and message["type"] == "http.response.trailers"
                 and not message.get("more_trailers", False)
             ):
+                _set_request_body_attribute(server_span, body_buffer)
                 server_span.end()
 
         return otel_send
+
+
+def _get_capturing_receive(
+    receive: Callable[[], Awaitable[typing.MutableMapping[str, Any]]],
+    body_buffer: BodyBuffer,
+) -> Callable[[], Awaitable[typing.MutableMapping[str, Any]]]:
+    """Wraps receive to copy the request body chunks the application reads."""
+    position = 0
+
+    @wraps(receive)
+    async def capturing_receive() -> typing.MutableMapping[str, Any]:
+        nonlocal position
+        message = await receive()
+        if message.get("type") == "http.request":
+            body = message.get("body", b"")
+            body_buffer.write(position, body)
+            position += len(body)
+        return message
+
+    return capturing_receive
+
+
+def _set_request_body_attribute(span: Span, body_buffer: BodyBuffer | None) -> None:
+    if body_buffer is None or not span.is_recording():
+        return
+    body = body_buffer.to_attribute_value()
+    if body is not None:
+        span.set_attribute(HTTP_REQUEST_BODY_CONTENT, body)
 
 
 def _parse_duration_attrs(req_attrs, sem_conv_opt_in_mode=_StabilityMode.DEFAULT):

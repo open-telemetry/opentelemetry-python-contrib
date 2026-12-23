@@ -17,17 +17,7 @@ from vertexai.preview.generative_models import (
 )
 
 from opentelemetry.instrumentation.vertexai import VertexAIInstrumentor
-
-# Backward compatibility for InMemoryLogExporter -> InMemoryLogRecordExporter rename
-try:
-    from opentelemetry.sdk._logs._internal.export.in_memory_log_exporter import (  # pylint: disable=no-name-in-module
-        InMemoryLogRecordExporter,
-    )
-except ImportError:
-    # Fallback to old name for compatibility with older SDK versions
-    from opentelemetry.sdk._logs._internal.export.in_memory_log_exporter import (
-        InMemoryLogExporter as InMemoryLogRecordExporter,
-    )
+from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,

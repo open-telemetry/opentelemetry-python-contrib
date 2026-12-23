@@ -47,7 +47,7 @@ The Python auto-instrumentation libraries for [OpenTelemetry](https://openteleme
   * [Releasing a package as `1.0` stable](#releasing-a-package-as-10-stable)
 * [Semantic Convention status of instrumentations](#semantic-convention-status-of-instrumentations)
 * [Contributing](#contributing)
-* [Thanks to all the people who already contributed](#thanks-to-all-the-people-who-already-contributed)
+* [Thanks to all of our contributors](#thanks-to-all-of-our-contributors)
 
 ## Installation
 
@@ -75,6 +75,22 @@ install](https://pip.pypa.io/en/stable/topics/local-project-installs/#editable-i
 
 ```sh
 pip install -e ./instrumentation/opentelemetry-instrumentation-{integration}
+```
+
+Release artifacts can be verified using [GitHub Artifact Attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations):
+
+```sh
+# For general releases (tagged v<version>):
+gh attestation verify <wheel-or-sdist-file> \
+  --repo open-telemetry/opentelemetry-python-contrib \
+  --signer-workflow open-telemetry/opentelemetry-python-contrib/.github/workflows/release.yml \
+  --source-digest "$(git rev-parse v<version>^{commit})"
+
+# For per-package releases (tagged <package>==<version>):
+gh attestation verify <wheel-or-sdist-file> \
+  --repo open-telemetry/opentelemetry-python-contrib \
+  --signer-workflow open-telemetry/opentelemetry-python-contrib/.github/workflows/package-release.yml \
+  --source-digest "$(git rev-parse '<package>==<version>^{commit}')"
 ```
 
 ## Releasing
@@ -125,7 +141,6 @@ For more information about the maintainer role, see the [community repository](h
 - [Diego Hurtado](https://github.com/ocelotl), Dash0
 - [Dylan Russell](https://github.com/dylanrussell), Google
 - [Héctor Hernández](https://github.com/hectorhdzg), Microsoft
-- [Keith Decker](https://github.com/keith-decker), Cisco/Splunk
 - [Liudmila Molkova](https://github.com/lmolkova), Google
 - [Mike Goldsmith](https://github.com/MikeGoldsmith), Honeycomb
 - [Pablo Collins](https://github.com/pmcollins), Splunk
@@ -139,6 +154,7 @@ For more information about the approver role, see the [community repository](htt
 - [Alex Boten](https://github.com/codeboten), Maintainer
 - [Ashutosh Goel](https://github.com/ashu658), Approver
 - [Jeremy Voss](https://github.com/jeremydvoss), Approver
+- [Keith Decker](https://github.com/keith-decker), Approver
 - [Nathaniel Ruiz Nowell](https://github.com/NathanielRN), Approver
 - [Nikolay Sokolik](https://github.com/nikosokolik), Approver
 - [Nikolay Sokolik](https://github.com/oxeye-nikolay), Approver
