@@ -35,13 +35,13 @@ exceptiongroup==1.2.2 ; python_full_version < '3.11'
     # via
     #   anyio
     #   pytest
-h11==0.14.0
+h11==0.16.0
     # via httpcore
-httpcore==1.0.7
+httpcore==1.0.9
     # via httpx
 httpx==0.28.1
     # via -r instrumentation/opentelemetry-instrumentation-starlette/test-requirements.in
-idna==3.10
+idna==3.22
     # via
     #   anyio
     #   httpx
@@ -64,7 +64,7 @@ requests==2.33.1
     # via
     #   -c dev-requirements.txt
     #   -r instrumentation/opentelemetry-instrumentation-starlette/test-requirements.in
-starlette==0.46.2
+starlette==0.52.1
     # via opentelemetry-instrumentation-starlette
 tomli==2.2.1 ; python_full_version < '3.11'
     # via pytest
@@ -74,12 +74,15 @@ typing-extensions==4.14.0
     #   asgiref
     #   opentelemetry-api
     #   opentelemetry-semantic-conventions
+    #   starlette
 urllib3==2.8.0
     # via
     #   -r instrumentation/opentelemetry-instrumentation-starlette/test-requirements.in
     #   requests
 wrapt==1.14.1
-    # via opentelemetry-instrumentation
+    # via
+    #   opentelemetry-instrumentation
+    #   opentelemetry-util-http
 
 # The following packages were excluded from the output:
 # opentelemetry-api
