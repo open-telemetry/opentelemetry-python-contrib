@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-tornado`: fix `http.server.active_requests` going negative for requests rejected before `prepare` (e.g. 405, failed XSRF check)
