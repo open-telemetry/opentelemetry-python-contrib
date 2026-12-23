@@ -1,6 +1,7 @@
 asgiref==3.8.1
 Deprecated==1.2.14
-dnspython==2.8.0
+dnspython==2.8.0 ; python_version < "3.11"
+dnspython==2.9.2 ; python_version >= "3.11"
 iniconfig==2.0.0
 packaging==24.0
 pluggy==1.6.0
