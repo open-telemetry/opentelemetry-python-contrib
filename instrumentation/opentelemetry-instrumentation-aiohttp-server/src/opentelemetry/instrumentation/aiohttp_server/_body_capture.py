@@ -9,9 +9,10 @@ This feature is experimental.
 
 from __future__ import annotations
 
+import asyncio
 import functools
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import wrapt
 from aiohttp import StreamReader
@@ -23,6 +24,8 @@ if TYPE_CHECKING:
 else:
     # ObjectProxy is only subscriptable at runtime from wrapt 2.5.
     _StreamReaderProxy = wrapt.ObjectProxy
+
+_T = TypeVar("_T")
 
 # StreamReader methods that do not move the read position, including the ones
 # that add received data to the stream.
@@ -65,31 +68,38 @@ class CapturingStreamReader(_StreamReaderProxy):
         self._self_buffer.write(self._self_position, data)
         self._self_position += len(data)
 
-    async def read(self, *args: Any, **kwargs: Any) -> bytes:
-        data = await self.__wrapped__.read(*args, **kwargs)
-        self._self_capture(data)
-        return data
-
-    async def readany(self, *args: Any, **kwargs: Any) -> bytes:
-        data = await self.__wrapped__.readany(*args, **kwargs)
-        self._self_capture(data)
-        return data
-
-    async def readline(self, *args: Any, **kwargs: Any) -> bytes:
-        data = await self.__wrapped__.readline(*args, **kwargs)
-        self._self_capture(data)
-        return data
-
-    async def readexactly(self, *args: Any, **kwargs: Any) -> bytes:
-        data = await self.__wrapped__.readexactly(*args, **kwargs)
-        self._self_capture(data)
-        return data
-
-    async def readchunk(self, *args: Any, **kwargs: Any) -> Any:
-        result = await self.__wrapped__.readchunk(*args, **kwargs)
-        # A tuple of the data and whether it ends an HTTP chunk.
+    async def _self_capture_read(self, operation: Awaitable[_T]) -> _T:
+        try:
+            result = await operation
+        except asyncio.IncompleteReadError as exc:
+            # The application receives the bytes that were read in the error.
+            self._self_capture(exc.partial)
+            raise
+        except BaseException:
+            # A failed or cancelled read may have consumed bytes, so the
+            # position is unknown. Stop capturing instead of joining parts of
+            # the body that are not contiguous.
+            self._self_position = None
+            raise
+        # readchunk returns a tuple of the data and whether it ends an HTTP
+        # chunk.
         self._self_capture(result[0] if isinstance(result, tuple) else result)
         return result
+
+    async def read(self, *args: Any, **kwargs: Any) -> bytes:
+        return await self._self_capture_read(self.__wrapped__.read(*args, **kwargs))
+
+    async def readany(self, *args: Any, **kwargs: Any) -> bytes:
+        return await self._self_capture_read(self.__wrapped__.readany(*args, **kwargs))
+
+    async def readline(self, *args: Any, **kwargs: Any) -> bytes:
+        return await self._self_capture_read(self.__wrapped__.readline(*args, **kwargs))
+
+    async def readexactly(self, *args: Any, **kwargs: Any) -> bytes:
+        return await self._self_capture_read(self.__wrapped__.readexactly(*args, **kwargs))
+
+    async def readchunk(self, *args: Any, **kwargs: Any) -> Any:
+        return await self._self_capture_read(self.__wrapped__.readchunk(*args, **kwargs))
 
     def read_nowait(self, *args: Any, **kwargs: Any) -> bytes:
         data = self.__wrapped__.read_nowait(*args, **kwargs)
@@ -111,9 +121,7 @@ class CapturingStreamReader(_StreamReaderProxy):
         return type(self.__wrapped__).iter_chunks(self, *args, **kwargs)
 
     async def _self_readuntil(self, *args: Any, **kwargs: Any) -> bytes:
-        data = await self.__wrapped__.readuntil(*args, **kwargs)
-        self._self_capture(data)
-        return data
+        return await self._self_capture_read(self.__wrapped__.readuntil(*args, **kwargs))
 
     def _self_unread_data(self, *args: Any, **kwargs: Any) -> None:
         self.__wrapped__.unread_data(*args, **kwargs)

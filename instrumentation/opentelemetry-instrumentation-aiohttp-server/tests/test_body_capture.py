@@ -9,6 +9,7 @@ from unittest import mock
 import aiohttp
 import pytest
 from aiohttp import web
+from aiohttp.http_exceptions import LineTooLong
 
 from opentelemetry import trace
 from opentelemetry.instrumentation._semconv import (
@@ -365,10 +366,11 @@ async def test_sem_conv_modes(test_base, aiohttp_client, mode):
     assert get_server_span(test_base).attributes[HTTP_REQUEST_BODY_CONTENT] == "hello"
 
 
-def make_stream(data):
+def make_stream(data, eof=True):
     stream = aiohttp.StreamReader(mock.Mock(_reading_paused=False), 2**16, loop=asyncio.get_running_loop())
     stream.feed_data(data)
-    stream.feed_eof()
+    if eof:
+        stream.feed_eof()
     buffer = BodyBuffer(1024, "text/plain")
     return CapturingStreamReader(stream, buffer), buffer
 
@@ -400,6 +402,47 @@ async def test_unknown_method_stops_capture():
     assert buffer.to_attribute_value() == "hello "
 
 
+@pytest.mark.asyncio
+async def test_incomplete_read_captured():
+    stream, buffer = make_stream(b"hello world")
+    assert await stream.readexactly(6) == b"hello "
+    with pytest.raises(asyncio.IncompleteReadError) as exc_info:
+        await stream.readexactly(10)
+    assert exc_info.value.partial == b"world"
+    assert buffer.to_attribute_value() == "hello world"
+
+
+@pytest.mark.asyncio
+async def test_failed_read_stops_capture():
+    stream, buffer = make_stream(b"hello\n" + b"x" * (2**17 + 1) + b"\nworld")
+    assert await stream.readline() == b"hello\n"
+    # The exception for a line over the limit depends on the aiohttp version.
+    with pytest.raises((ValueError, LineTooLong)):
+        await stream.readline()
+    assert (await stream.read()).endswith(b"world")
+    assert buffer.to_attribute_value() == "hello\n"
+
+
+@pytest.mark.asyncio
+async def test_cancelled_read_stops_capture():
+    stream, buffer = make_stream(b"hello ", eof=False)
+    assert await stream.read(2) == b"he"
+    read = asyncio.create_task(stream.read())
+    await asyncio.sleep(0)
+    read.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await read
+    # The cancelled read already took the rest of the first chunk.
+    stream.feed_data(b"world")
+    stream.feed_eof()
+    assert await stream.read() == b"world"
+    assert buffer.to_attribute_value() == "he"
+
+
+@pytest.mark.skipif(
+    not hasattr(aiohttp.StreamReader, "set_read_chunk_size"),
+    reason="set_read_chunk_size was added in aiohttp 3.14.0",
+)
 @pytest.mark.asyncio
 async def test_non_consuming_methods_keep_capturing():
     stream, buffer = make_stream(b"hello")
