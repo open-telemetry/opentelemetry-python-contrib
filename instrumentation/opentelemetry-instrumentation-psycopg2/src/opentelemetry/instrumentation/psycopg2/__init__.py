@@ -344,10 +344,7 @@ class DatabaseApiIntegration(dbapi.DatabaseApiIntegration):
         # a psycopg2 connection class (e.g. a plain callable or a proxy).
         connection_factory = kwargs.get("connection_factory") or PgConnection
         if len(args) < 2 and isinstance(connection_factory, type) and issubclass(connection_factory, PgConnection):
-            kwargs["connection_factory"] = _new_connection_factory(
-                db_api=self,
-                base_factory=connection_factory,
-            )
+            kwargs["connection_factory"] = _new_connection_factory(connection_factory)
         connection = connect_method(*args, **kwargs)
         self.get_connection_attributes(connection)
         return connection
@@ -407,6 +404,7 @@ def _new_cursor_factory(
 
     class TracedCursorFactory(base_factory):
         _otel_traced = True
+        _otel_db_api: dbapi.DatabaseApiIntegration = db_api
 
         def execute(self, *args, **kwargs):
             return _cursor_tracer.traced_execution(self, super().execute, *args, **kwargs)
@@ -420,35 +418,45 @@ def _new_cursor_factory(
     return TracedCursorFactory
 
 
-def _new_connection_factory(
-    db_api: dbapi.DatabaseApiIntegration,
-    base_factory: type[PgConnection],
-) -> type[PgConnection]:
-    # One traced class per cursor factory, so repeated cursor() calls
-    # reuse the same class instead of creating a new one each time. Weak, so
-    # that a long-lived connection doesn't keep unused classes alive.
-    traced_cursor_factories: weakref.WeakValueDictionary[type, type] = weakref.WeakValueDictionary()
+def _new_connection_factory(base_factory: type[PgConnection]) -> type[PgConnection]:
+    # One traced class per integration and cursor factory, so repeated
+    # cursor() calls reuse the same class instead of creating a new one each
+    # time. Weak, so that a long-lived connection doesn't keep unused classes
+    # alive.
+    traced_cursor_factories: weakref.WeakValueDictionary[tuple[dbapi.DatabaseApiIntegration, type], type] = (
+        weakref.WeakValueDictionary()
+    )
 
-    def _traced(cursor_factory: Any) -> Any:
-        # psycopg2 also accepts plain callables, which can't be subclassed
-        if not isinstance(cursor_factory, type) or getattr(cursor_factory, "_otel_traced", False):
+    def _traced(cursor_factory: Any, cursor_db_api: dbapi.DatabaseApiIntegration) -> Any:
+        # Only cursor classes are wrapped. psycopg2 also accepts plain
+        # callables, which can't be subclassed.
+        if (
+            not isinstance(cursor_factory, type)
+            or not issubclass(cursor_factory, pg_cursor)
+            or getattr(cursor_factory, "_otel_traced", False)
+        ):
             return cursor_factory
-        traced = traced_cursor_factories.get(cursor_factory)
+        key = (cursor_db_api, cursor_factory)
+        traced = traced_cursor_factories.get(key)
         if traced is None:
-            traced = _new_cursor_factory(db_api=db_api, base_factory=cursor_factory)
-            traced_cursor_factories[cursor_factory] = traced
+            traced = _new_cursor_factory(db_api=cursor_db_api, base_factory=cursor_factory)
+            traced_cursor_factories[key] = traced
         return traced
 
     class TracedConnectionFactory(base_factory):
         def cursor(self, *args, **kwargs):
-            # uninstrument_connection() removes the traced cursor_factory
-            if not getattr(self.cursor_factory, "_otel_traced", False):
+            # Take the integration from the current cursor_factory and not
+            # from connect(): uninstrument_connection() removes the traced
+            # factory and instrument_connection() sets one with a new
+            # integration.
+            cursor_db_api = getattr(self.cursor_factory, "_otel_db_api", None)
+            if cursor_db_api is None:
                 return super().cursor(*args, **kwargs)
             # cursor(name=None, cursor_factory=None, ...)
             if len(args) >= 2 and args[1] is not None:
-                args = (args[0], _traced(args[1]), *args[2:])
+                args = (args[0], _traced(args[1], cursor_db_api), *args[2:])
             elif kwargs.get("cursor_factory") is not None:
-                kwargs["cursor_factory"] = _traced(kwargs["cursor_factory"])
+                kwargs["cursor_factory"] = _traced(kwargs["cursor_factory"], cursor_db_api)
             return super().cursor(*args, **kwargs)
 
     return TracedConnectionFactory

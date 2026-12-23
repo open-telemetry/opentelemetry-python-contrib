@@ -255,6 +255,40 @@ class TestPostgresqlIntegration(TestBase):  # pylint: disable=too-many-public-me
         cursor.execute("SELECT * FROM test")
         self.assertEqual(len(self.memory_exporter.get_finished_spans()), 1)
 
+    def test_cursor_factory_class_that_is_not_a_cursor_subclass_is_not_wrapped(self):
+        class NotACursor:
+            def __init__(self, *args, **kwargs):
+                pass
+
+        Psycopg2Instrumentor().instrument()
+
+        cnx = psycopg2.connect(database="test")
+        self.assertIs(type(cnx.cursor(cursor_factory=NotACursor)), NotACursor)
+        self.assertIs(type(cnx.cursor(None, NotACursor)), NotACursor)
+
+    def test_cursor_factory_in_cursor_call_uses_tracer_provider_of_reinstrumented_connection(self):
+        Psycopg2Instrumentor().instrument()
+
+        cnx = psycopg2.connect(database="test")
+        # Keep the cursors alive, so that their traced classes stay cached
+        old = cnx.cursor(cursor_factory=MockCursor)
+        old.execute("SELECT * FROM test")
+        self.assertEqual(len(self.memory_exporter.get_finished_spans()), 1)
+        self.memory_exporter.clear()
+
+        tracer_provider, exporter = self.create_tracer_provider()
+        cnx = Psycopg2Instrumentor().uninstrument_connection(cnx)
+        cnx = Psycopg2Instrumentor().instrument_connection(cnx, tracer_provider=tracer_provider)
+        first = cnx.cursor(cursor_factory=MockCursor)
+        first.execute("SELECT * FROM test")
+        second = cnx.cursor(cursor_factory=MockCursor)
+        second.execute("SELECT * FROM test")
+
+        self.assertIs(type(first), type(second))
+        self.assertIsNot(type(first), type(old))
+        self.assertEqual(len(self.memory_exporter.get_finished_spans()), 0)
+        self.assertEqual(len(exporter.get_finished_spans()), 2)
+
     def test_span_name(self):
         Psycopg2Instrumentor().instrument()
 
