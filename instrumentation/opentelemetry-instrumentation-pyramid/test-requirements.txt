@@ -16,8 +16,8 @@ tomli==2.0.1
 translationstring==1.4
 typing_extensions==4.14.0
 venusian==3.1.0
-WebOb==1.8.9
-Werkzeug==3.0.6
+WebOb==1.8.11
+Werkzeug==3.1.9
 wrapt==1.17.3 ; python_version < "3.15"
 wrapt==2.4.0 ; python_version >= "3.15"
 zipp==3.19.2
