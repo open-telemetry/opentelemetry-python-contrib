@@ -213,8 +213,8 @@ API
 """
 
 from collections import namedtuple
-from collections.abc import Collection, Mapping
-from functools import partial
+from collections.abc import Awaitable, Callable, Collection, Mapping
+from functools import partial, wraps
 from logging import getLogger
 from time import time_ns
 from timeit import default_timer
@@ -321,7 +321,6 @@ _OTEL_PATCHED_KEY = "_otel_patched_key"
 _START_TIME = "start_time"
 _METRICS_RECORDED = "metrics_recorded"
 _REQUEST_BODY_BUFFER = "request_body_buffer"
-_REQUEST_BODY_POSITION = "request_body_position"
 
 _excluded_urls = get_excluded_urls("TORNADO")
 _traced_request_attrs = get_traced_request_attrs("TORNADO")
@@ -580,8 +579,6 @@ def patch_handler_class(
             captured_request_body_size,
         ),
     )
-    if captured_request_body_size is not None:
-        _wrap(cls, "data_received", _data_received)
     _wrap(
         cls,
         "log_exception",
@@ -618,9 +615,6 @@ def unpatch_handler_class(cls):
 
     unwrap(cls, "prepare")
     unwrap(cls, "log_exception")
-    # data_received is only wrapped when request body capture is enabled.
-    if isinstance(cls.__dict__.get("data_received"), wrapt.FunctionWrapper):
-        unwrap(cls, "data_received")
     if issubclass(cls, tornado.websocket.WebSocketHandler):
         unwrap(cls, "on_close")
     else:
@@ -683,23 +677,28 @@ def _start_request_body_capture(
         return
     # Tornado reads the whole body before prepare, except for handlers that
     # stream it to data_received, in which case the body is empty here.
-    body = handler.request.body or b""
-    body_buffer.write(0, body)
+    body_buffer.write(0, handler.request.body or b"")
     otel_handler_state[_REQUEST_BODY_BUFFER] = body_buffer
-    otel_handler_state[_REQUEST_BODY_POSITION] = len(body)
+    # Wrap the method on the handler instead of its class so that chunks are
+    # captured exactly once when a subclass overrides it, whether or not the
+    # override calls super().
+    handler.data_received = _get_capturing_data_received(handler.data_received, body_buffer)
 
 
-def _data_received(func, handler, args, kwargs):
-    otel_handler_state = getattr(handler, _HANDLER_STATE_KEY, None)
-    body_buffer: BodyBuffer | None = (
-        otel_handler_state.get(_REQUEST_BODY_BUFFER) if otel_handler_state is not None else None
-    )
-    if body_buffer is not None and args:
-        chunk = args[0]
-        position = otel_handler_state[_REQUEST_BODY_POSITION]
+def _get_capturing_data_received(
+    data_received: Callable[[bytes], Awaitable[None] | None],
+    body_buffer: BodyBuffer,
+) -> Callable[[bytes], Awaitable[None] | None]:
+    position = 0
+
+    @wraps(data_received)
+    def capturing_data_received(chunk: bytes) -> Awaitable[None] | None:
+        nonlocal position
         body_buffer.write(position, chunk)
-        otel_handler_state[_REQUEST_BODY_POSITION] = position + len(chunk)
-    return func(*args, **kwargs)
+        position += len(chunk)
+        return data_received(chunk)
+
+    return capturing_data_received
 
 
 def _on_finish(
@@ -944,6 +943,8 @@ def _set_request_body_attribute(span: trace.Span, handler: tornado.web.RequestHa
     body_buffer: BodyBuffer | None = otel_handler_state.get(_REQUEST_BODY_BUFFER)
     if body_buffer is None:
         return
+    # The wrapper references the handler, so remove it to not leave a cycle.
+    handler.__dict__.pop("data_received", None)
     body = body_buffer.to_attribute_value()
     if body is not None:
         span.set_attribute(HTTP_REQUEST_BODY_CONTENT, body)
