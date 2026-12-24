@@ -349,14 +349,15 @@ class EngineTracer:
         commenter_data = {k: v for k, v in commenter_data.items() if self.commenter_options.get(k, True)}
         return commenter_data
 
-    def _set_db_client_span_attributes(self, span, statement, attrs) -> None:
-        """Uses statement and attrs to set attributes of provided Otel span"""
+    def _get_db_client_span_attributes(self, statement, attrs, include_statement=True) -> dict:
+        """Uses statement and attrs to build the attributes of the Otel span"""
         span_attrs = dict(attrs)
-        _set_db_statement(span_attrs, statement, self._sem_conv_opt_in_mode_db)
+        if include_statement:
+            _set_db_statement(span_attrs, statement, self._sem_conv_opt_in_mode_db)
         _set_db_system(span_attrs, self.vendor, self._sem_conv_opt_in_mode_db)
         # Unlike the span name, db.operation.name must not include the database name.
         _set_db_operation(span_attrs, self._operation(statement), self._sem_conv_opt_in_mode_db)
-        span.set_attributes(span_attrs)
+        return span_attrs
 
     def _before_cur_exec(self, conn, cursor, statement, params, context, _executemany):
         if not is_instrumentation_enabled():
@@ -380,32 +381,33 @@ class EngineTracer:
         # Extract db_name for operation name
         db_name = _get_db_name_from_cursor_or_conn(self.vendor, conn, cursor)
 
+        # With the attribute commenter, db.statement and/or db.query.text include
+        # the sqlcomment, which needs the span context, so the statement attribute
+        # can only be set once the span has started.
+        attribute_commenter = self.enable_commenter and self.enable_attribute_commenter
+
+        # Pass the attributes when starting the span so that samplers can use them.
         span = self.tracer.start_span(
             self._operation_name(db_name, statement),
             kind=trace.SpanKind.CLIENT,
+            attributes=self._get_db_client_span_attributes(statement, attrs, include_statement=not attribute_commenter),
         )
         with trace.use_span(span, end_on_exit=False):
-            if span.is_recording():
-                if self.enable_commenter:
-                    commenter_data = self._get_commenter_data(conn)
+            if self.enable_commenter and span.is_recording():
+                commenter_data = self._get_commenter_data(conn)
 
-                    if self.enable_attribute_commenter:
-                        # just to handle type safety
-                        statement = str(statement)
+                if self.enable_attribute_commenter:
+                    # just to handle type safety
+                    statement = str(statement)
 
-                        # sqlcomment is added to executed query and db.statement and/or db.query.text span attribute
-                        statement = _add_sql_comment(statement, **commenter_data)
-                        self._set_db_client_span_attributes(span, statement, attrs)
-
-                    else:
-                        # sqlcomment is only added to executed query
-                        # so db.statement and/or db.query.text is set before add_sql_comment
-                        self._set_db_client_span_attributes(span, statement, attrs)
-                        statement = _add_sql_comment(statement, **commenter_data)
+                    # sqlcomment is added to executed query and db.statement and/or db.query.text span attribute
+                    statement = _add_sql_comment(statement, **commenter_data)
+                    span.set_attributes(self._get_db_client_span_attributes(statement, attrs))
 
                 else:
-                    # no sqlcomment anywhere
-                    self._set_db_client_span_attributes(span, statement, attrs)
+                    # sqlcomment is only added to executed query
+                    # so db.statement and/or db.query.text is set before add_sql_comment
+                    statement = _add_sql_comment(statement, **commenter_data)
 
         context._otel_span = span
 
