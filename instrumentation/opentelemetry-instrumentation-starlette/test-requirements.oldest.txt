@@ -33,13 +33,13 @@ exceptiongroup==1.2.2 ; python_full_version < '3.11'
     # via
     #   anyio
     #   pytest
-h11==0.14.0
+h11==0.16.0
     # via httpcore
-httpcore==1.0.7
+httpcore==1.0.9
     # via httpx
 httpx==0.28.0
     # via -r instrumentation/opentelemetry-instrumentation-starlette/test-requirements.in
-idna==3.10
+idna==3.22
     # via
     #   anyio
     #   httpx

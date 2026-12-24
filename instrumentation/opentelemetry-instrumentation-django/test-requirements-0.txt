@@ -7,12 +7,12 @@ pluggy==1.6.0
 py-cpuinfo==9.0.0
 pytest==9.0.3
 pytz==2024.1
-sqlparse==0.6.0
+sqlparse==0.6.1
 tomli==2.0.1
 typing_extensions==4.14.0
 wrapt==1.16.0
 zipp==3.19.2
-setuptools==79.0.1 ; python_version >= "3.12"
+setuptools==84.1.0 ; python_version >= "3.12"
 -e opentelemetry-instrumentation
 -e instrumentation/opentelemetry-instrumentation-wsgi
 -e util/opentelemetry-util-http
