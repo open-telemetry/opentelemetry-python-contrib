@@ -98,6 +98,7 @@ class KafkaContextSetter(textmap.Setter):
             value = value.encode()
 
         if isinstance(carrier, list):
+            carrier[:] = [item for item in carrier if item[0] != key]
             carrier.append((key, value))
 
         if isinstance(carrier, dict):
