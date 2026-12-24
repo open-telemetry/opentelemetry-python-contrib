@@ -1,4 +1,5 @@
 mocket==3.14.1
+pytest==9.0.3
 pytest-benchmark==4.0.0
 -e opentelemetry-instrumentation
 -e util/opentelemetry-util-http

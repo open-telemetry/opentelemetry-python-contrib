@@ -1,0 +1,1 @@
+Benchmarks: fix dependencies for standalone urllib3 and AWS tox runs
