@@ -4,13 +4,7 @@
 import argparse
 import logging
 import sys
-from subprocess import (
-    PIPE,
-    CalledProcessError,
-    Popen,
-    SubprocessError,
-    check_call,
-)
+from subprocess import PIPE, Popen, SubprocessError, check_call
 
 from packaging.requirements import Requirement
 
@@ -30,40 +24,43 @@ logger = logging.getLogger(__name__)
 
 
 def _syscall(func):
-    def wrapper(package=None):
+    def wrapper(packages=None):
         try:
-            if package:
-                return func(package)
-            return func()
+            if packages is None:
+                return func()
+            if not packages:
+                return None
+            return func(packages)
         except SubprocessError as exp:
             cmd = getattr(exp, "cmd", None)
             if cmd:
                 msg = f'Error calling system command "{" ".join(cmd)}"'
-            if package:
-                msg = f'{msg} for package "{package}"'
+            else:
+                msg = "Error calling system command"
+            if packages:
+                msg = f'{msg} for packages "{", ".join(packages)}"'
             raise RuntimeError(msg)
 
     return wrapper
 
 
 @_syscall
-def _sys_pip_install(package):
+def _sys_pip_install(packages):
     # explicit upgrade strategy to override potential pip config
-    try:
-        check_call(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "install",
-                "-U",
-                "--upgrade-strategy",
-                "only-if-needed",
-                package,
-            ]
-        )
-    except CalledProcessError as error:
-        print(error)
+    # failures propagate (as RuntimeError via _syscall) so callers can
+    # fall back or surface them instead of silently installing nothing
+    check_call(
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "install",
+            "-U",
+            "--upgrade-strategy",
+            "only-if-needed",
+            *packages,
+        ]
+    )
 
 
 def _pip_check(libraries):
@@ -115,8 +112,22 @@ def _run_requirements(default_instrumentations, libraries):
 
 
 def _run_install(default_instrumentations, libraries):
-    for lib in _find_installed_libraries(default_instrumentations, libraries):
-        _sys_pip_install(lib)
+    libs = list(_find_installed_libraries(default_instrumentations, libraries))
+    if libs:
+        try:
+            _sys_pip_install(libs)
+        except RuntimeError:
+            # Batching is all-or-nothing: one unresolvable requirement
+            # makes pip reject every package. Fall back to installing
+            # packages individually so the rest still install.
+            failed = []
+            for lib in libs:
+                try:
+                    _sys_pip_install([lib])
+                except RuntimeError:
+                    failed.append(lib)
+            if failed:
+                raise RuntimeError(f"Failed to install instrumentations: {', '.join(failed)}")
     _pip_check(libraries)
 
 
