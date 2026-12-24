@@ -28,6 +28,7 @@ from opentelemetry.semconv._incubating.attributes.exception_attributes import (
 from opentelemetry.semconv._incubating.attributes.messaging_attributes import (
     MESSAGING_MESSAGE_ID,
 )
+from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.semconv.trace import MessagingDestinationKindValues, SpanAttributes
 from opentelemetry.trace import StatusCode
 
@@ -144,6 +145,8 @@ def _assert_task_attributes(
         "celery.timelimit": (20, 10),
         "celery.state": "FAILURE" if fail else "SUCCESS",
     }
+    if fail:
+        expected_run[ERROR_TYPE] = "MyException"
     for span, expected in ((publish_span, expected_publish), (run_span, expected_run)):
         assert dict(span.attributes) == expected
         for key, value in expected.items():
