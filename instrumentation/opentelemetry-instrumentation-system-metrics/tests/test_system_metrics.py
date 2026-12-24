@@ -5,6 +5,7 @@ import os
 # pylint: disable=protected-access,too-many-lines
 import sys
 import unittest
+import warnings
 from collections import namedtuple
 from platform import python_implementation
 from unittest import mock, skipIf
@@ -15,6 +16,7 @@ from opentelemetry.instrumentation.system_metrics import (
     SystemMetricsInstrumentor,
     _build_default_config,
 )
+from opentelemetry.metrics import CallbackOptions
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.test.test_base import TestBase
@@ -389,6 +391,90 @@ class TestSystemMetrics(TestBase):
             _SystemMetricsResult({"state": "free"}, 2 / 3),
         ]
         self._test_metrics("system.swap.utilization", expected)
+
+    @mock.patch("opentelemetry.instrumentation.system_metrics.sys.platform", "linux")
+    @mock.patch("psutil.PROCFS_PATH", "/sandbox/proc", create=True)
+    @mock.patch("os.path.exists", return_value=False)
+    def test_swap_missing_vmstat(self, exists: mock.Mock) -> None:
+        config = {
+            "system.swap.usage": ["used", "free", "sin", "sout"],
+            "system.swap.utilization": ["used", "free", "sin", "sout"],
+        }
+        instrumentor = SystemMetricsInstrumentor(config=config)
+        SwapMemory = namedtuple("SwapMemory", ["used", "free", "total", "sin", "sout"])
+
+        def swap_memory() -> tuple[int, ...]:
+            warnings.warn_explicit(
+                "'sin' and 'sout' swap memory stats couldn't be determined and were set to 0 (missing vmstat)",
+                RuntimeWarning,
+                "psutil/__init__.py",
+                1,
+                module="psutil",
+            )
+            return SwapMemory(used=1, free=2, total=3, sin=0, sout=0)
+
+        with mock.patch("psutil.swap_memory", side_effect=swap_memory), warnings.catch_warnings(record=True) as emitted:
+            warnings.simplefilter("always")
+            for _ in range(2):
+                usage = list(instrumentor._get_system_swap_usage(CallbackOptions()))
+                utilization = list(instrumentor._get_system_swap_utilization(CallbackOptions()))
+                self.assertEqual(
+                    [(o.attributes, o.value) for o in usage], [({"state": "used"}, 1), ({"state": "free"}, 2)]
+                )
+                self.assertEqual(
+                    [(o.attributes, o.value) for o in utilization],
+                    [({"state": "used"}, 1 / 3), ({"state": "free"}, 2 / 3)],
+                )
+        self.assertEqual(emitted, [])
+        exists.assert_called_once_with("/sandbox/proc/vmstat")
+        self.assertEqual(config["system.swap.usage"], ["used", "free", "sin", "sout"])
+        self.assertEqual(config["system.swap.utilization"], ["used", "free", "sin", "sout"])
+
+    @mock.patch("opentelemetry.instrumentation.system_metrics.sys.platform", "linux")
+    @mock.patch("psutil.PROCFS_PATH", "/proc", create=True)
+    @mock.patch("os.path.exists", return_value=True)
+    def test_swap_available_vmstat(self, _exists: mock.Mock) -> None:
+        instrumentor = SystemMetricsInstrumentor(config={"system.swap.usage": ["sin", "sout"]})
+        SwapMemory = namedtuple("SwapMemory", ["sin", "sout"])
+        with mock.patch("psutil.swap_memory", return_value=SwapMemory(sin=12, sout=34)):
+            observations = list(instrumentor._get_system_swap_usage(CallbackOptions()))
+        self.assertEqual(
+            [(o.attributes, o.value) for o in observations], [({"state": "sin"}, 12), ({"state": "sout"}, 34)]
+        )
+
+    @mock.patch("opentelemetry.instrumentation.system_metrics.sys.platform", "linux")
+    @mock.patch("psutil.PROCFS_PATH", "/proc", create=True)
+    @mock.patch("os.path.exists", return_value=False)
+    def test_swap_unrelated_warnings_are_preserved(self, _exists: mock.Mock) -> None:
+        instrumentor = SystemMetricsInstrumentor(config={"system.swap.usage": ["used"]})
+        SwapMemory = namedtuple("SwapMemory", ["used"])
+
+        def swap_memory() -> tuple[int, ...]:
+            warnings.warn("unexpected swap failure", RuntimeWarning)
+            return SwapMemory(used=1)
+
+        with (
+            mock.patch("psutil.swap_memory", side_effect=swap_memory),
+            self.assertWarnsRegex(RuntimeWarning, "unexpected swap failure"),
+        ):
+            list(instrumentor._get_system_swap_usage(CallbackOptions()))
+
+    @mock.patch("opentelemetry.instrumentation.system_metrics.sys.platform", "darwin")
+    @mock.patch("os.path.exists")
+    def test_swap_does_not_check_procfs_on_other_platforms(self, exists: mock.Mock) -> None:
+        config = {"system.swap.usage": ["sin", "sout"]}
+        instrumentor = SystemMetricsInstrumentor(config=config)
+        exists.assert_not_called()
+        self.assertEqual(instrumentor._config, config)
+
+    @mock.patch("opentelemetry.instrumentation.system_metrics.sys.platform", "linux")
+    @mock.patch("psutil.PROCFS_PATH", "/proc", create=True)
+    @mock.patch("os.path.exists", return_value=False)
+    def test_swap_does_not_mutate_default_config(self, _exists: mock.Mock) -> None:
+        with mock.patch.dict(_DEFAULT_CONFIG, {"system.swap.usage": ["used", "sin"]}):
+            instrumentor = SystemMetricsInstrumentor()
+            self.assertEqual(instrumentor._config["system.swap.usage"], ["used"])
+            self.assertEqual(_DEFAULT_CONFIG["system.swap.usage"], ["used", "sin"])
 
     @mock.patch("psutil.disk_io_counters")
     def test_system_disk_io(self, mock_disk_io_counters):
