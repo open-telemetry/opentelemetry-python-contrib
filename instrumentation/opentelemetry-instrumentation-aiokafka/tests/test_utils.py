@@ -366,6 +366,7 @@ class TestAIOKafkaMetrics(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_consume_metrics_getone_and_getmany(self):
+        # pylint: disable=too-many-locals
 
         reader = InMemoryMetricReader()
         meter_provider = MeterProvider(metric_readers=[reader])

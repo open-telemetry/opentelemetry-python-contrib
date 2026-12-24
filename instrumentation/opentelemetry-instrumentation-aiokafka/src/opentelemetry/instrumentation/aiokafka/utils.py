@@ -359,7 +359,7 @@ def _wrap_send(  # type: ignore[reportUnusedFunction]
     operation_duration: Histogram | None = None,
     sent_messages: Counter | None = None,
 ) -> Callable[..., Awaitable[asyncio.Future[RecordMetadata]]]:
-    async def _traced_send(
+    async def _traced_send(  # pylint: disable=too-many-locals
         func: AIOKafkaSendProto,
         instance: aiokafka.AIOKafkaProducer,
         args: tuple[Any, ...],
@@ -414,9 +414,10 @@ def _wrap_send(  # type: ignore[reportUnusedFunction]
 
         if operation_duration is not None:
             if asyncio.isfuture(fut):
+                duration_histogram = operation_duration
 
                 def _record_duration(_fut: asyncio.Future[RecordMetadata]) -> None:
-                    operation_duration.record(max(default_timer() - start, 0), attributes=metric_attrs)
+                    duration_histogram.record(max(default_timer() - start, 0), attributes=metric_attrs)
 
                 fut.add_done_callback(_record_duration)
             else:
@@ -529,7 +530,7 @@ def _wrap_getmany(  # type: ignore[reportUnusedFunction]
         ]
     ],
 ]:
-    async def _traced_getmany(
+    async def _traced_getmany(  # pylint: disable=too-many-locals
         func: AIOKafkaGetManyProto,
         instance: aiokafka.AIOKafkaConsumer,
         args: tuple[aiokafka.TopicPartition, ...],
