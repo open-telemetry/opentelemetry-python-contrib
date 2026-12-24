@@ -82,6 +82,7 @@ class KafkaContextSetter(textmap.Setter[textmap.CarrierT]):
 
         if value:
             value = value.encode()
+        carrier[:] = [item for item in carrier if item[0] != key]
         carrier.append((key, value))
 
 
@@ -110,9 +111,13 @@ def _get_span_name(operation: str, topic: str):
 
 def _wrap_send(tracer: Tracer, produce_hook: ProduceHookT) -> Callable:
     def _traced_send(func, instance, args, kwargs):
+        # Inject into a copy, so the caller's list is left as it was and
+        # reusing it for the next send does not carry this span's context.
         headers = KafkaPropertiesExtractor.extract_send_headers(args, kwargs)
-        if headers is None:
-            headers = []
+        headers = [] if headers is None else list(headers)
+        if len(args) > 3:
+            args = (*args[:3], headers, *args[4:])
+        else:
             kwargs["headers"] = headers
 
         topic = KafkaPropertiesExtractor.extract_send_topic(args, kwargs)
