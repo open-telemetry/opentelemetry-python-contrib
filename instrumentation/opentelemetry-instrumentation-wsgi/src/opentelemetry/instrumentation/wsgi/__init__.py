@@ -430,6 +430,15 @@ def collect_request_attributes(
         # old semconv v1.20.0
         if _report_old(sem_conv_opt_in_mode):
             result[HTTP_URL] = redact_url(wsgiref_util.request_uri(environ))
+        if _report_new(sem_conv_opt_in_mode):
+            query = environ.get("QUERY_STRING")
+            _set_http_target(
+                result,
+                "",
+                environ.get("SCRIPT_NAME", "") + environ.get("PATH_INFO", ""),
+                redact_query_string(query) if query else None,
+                _StabilityMode.HTTP,
+            )
 
     remote_addr = environ.get("REMOTE_ADDR")
     if remote_addr:
