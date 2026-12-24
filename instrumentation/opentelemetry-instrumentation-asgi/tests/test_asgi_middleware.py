@@ -727,6 +727,46 @@ class TestAsgiApplication(AsyncAsgiTestBase):
             self.scope["background_task_start_ns"],
         )
 
+    async def _assert_background_duration_excluded(self, asgi_app, metric_name: str, max_duration: float):
+        app = otel_asgi.OpenTelemetryMiddleware(asgi_app)
+        self.seed_app(app)
+        await self.send_default_request()
+        await self.get_all_output()
+
+        metrics = self.get_sorted_metrics(SCOPE)
+        duration_found = False
+        for metric in metrics:
+            if metric.name == metric_name:
+                for point in metric.data.data_points:
+                    if isinstance(point, HistogramDataPoint):
+                        duration_found = True
+                        self.assertLess(point.sum, max_duration)
+        self.assertTrue(duration_found, f"{metric_name} metric not found")
+
+    async def test_background_execution_metrics_duration(self):
+        """Test that http.server.duration excludes background task time."""
+        await self._assert_background_duration_excluded(
+            background_execution_asgi,
+            MetricInstruments.HTTP_SERVER_DURATION,
+            _SIMULATED_BACKGROUND_TASK_EXECUTION_TIME_S * 1000,
+        )
+
+    async def test_background_execution_metrics_duration_new_semconv(self):
+        """Test that http.server.request.duration excludes background task time."""
+        await self._assert_background_duration_excluded(
+            background_execution_asgi,
+            HTTP_SERVER_REQUEST_DURATION,
+            _SIMULATED_BACKGROUND_TASK_EXECUTION_TIME_S,
+        )
+
+    async def test_trailers_background_execution_metrics_duration(self):
+        """Test that http.server.duration excludes background task time for trailer responses."""
+        await self._assert_background_duration_excluded(
+            background_execution_trailers_asgi,
+            MetricInstruments.HTTP_SERVER_DURATION,
+            _SIMULATED_BACKGROUND_TASK_EXECUTION_TIME_S * 1000,
+        )
+
     async def test_override_span_name(self):
         """Test that default span_names can be overwritten by our callback function."""
         span_name = "Dymaxion"

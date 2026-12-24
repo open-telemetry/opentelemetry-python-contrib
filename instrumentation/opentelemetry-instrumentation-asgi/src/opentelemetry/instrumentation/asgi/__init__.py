@@ -848,6 +848,13 @@ class OpenTelemetryMiddleware:
 
                 otel_receive = self._get_otel_receive(span_name, scope, receive)
 
+                response_complete_time: float | None = None
+
+                def _on_response_complete() -> None:
+                    nonlocal response_complete_time
+                    if response_complete_time is None:
+                        response_complete_time = default_timer()
+
                 otel_send = self._get_otel_send(
                     current_span,
                     span_name,
@@ -855,6 +862,7 @@ class OpenTelemetryMiddleware:
                     send,
                     attributes,
                     body_buffer,
+                    _on_response_complete,
                 )
 
                 await self.app(scope, otel_receive, otel_send)
@@ -887,7 +895,8 @@ class OpenTelemetryMiddleware:
                         query,
                         self._sem_conv_opt_in_mode,
                     )
-                duration_s = default_timer() - start
+                end_time = response_complete_time if response_complete_time is not None else default_timer()
+                duration_s = end_time - start
                 duration_attrs_old = _parse_duration_attrs(attributes, _StabilityMode.DEFAULT)
                 if target:
                     duration_attrs_old[HTTP_TARGET] = target
@@ -1031,6 +1040,7 @@ class OpenTelemetryMiddleware:
         send,
         duration_attrs,
         body_buffer: BodyBuffer | None = None,
+        on_response_complete: Callable[[], None] | None = None,
     ):
         expecting_trailers = False
 
@@ -1083,6 +1093,8 @@ class OpenTelemetryMiddleware:
                 and message["type"] == "http.response.trailers"
                 and not message.get("more_trailers", False)
             ):
+                if on_response_complete is not None:
+                    on_response_complete()
                 _set_request_body_attribute(server_span, body_buffer)
                 server_span.end()
 
