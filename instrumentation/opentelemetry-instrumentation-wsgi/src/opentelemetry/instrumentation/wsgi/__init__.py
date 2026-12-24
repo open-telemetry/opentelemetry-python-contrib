@@ -685,7 +685,9 @@ class OpenTelemetryMiddleware:
         self._captured_request_body_size = captured_request_body_size
 
     def _wrap_request_body(self, span: trace.Span, environ: WSGIEnvironment) -> BodyBuffer | None:
-        if not (self._capture_request_body and span.is_recording() and span.kind == trace.SpanKind.SERVER):
+        if not (
+            self._capture_request_body and span.is_recording() and getattr(span, "kind", None) == trace.SpanKind.SERVER
+        ):
             return None
         stream = environ.get("wsgi.input")
         if stream is None:
@@ -721,7 +723,7 @@ class OpenTelemetryMiddleware:
                 duration_attrs,
                 sem_conv_opt_in_mode,
             )
-            if span.is_recording() and span.kind == trace.SpanKind.SERVER:
+            if span.is_recording() and getattr(span, "kind", None) == trace.SpanKind.SERVER:
                 custom_attributes = collect_custom_response_headers_attributes(response_headers)
                 if len(custom_attributes) > 0:
                     span.set_attributes(custom_attributes)

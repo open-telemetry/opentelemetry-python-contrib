@@ -1,8 +1,9 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 #
+import unittest
 from timeit import default_timer
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 from falcon import __version__ as _falcon_version
@@ -917,3 +918,46 @@ class TestCustomRequestResponseHeaders(TestFalconBase):
             self.assertEqual(span.kind, trace.SpanKind.INTERNAL)
             for key, _ in not_expected.items():
                 self.assertNotIn(key, span.attributes)
+
+
+class TestNonSdkSpanWithoutKind(unittest.TestCase):
+    def test_route_preserved_for_server_span_without_kind(self):
+        span = MagicMock(spec=trace.Span)
+        span.is_recording.return_value = True
+
+        tracer = MagicMock(spec=trace.Tracer)
+        tracer.start_span.return_value = span
+
+        tracer_provider = MagicMock(spec=trace.TracerProvider)
+        tracer_provider.get_tracer.return_value = tracer
+
+        FalconInstrumentor().instrument(tracer_provider=tracer_provider)
+        try:
+            client = testing.TestClient(make_app())
+            res = client.simulate_get("/user/123")
+            self.assertEqual(res.status, "200 OK")
+            span.update_name.assert_any_call("GET /user/{user_id}")
+            span.set_attribute.assert_any_call(HTTP_ROUTE, "/user/{user_id}")
+        finally:
+            FalconInstrumentor().uninstrument()
+
+    def test_route_not_updated_for_internal_span_without_kind(self):
+        span = MagicMock(spec=trace.Span)
+        span.is_recording.return_value = True
+
+        tracer = MagicMock(spec=trace.Tracer)
+        tracer.start_span.return_value = span
+
+        tracer_provider = MagicMock(spec=trace.TracerProvider)
+        tracer_provider.get_tracer.return_value = tracer
+
+        outer_span = MagicMock(spec=trace.Span)
+        FalconInstrumentor().instrument(tracer_provider=tracer_provider)
+        try:
+            with trace.use_span(outer_span):
+                client = testing.TestClient(make_app())
+                res = client.simulate_get("/user/123")
+                self.assertEqual(res.status, "200 OK")
+            span.update_name.assert_not_called()
+        finally:
+            FalconInstrumentor().uninstrument()
