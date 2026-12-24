@@ -42,7 +42,7 @@ class TestAIOKafkaInstrumentor(TestCase):
         self.assertFalse(isinstance(AIOKafkaConsumer.getmany, BoundFunctionWrapper))
 
 
-class TestAIOKafkaInstrumentation(TestBase, IsolatedAsyncioTestCase):
+class TestAIOKafkaInstrumentation(TestBase, IsolatedAsyncioTestCase):  # pylint: disable=too-many-public-methods
     @staticmethod
     def consumer_record_factory(number: int, headers: tuple[tuple[str, bytes], ...]) -> ConsumerRecord:
         return ConsumerRecord(
@@ -89,6 +89,11 @@ class TestAIOKafkaInstrumentation(TestBase, IsolatedAsyncioTestCase):
 
         consumer._client.bootstrap = mock.AsyncMock()
         consumer._client._wait_on_metadata = mock.AsyncMock()
+        # The cluster-id lookup picks a node and sends a metadata request;
+        # without both mocks the start wrapper waits on a broker that is not
+        # there and the suite hangs.
+        consumer._client.get_random_node = mock.Mock(return_value=0)
+        consumer._client.send = mock.AsyncMock(return_value=mock.MagicMock(cluster_id=""))
 
         await consumer.start()
 
@@ -106,6 +111,8 @@ class TestAIOKafkaInstrumentation(TestBase, IsolatedAsyncioTestCase):
         producer._message_accumulator.add_message = mock.AsyncMock()
         producer._sender.start = mock.AsyncMock()
         producer._partition = mock.Mock(return_value=1)
+        producer.client.get_random_node = mock.Mock(return_value=0)
+        producer.client.send = mock.AsyncMock(return_value=mock.MagicMock(cluster_id=""))
 
         await producer.start()
 
@@ -124,6 +131,67 @@ class TestAIOKafkaInstrumentation(TestBase, IsolatedAsyncioTestCase):
         self.tracer_provider, self.memory_exporter = self.create_tracer_provider(sampler=sampler)
         self.addCleanup(self.tracer_provider.shutdown)
         AIOKafkaInstrumentor().instrument(tracer_provider=self.tracer_provider)
+
+    async def test_cluster_id_on_producer_span(self) -> None:
+        """The id the broker reported must reach the span under the semconv name."""
+        producer = AIOKafkaProducer()
+        producer.client._wait_on_metadata = mock.AsyncMock()
+        producer.client.bootstrap = mock.AsyncMock()
+        producer._message_accumulator.add_message = mock.AsyncMock()
+        producer._sender.start = mock.AsyncMock()
+        producer._partition = mock.Mock(return_value=1)
+        producer.client.get_random_node = mock.Mock(return_value=0)
+        producer.client.send = mock.AsyncMock(return_value=mock.MagicMock(cluster_id="cluster-from-broker"))
+        await producer.start()
+
+        await producer.send("topic_1", b"value")
+
+        span = self.memory_exporter.get_finished_spans()[0]
+        assert span.attributes is not None
+        cluster_id = span.attributes.get(messaging_attributes.MESSAGING_KAFKA_CLUSTER_ID)
+        self.assertEqual(cluster_id, "cluster-from-broker")
+        self.assertIsInstance(cluster_id, str)
+
+    async def test_cluster_id_on_consumer_span(self) -> None:
+        """The consumer reads the id resolved at start(), not per record."""
+        consumer = AIOKafkaConsumer()
+        consumer._client.bootstrap = mock.AsyncMock()
+        consumer._client._wait_on_metadata = mock.AsyncMock()
+        consumer._client.get_random_node = mock.Mock(return_value=0)
+        consumer._client.send = mock.AsyncMock(return_value=mock.MagicMock(cluster_id="consumer-cluster"))
+        await consumer.start()
+        consumer._fetcher.next_record = mock.AsyncMock(return_value=self.consumer_record_factory(1, headers=()))
+
+        await consumer.getone()
+
+        span = self.memory_exporter.get_finished_spans()[0]
+        assert span.attributes is not None
+        cluster_id = span.attributes.get(messaging_attributes.MESSAGING_KAFKA_CLUSTER_ID)
+        self.assertEqual(cluster_id, "consumer-cluster")
+        self.assertIsInstance(cluster_id, str)
+
+    async def test_cluster_id_absent_when_broker_reports_none(self) -> None:
+        """An empty id is absent, not an empty-string attribute."""
+        producer = await self.producer_factory()
+
+        await producer.send("topic_1", b"value")
+
+        span = self.memory_exporter.get_finished_spans()[0]
+        assert span.attributes is not None
+        self.assertNotIn(messaging_attributes.MESSAGING_KAFKA_CLUSTER_ID, span.attributes)
+
+    async def test_start_wrapper_survives_a_failing_lookup(self) -> None:
+        """A cluster-id failure must never break the application's start()."""
+        producer = AIOKafkaProducer()
+        producer.client._wait_on_metadata = mock.AsyncMock()
+        producer.client.bootstrap = mock.AsyncMock()
+        producer._sender.start = mock.AsyncMock()
+        producer.client.get_random_node = mock.Mock(return_value=0)
+        producer.client.send = mock.AsyncMock(side_effect=OSError("broker unreachable"))
+
+        await producer.start()
+
+        self.assertIsNone(getattr(producer.client, "_otel_cluster_id", None))
 
     async def test_send_attributes_passed_to_sampler(self) -> None:
         sampler = CapturingSampler()
