@@ -12,6 +12,7 @@ Implementation of the service-side open-telemetry interceptor.
 
 import logging
 from contextlib import contextmanager
+from ipaddress import IPv4Address, IPv6Address
 from urllib.parse import unquote
 
 import grpc
@@ -35,6 +36,33 @@ from opentelemetry.semconv._incubating.attributes.rpc_attributes import (
 from ._utilities import _server_status
 
 logger = logging.getLogger(__name__)
+
+
+def _peer_attributes(peer: str) -> dict[str, str]:
+    scheme, _, address = peer.partition(":")
+    if scheme not in ("ipv4", "ipv6"):
+        return {}
+
+    # gRPC can return multiple addresses. Use the first one.
+    try:
+        ip, port = address.partition(",")[0].rsplit(":", 1)
+        ip = unquote(ip)
+        if scheme == "ipv6":
+            IPv6Address(ip[1:-1] if ip.startswith("[") and ip.endswith("]") else ip)
+        else:
+            IPv4Address(ip)
+    except ValueError:
+        logger.warning("Failed to parse peer address '%s'", peer)
+        return {}
+
+    if not (port.isascii() and port.isdecimal() and len(port) <= 5 and int(port) <= 65535):
+        logger.warning("Failed to parse peer address '%s'", peer)
+        return {}
+
+    attributes = {NET_PEER_IP: ip, NET_PEER_PORT: port}
+    if ip in ("[::1]", "127.0.0.1"):
+        attributes[NET_PEER_NAME] = "localhost"
+    return attributes
 
 
 # wrap an RPC call
@@ -219,29 +247,7 @@ class OpenTelemetryServerInterceptor(grpc.ServerInterceptor):
         if "user-agent" in metadata:
             attributes["rpc.user_agent"] = metadata["user-agent"]
 
-        # Split up the peer to keep with how other telemetry sources
-        # do it.  This looks like:
-        # * ipv6:[::1]:57284
-        # * ipv4:127.0.0.1:57284
-        # * ipv4:10.2.1.1:57284,127.0.0.1:57284
-        #
-        if not context.peer().startswith("unix:"):
-            try:
-                ip, port = context.peer().split(",")[0].split(":", 1)[1].rsplit(":", 1)
-                ip = unquote(ip)
-                attributes.update(
-                    {
-                        NET_PEER_IP: ip,
-                        NET_PEER_PORT: port,
-                    }
-                )
-
-                # other telemetry sources add this, so we will too
-                if ip in ("[::1]", "127.0.0.1"):
-                    attributes[NET_PEER_NAME] = "localhost"
-
-            except IndexError:
-                logger.warning("Failed to parse peer address '%s'", context.peer())
+        attributes.update(_peer_attributes(context.peer()))
 
         return self._tracer.start_as_current_span(
             name=handler_call_details.method,
