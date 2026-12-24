@@ -104,7 +104,7 @@ from wrapt import (
     wrap_function_wrapper,
 )
 
-from opentelemetry import trace
+from opentelemetry import metrics, trace
 from opentelemetry.instrumentation.aiokafka.package import _instruments
 from opentelemetry.instrumentation.aiokafka.utils import (
     _wrap_getmany,
@@ -114,6 +114,11 @@ from opentelemetry.instrumentation.aiokafka.utils import (
 from opentelemetry.instrumentation.aiokafka.version import __version__
 from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
 from opentelemetry.instrumentation.utils import unwrap
+from opentelemetry.semconv._incubating.metrics.messaging_metrics import (
+    create_messaging_client_consumed_messages,
+    create_messaging_client_operation_duration,
+    create_messaging_client_sent_messages,
+)
 from opentelemetry.semconv.schemas import Schemas
 
 if TYPE_CHECKING:
@@ -125,6 +130,7 @@ if TYPE_CHECKING:
 
     class InstrumentKwargs(TypedDict, total=False):
         tracer_provider: trace.TracerProvider
+        meter_provider: metrics.MeterProvider
         async_produce_hook: ProduceHookT
         async_consume_hook: ConsumeHookT
 
@@ -165,21 +171,31 @@ class AIOKafkaInstrumentor(BaseInstrumentor):
             tracer_provider=tracer_provider,
             schema_url=Schemas.V1_27_0.value,
         )
+        meter_provider = kwargs.get("meter_provider")
+        meter = metrics.get_meter(
+            __name__,
+            __version__,
+            meter_provider=meter_provider,
+            schema_url=Schemas.V1_27_0.value,
+        )
+        operation_duration = create_messaging_client_operation_duration(meter)
+        sent_messages = create_messaging_client_sent_messages(meter)
+        consumed_messages = create_messaging_client_consumed_messages(meter)
 
         wrap_function_wrapper(
             aiokafka.AIOKafkaProducer,
             "send",
-            _wrap_send(tracer, async_produce_hook),
+            _wrap_send(tracer, async_produce_hook, operation_duration, sent_messages),
         )
         wrap_function_wrapper(
             aiokafka.AIOKafkaConsumer,
             "getone",
-            _wrap_getone(tracer, async_consume_hook),
+            _wrap_getone(tracer, async_consume_hook, operation_duration, consumed_messages),
         )
         wrap_function_wrapper(
             aiokafka.AIOKafkaConsumer,
             "getmany",
-            _wrap_getmany(tracer, async_consume_hook),
+            _wrap_getmany(tracer, async_consume_hook, operation_duration, consumed_messages),
         )
 
     def _uninstrument(self, **kwargs: Unpack[UninstrumentKwargs]):
