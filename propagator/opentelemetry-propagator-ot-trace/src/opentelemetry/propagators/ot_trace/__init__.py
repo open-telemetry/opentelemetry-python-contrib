@@ -22,6 +22,8 @@ from opentelemetry.trace import (
     NonRecordingSpan,
     SpanContext,
     TraceFlags,
+    format_span_id,
+    format_trace_id,
     get_current_span,
     set_span_in_context,
 )
@@ -142,11 +144,11 @@ class OTTracePropagator(TextMapPropagator):
         if span_context.trace_id == INVALID_TRACE_ID:
             return
 
-        setter.set(carrier, OT_TRACE_ID_HEADER, hex(span_context.trace_id)[2:][-16:])
+        setter.set(carrier, OT_TRACE_ID_HEADER, format_trace_id(span_context.trace_id)[-16:])
         setter.set(
             carrier,
             OT_SPAN_ID_HEADER,
-            hex(span_context.span_id)[2:][-16:],
+            format_span_id(span_context.span_id),
         )
 
         if span_context.trace_flags == TraceFlags.SAMPLED:

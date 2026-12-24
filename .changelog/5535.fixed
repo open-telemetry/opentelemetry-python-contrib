@@ -1,0 +1,1 @@
+`opentelemetry-propagator-ot-trace`: zero-pad injected trace and span IDs to 16 hex characters
