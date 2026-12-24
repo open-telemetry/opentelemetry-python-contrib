@@ -585,9 +585,9 @@ def add_response_attributes(
 
 def get_default_span_name(environ: WSGIEnvironment) -> str:
     """
-    Default span name is the HTTP method and URL path, or just the method.
-    https://github.com/open-telemetry/opentelemetry-specification/pull/3165
-    https://opentelemetry.io/docs/reference/specification/trace/semantic_conventions/http/#name
+    Default span name is the HTTP method when no low-cardinality target
+    is available. Methods classified as ``_OTHER`` use ``HTTP``.
+    https://github.com/open-telemetry/semantic-conventions/blob/v1.45.0/docs/http/http-spans.md#name
 
     Args:
         environ: The WSGI environ object.
@@ -595,12 +595,7 @@ def get_default_span_name(environ: WSGIEnvironment) -> str:
         The span name.
     """
     method = sanitize_method(cast(str, environ.get("REQUEST_METHOD", "")).strip())
-    if method == "_OTHER":
-        return "HTTP"
-    path = cast(str, environ.get("PATH_INFO", "")).strip()
-    if method and path:
-        return f"{method} {path}"
-    return method
+    return "HTTP" if method == "_OTHER" else method
 
 
 class OpenTelemetryMiddleware:
