@@ -22,7 +22,7 @@ from opentelemetry.semconv._incubating.metrics.messaging_metrics import (
 
 
 class TestAioPikaMetrics(unittest.IsolatedAsyncioTestCase):
-    async def test_publish_and_callback_metrics(self):
+    async def test_publish_and_callback_metrics(self):  # pylint: disable=too-many-locals
         reader = InMemoryMetricReader()
         meter = MeterProvider(metric_readers=[reader]).get_meter("test")
         tracer = TracerProvider().get_tracer("test")
