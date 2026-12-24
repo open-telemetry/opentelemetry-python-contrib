@@ -432,4 +432,3 @@ class ClickTestCase(TestBase, IsolatedAsyncioTestCase):
         result = run_asyncclick_command_test(command_raises)
         self.assertEqual(result.exit_code, 1)
         self.assertFalse(self.memory_exporter.get_finished_spans())
-
