@@ -462,70 +462,106 @@ class TestBoto3SQSInstrumentation(TestBase):
                     MessageAttributeNames=message_attr_names,
                 )
 
-        self.assertEqual(should_sample.call_count, 3)
-        expected_receive = {
-            **self._default_span_attrs(),
-            SpanAttributes.MESSAGING_OPERATION: MessagingOperationValues.RECEIVE.value,
-        }
-        self.assertEqual(should_sample.call_args_list[0].args[4], expected_receive)
-        for call, message_id in zip(should_sample.call_args_list[1:], msg_def):
-            self.assertEqual(call.args[3], SpanKind.CONSUMER)
-            self.assertEqual(
-                call.args[4],
-                {
-                    **self._default_span_attrs(),
-                    SpanAttributes.MESSAGING_OPERATION: MessagingOperationValues.PROCESS.value,
-                    messaging_attributes.MESSAGING_MESSAGE_ID: message_id,
-                },
-            )
-        for call in should_sample.call_args_list:
-            for value in call.args[4].values():
-                self.assertIs(type(value), str)
-
-        self.assertIn("traceparent", message_attr_names)
-
-        # receive span
-        span = self._get_only_span()
-        self.assertEqual(f"{self._queue_name} receive", span.name)
-        self.assertEqual(SpanKind.CONSUMER, span.kind)
-        self.assertEqual(
-            {
-                SpanAttributes.MESSAGING_OPERATION: MessagingOperationValues.RECEIVE.value,
+            self.assertEqual(should_sample.call_count, 1)
+            expected_receive = {
                 **self._default_span_attrs(),
-            },
-            span.attributes,
-        )
+                SpanAttributes.MESSAGING_OPERATION: MessagingOperationValues.RECEIVE.value,
+            }
+            self.assertEqual(should_sample.call_args_list[0].args[4], expected_receive)
 
-        self.memory_exporter.clear()
+            self.assertIn("traceparent", message_attr_names)
 
-        # processing spans
-        self.assertEqual(2, len(response["Messages"]))
-        for msg in response["Messages"]:
-            msg_id = msg["MessageId"]
-            attrs = msg_def[msg_id]
-            with self._mocked_endpoint(None):
-                self._client.delete_message(QueueUrl=self._queue_url, ReceiptHandle=attrs["receipt"])
-
+            # receive span
             span = self._get_only_span()
-            self.assertEqual(f"{self._queue_name} process", span.name)
-
-            # processing span attributes
+            self.assertEqual(f"{self._queue_name} receive", span.name)
+            self.assertEqual(SpanKind.CONSUMER, span.kind)
             self.assertEqual(
                 {
-                    messaging_attributes.MESSAGING_MESSAGE_ID: msg_id,
-                    SpanAttributes.MESSAGING_OPERATION: MessagingOperationValues.PROCESS.value,
+                    SpanAttributes.MESSAGING_OPERATION: MessagingOperationValues.RECEIVE.value,
                     **self._default_span_attrs(),
                 },
                 span.attributes,
             )
 
-            # processing span links
-            self.assertEqual(1, len(span.links))
-            link = span.links[0]
-            self.assertEqual(attrs["trace_id"], link.context.trace_id)
-            self.assertEqual(attrs["span_id"], link.context.span_id)
-
             self.memory_exporter.clear()
+
+            # processing spans are created lazily as messages are accessed
+            self.assertEqual(0, len(Boto3SQSInstrumentor.received_messages_spans))
+            self.assertEqual(2, len(response["Messages"]))
+            for idx, msg in enumerate(response["Messages"], start=1):
+                msg_id = msg["MessageId"]
+                attrs = msg_def[msg_id]
+                self.assertEqual(should_sample.call_count, 1 + idx)
+                call = should_sample.call_args_list[-1]
+                self.assertEqual(call.args[3], SpanKind.CONSUMER)
+                self.assertEqual(
+                    call.args[4],
+                    {
+                        **self._default_span_attrs(),
+                        SpanAttributes.MESSAGING_OPERATION: MessagingOperationValues.PROCESS.value,
+                        messaging_attributes.MESSAGING_MESSAGE_ID: msg_id,
+                    },
+                )
+                with self._mocked_endpoint(None):
+                    self._client.delete_message(QueueUrl=self._queue_url, ReceiptHandle=attrs["receipt"])
+
+                span = self._get_only_span()
+                self.assertEqual(f"{self._queue_name} process", span.name)
+
+                # processing span attributes
+                self.assertEqual(
+                    {
+                        messaging_attributes.MESSAGING_MESSAGE_ID: msg_id,
+                        SpanAttributes.MESSAGING_OPERATION: MessagingOperationValues.PROCESS.value,
+                        **self._default_span_attrs(),
+                    },
+                    span.attributes,
+                )
+
+                # processing span links
+                self.assertEqual(1, len(span.links))
+                link = span.links[0]
+                self.assertEqual(attrs["trace_id"], link.context.trace_id)
+                self.assertEqual(attrs["span_id"], link.context.span_id)
+
+                self.memory_exporter.clear()
+
+            for call in should_sample.call_args_list:
+                for value in call.args[4].values():
+                    self.assertIs(type(value), str)
+
+    def test_receive_message_lazy_processing_span(self):
+        mock_response = {
+            "Messages": [
+                self._make_message("1", "hello 1", "01"),
+                self._make_message("2", "hello 2", "02"),
+            ]
+        }
+
+        with self._mocked_endpoint(mock_response):
+            response = self._client.receive_message(QueueUrl=self._queue_url)
+
+        self.assertEqual(0, len(Boto3SQSInstrumentor.received_messages_spans))
+
+        # Accessing the first message starts only its processing span
+        _ = response["Messages"][0]
+        self.assertEqual(1, len(Boto3SQSInstrumentor.received_messages_spans))
+        self.assertIn("01", Boto3SQSInstrumentor.received_messages_spans)
+        span_0 = Boto3SQSInstrumentor.received_messages_spans["01"]
+
+        # Accessing the first message again reuses the existing span
+        _ = response["Messages"][0]
+        self.assertIs(span_0, Boto3SQSInstrumentor.received_messages_spans["01"])
+
+        # Accessing the second message detaches the first span's context before starting the second
+        _ = response["Messages"][1]
+        self.assertEqual(2, len(Boto3SQSInstrumentor.received_messages_spans))
+        span_1 = Boto3SQSInstrumentor.received_messages_spans["02"]
+        self.assertIsNone(span_1.parent)
+
+        with self._mocked_endpoint(None):
+            self._client.delete_message(QueueUrl=self._queue_url, ReceiptHandle="01")
+            self._client.delete_message(QueueUrl=self._queue_url, ReceiptHandle="02")
 
     def test_uninstrument(self):
         mock_response = {
