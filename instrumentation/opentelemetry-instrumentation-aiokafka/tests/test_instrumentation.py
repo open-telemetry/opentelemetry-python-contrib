@@ -24,7 +24,7 @@ from opentelemetry.semconv._incubating.attributes import messaging_attributes
 from opentelemetry.semconv.attributes import server_attributes
 from opentelemetry.test.samplertestutil import CapturingSampler
 from opentelemetry.test.test_base import TestBase
-from opentelemetry.trace import SpanKind, format_trace_id, set_span_in_context
+from opentelemetry.trace import SpanKind, format_span_id, format_trace_id, set_span_in_context
 
 
 class TestAIOKafkaInstrumentor(TestCase):
@@ -571,5 +571,40 @@ class TestAIOKafkaInstrumentation(TestBase, IsolatedAsyncioTestCase):
                 timestamp_ms=None,
                 headers=[("traceparent", mock.ANY)],
             )
+        finally:
+            await producer.stop()
+
+    async def test_send_reuses_caller_headers_without_mutation_or_duplicate_traceparent(self) -> None:
+        producer = await self.producer_factory()
+        try:
+            add_message_mock: mock.AsyncMock = producer._message_accumulator.add_message
+            add_message_mock.side_effect = [mock.AsyncMock()(), mock.AsyncMock()()]
+            caller_headers = [
+                ("traceparent", b"00-00000000000000000000000000000001-0000000000000001-01"),
+                ("x-custom", b"keep"),
+            ]
+
+            await producer.send("topic_1", b"value_1", headers=caller_headers)
+            await producer.send("topic_2", b"value_2", headers=caller_headers)
+
+            # Caller-owned list must stay untouched.
+            self.assertEqual(
+                caller_headers,
+                [
+                    ("traceparent", b"00-00000000000000000000000000000001-0000000000000001-01"),
+                    ("x-custom", b"keep"),
+                ],
+            )
+
+            spans = self.memory_exporter.get_finished_spans()
+            self.assertEqual(len(spans), 2)
+            for idx, span in enumerate(spans):
+                sent_headers = add_message_mock.call_args_list[idx].kwargs["headers"]
+                traceparents = [v for k, v in sent_headers if k == "traceparent"]
+                self.assertEqual(len(traceparents), 1)
+                ctx = span.get_span_context()
+                expected_prefix = f"00-{format_trace_id(ctx.trace_id)}-{format_span_id(ctx.span_id)}-".encode()
+                self.assertTrue(traceparents[0].startswith(expected_prefix))
+                self.assertIn(("x-custom", b"keep"), sent_headers)
         finally:
             await producer.stop()
