@@ -66,6 +66,32 @@ class Interceptor(
         return continuation(client_call_details, request_or_iterator)
 
 
+class TestClientInstrumentorTracerProvider(TestBase):
+    def setUp(self):
+        super().setUp()
+        self.server = create_test_server(25566)
+        self.server.start()
+
+    def tearDown(self):
+        GrpcInstrumentorClient().uninstrument()
+        self.server.stop(None)
+        super().tearDown()
+
+    def test_instrument_tracer_provider(self):
+        tracer_provider, exporter = self.create_tracer_provider()
+        GrpcInstrumentorClient().instrument(tracer_provider=tracer_provider)
+
+        channel = grpc.insecure_channel("localhost:25566")
+        try:
+            stub = test_server_pb2_grpc.GRPCTestServerStub(channel)
+            simple_method(stub)
+        finally:
+            channel.close()
+
+        self.assertEqual(len(exporter.get_finished_spans()), 1)
+        self.assertEqual(len(self.memory_exporter.get_finished_spans()), 0)
+
+
 class TestClientProto(TestBase):
     def setUp(self):
         super().setUp()
