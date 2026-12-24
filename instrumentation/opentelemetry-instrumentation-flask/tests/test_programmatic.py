@@ -33,6 +33,7 @@ from opentelemetry.semconv._incubating.attributes.http_attributes import (
     HTTP_FLAVOR,
     HTTP_HOST,
     HTTP_METHOD,
+    HTTP_REQUEST_BODY_CONTENT,
     HTTP_REQUEST_METHOD,
     HTTP_RESPONSE_STATUS_CODE,
     HTTP_ROUTE,
@@ -1240,3 +1241,140 @@ class TestCustomRequestResponseHeaders(InstrumentationTest, WsgiTestBase):
             self.assertEqual(span.kind, trace.SpanKind.INTERNAL)
             for key, _ in not_expected.items():
                 self.assertNotIn(key, span.attributes)
+
+
+class TestProgrammaticRequestBodyCapture(InstrumentationTest, WsgiTestBase):
+    @staticmethod
+    def _echo_endpoint():
+        return request.get_data()
+
+    @staticmethod
+    def _ignore_endpoint():
+        return "ok"
+
+    @staticmethod
+    def _error_endpoint():
+        request.get_data()
+        raise ValueError(":-(")
+
+    def setUp(self):
+        super().setUp()
+        self.app = Flask(__name__)
+        FlaskInstrumentor().instrument_app(
+            self.app,
+            capture_request_body=True,
+            captured_request_body_size=1024,
+        )
+        self._common_initialization()
+        self.app.route("/echo", methods=["POST"])(self._echo_endpoint)
+        self.app.route("/ignore", methods=["POST"])(self._ignore_endpoint)
+        self.app.route("/error", methods=["POST"])(self._error_endpoint)
+
+    def tearDown(self):
+        super().tearDown()
+        with self.disable_logging():
+            FlaskInstrumentor().uninstrument_app(self.app)
+
+    def _instrumented_client(self, capture_request_body=True, captured_request_body_size=1024):
+        app = Flask(__name__)
+        FlaskInstrumentor().instrument_app(
+            app,
+            capture_request_body=capture_request_body,
+            captured_request_body_size=captured_request_body_size,
+        )
+        app.route("/echo", methods=["POST"])(self._echo_endpoint)
+        self.addCleanup(FlaskInstrumentor().uninstrument_app, app)
+        return app.test_client()
+
+    def test_request_body_captured(self):
+        response = self.client.post("/echo", data=b'{"hello": "world"}', content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        span = self.memory_exporter.get_finished_spans()[0]
+        self.assertEqual(span.attributes[HTTP_REQUEST_BODY_CONTENT], '{"hello": "world"}')
+        self.assertIsInstance(span.attributes[HTTP_REQUEST_BODY_CONTENT], str)
+
+    def test_request_body_not_captured_by_default(self):
+        self.memory_exporter.clear()
+        client = self._instrumented_client(capture_request_body=False)
+        response = client.post("/echo", data=b'{"hello": "world"}', content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        span = self.memory_exporter.get_finished_spans()[0]
+        self.assertNotIn(HTTP_REQUEST_BODY_CONTENT, span.attributes)
+
+    def test_binary_request_body_captured_as_bytes(self):
+        response = self.client.post("/echo", data=b"\x00\x01\xff", content_type="application/octet-stream")
+        self.assertEqual(response.status_code, 200)
+        span = self.memory_exporter.get_finished_spans()[0]
+        self.assertEqual(span.attributes[HTTP_REQUEST_BODY_CONTENT], b"\x00\x01\xff")
+        self.assertIsInstance(span.attributes[HTTP_REQUEST_BODY_CONTENT], bytes)
+
+    def test_request_body_truncated_to_captured_request_body_size(self):
+        self.memory_exporter.clear()
+        client = self._instrumented_client(captured_request_body_size=6)
+        response = client.post("/echo", data=b'{"hello": "world"}', content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        span = self.memory_exporter.get_finished_spans()[0]
+        self.assertEqual(span.attributes[HTTP_REQUEST_BODY_CONTENT], '{"hell')
+
+    def test_encoded_request_body_not_captured(self):
+        response = self.client.post(
+            "/echo",
+            data=b"hello",
+            content_type="text/plain",
+            headers={"Content-Encoding": "gzip"},
+        )
+        self.assertEqual(response.status_code, 200)
+        span = self.memory_exporter.get_finished_spans()[0]
+        self.assertNotIn(HTTP_REQUEST_BODY_CONTENT, span.attributes)
+
+    def test_unread_request_body_not_captured(self):
+        response = self.client.post("/ignore", data=b"hello", content_type="text/plain")
+        self.assertEqual(response.status_code, 200)
+        span = self.memory_exporter.get_finished_spans()[0]
+        self.assertNotIn(HTTP_REQUEST_BODY_CONTENT, span.attributes)
+
+    def test_request_body_captured_when_handler_raises(self):
+        response = self.client.post("/error", data=b'{"hello": "world"}', content_type="application/json")
+        self.assertEqual(response.status_code, 500)
+        span = self.memory_exporter.get_finished_spans()[0]
+        self.assertEqual(span.attributes[HTTP_REQUEST_BODY_CONTENT], '{"hello": "world"}')
+
+    def test_invalid_captured_request_body_size_raises(self):
+        with self.assertRaises(ValueError):
+            FlaskInstrumentor().instrument_app(Flask(__name__), captured_request_body_size=0)
+
+    def test_request_body_not_captured_on_internal_span(self):
+        tracer = trace.get_tracer(__name__)
+        with tracer.start_as_current_span("test", kind=trace.SpanKind.SERVER):
+            response = self.client.post("/echo", data=b'{"hello": "world"}', content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        spans = self.memory_exporter.get_finished_spans()
+        internal_span = next(span for span in spans if span.kind == trace.SpanKind.INTERNAL)
+        self.assertNotIn(HTTP_REQUEST_BODY_CONTENT, internal_span.attributes)
+
+
+class TestProgrammaticRequestBodyCaptureWithoutApp(InstrumentationTest, WsgiTestBase):
+    def setUp(self):
+        super().setUp()
+        FlaskInstrumentor().instrument(capture_request_body=True, captured_request_body_size=6)
+        # pylint: disable=import-outside-toplevel,reimported,redefined-outer-name
+        from flask import Flask  # noqa: PLC0415
+
+        self.app = Flask(__name__)
+        self._common_initialization()
+        self.app.route("/echo", methods=["POST"])(self._echo_endpoint)
+
+    def tearDown(self):
+        super().tearDown()
+        with self.disable_logging():
+            FlaskInstrumentor().uninstrument()
+
+    @staticmethod
+    def _echo_endpoint():
+        return request.get_data()
+
+    def test_request_body_captured_with_global_instrumentation(self):
+        response = self.client.post("/echo", data=b'{"hello": "world"}', content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        span = self.memory_exporter.get_finished_spans()[0]
+        self.assertEqual(span.attributes[HTTP_REQUEST_BODY_CONTENT], '{"hell')

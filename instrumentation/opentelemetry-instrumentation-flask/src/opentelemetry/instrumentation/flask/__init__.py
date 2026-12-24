@@ -183,6 +183,25 @@ will replace the value of headers such as ``session-id`` and ``set-cookie`` with
 Note:
     The environment variable names used to capture HTTP headers are still experimental, and thus are subject to change.
 
+Capture HTTP request body
+*************************
+To capture the HTTP request body in the ``http.request.body.content`` span attribute, pass
+``capture_request_body=True``. ``captured_request_body_size`` sets the maximum number of bytes of the body to
+capture and must be positive. Default is ``1024``.
+
+.. code-block:: python
+
+    from opentelemetry.instrumentation.flask import FlaskInstrumentor
+
+    FlaskInstrumentor().instrument_app(app, capture_request_body=True, captured_request_body_size=4096)
+
+Only the bytes the application reads from ``wsgi.input`` are captured, and only on SERVER spans. The body is
+recorded as a string for textual content types, else as bytes. Bodies with a ``Content-Encoding`` are not captured.
+
+Note:
+    The request body may contain sensitive data. This feature and the attribute are experimental, and thus are
+    subject to change.
+
 .. include:: /_includes/http-semconv.rst
 
 SQLCommenter
@@ -279,6 +298,7 @@ from opentelemetry.instrumentation.propagators import (
 from opentelemetry.instrumentation.utils import _start_internal_or_server_span
 from opentelemetry.metrics import get_meter
 from opentelemetry.semconv._incubating.attributes.http_attributes import (
+    HTTP_REQUEST_BODY_CONTENT,
     HTTP_ROUTE,
     HTTP_TARGET,
 )
@@ -295,6 +315,11 @@ from opentelemetry.util.http import (
     parse_excluded_urls,
     sanitize_method,
 )
+from opentelemetry.util.http._body_capture import (
+    BodyBuffer,
+    CapturingStream,
+    create_body_buffer,
+)
 
 _logger = getLogger(__name__)
 
@@ -303,6 +328,7 @@ _ENVIRON_SPAN_KEY = "opentelemetry-flask.span_key"
 _ENVIRON_ACTIVATION_KEY = "opentelemetry-flask.activation_key"
 _ENVIRON_REQCTX_REF_KEY = "opentelemetry-flask.reqctx_ref_key"
 _ENVIRON_TOKEN = "opentelemetry-flask.token"
+_ENVIRON_REQUEST_BODY_KEY = "opentelemetry-flask.request_body_key"
 
 _excluded_urls_from_env = get_excluded_urls("FLASK")
 
@@ -341,6 +367,8 @@ def _rewrapped_app(
     excluded_urls=None,
     sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
     duration_histogram_new=None,
+    capture_request_body=False,
+    captured_request_body_size=1024,
 ):
     # pylint: disable=too-many-statements
     def _wrapped_app(wrapped_app_environ, start_response):
@@ -349,6 +377,18 @@ def _rewrapped_app(
         # update_name later but that API is "highly discouraged" so
         # we better avoid it.
         wrapped_app_environ[_ENVIRON_STARTTIME_KEY] = time_ns()
+        body_buffer = None
+        if capture_request_body:
+            stream = wrapped_app_environ.get("wsgi.input")
+            if stream is not None:
+                body_buffer = create_body_buffer(
+                    captured_request_body_size,
+                    wrapped_app_environ.get("CONTENT_TYPE"),
+                    wrapped_app_environ.get("HTTP_CONTENT_ENCODING"),
+                )
+                if body_buffer is not None:
+                    wrapped_app_environ["wsgi.input"] = CapturingStream(stream, body_buffer)
+        wrapped_app_environ[_ENVIRON_REQUEST_BODY_KEY] = body_buffer
         start = default_timer()
         attributes = otel_wsgi.collect_request_attributes(wrapped_app_environ, sem_conv_opt_in_mode)
         active_requests_count_attrs = otel_wsgi._parse_active_request_count_attrs(
@@ -445,6 +485,14 @@ def _rewrapped_app(
     return _wrapped_app
 
 
+def _set_request_body_attribute(span: trace.Span | None, body_buffer: BodyBuffer | None) -> None:
+    if body_buffer is None or span is None or not span.is_recording() or span.kind != trace.SpanKind.SERVER:
+        return
+    body = body_buffer.to_attribute_value()
+    if body is not None:
+        span.set_attribute(HTTP_REQUEST_BODY_CONTENT, body)
+
+
 def _wrapped_before_request(
     request_hook=None,
     tracer=None,
@@ -537,6 +585,10 @@ def _wrapped_teardown_request(
             return
 
         try:
+            body_buffer = flask.request.environ.get(_ENVIRON_REQUEST_BODY_KEY)
+            span = flask.request.environ.get(_ENVIRON_SPAN_KEY)
+            _set_request_body_attribute(span, body_buffer)
+
             # For Flask 3.1+, check if this is a streaming response that might
             # have already been cleaned up to prevent double cleanup
             is_streaming = False
@@ -611,6 +663,8 @@ class _InstrumentedFlask(flask.Flask):
     _commenter_options = None
     _meter_provider = None
     _sem_conv_opt_in_mode = _StabilityMode.DEFAULT
+    _capture_request_body = False
+    _captured_request_body_size = 1024
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -657,6 +711,8 @@ class _InstrumentedFlask(flask.Flask):
             excluded_urls=_InstrumentedFlask._excluded_urls,
             sem_conv_opt_in_mode=_InstrumentedFlask._sem_conv_opt_in_mode,
             duration_histogram_new=duration_histogram_new,
+            capture_request_body=_InstrumentedFlask._capture_request_body,
+            captured_request_body_size=_InstrumentedFlask._captured_request_body_size,
         )
 
         tracer = trace.get_tracer(
@@ -715,6 +771,13 @@ class FlaskInstrumentor(BaseInstrumentor):
         meter_provider = kwargs.get("meter_provider")
         _InstrumentedFlask._meter_provider = meter_provider
 
+        capture_request_body = kwargs.get("capture_request_body", False)
+        captured_request_body_size = kwargs.get("captured_request_body_size", 1024)
+        if captured_request_body_size <= 0:
+            raise ValueError(f"captured_request_body_size must be positive, got {captured_request_body_size}")
+        _InstrumentedFlask._capture_request_body = capture_request_body
+        _InstrumentedFlask._captured_request_body_size = captured_request_body_size
+
         sem_conv_opt_in_mode = _OpenTelemetrySemanticConventionStability._get_opentelemetry_stability_opt_in_mode(
             _OpenTelemetryStabilitySignalType.HTTP,
         )
@@ -737,7 +800,11 @@ class FlaskInstrumentor(BaseInstrumentor):
         enable_commenter=True,
         commenter_options=None,
         meter_provider=None,
+        capture_request_body=False,
+        captured_request_body_size=1024,
     ):
+        if captured_request_body_size <= 0:
+            raise ValueError(f"captured_request_body_size must be positive, got {captured_request_body_size}")
         if not hasattr(app, "_is_instrumented_by_opentelemetry"):
             app._is_instrumented_by_opentelemetry = False
 
@@ -787,6 +854,8 @@ class FlaskInstrumentor(BaseInstrumentor):
                 excluded_urls=excluded_urls,
                 sem_conv_opt_in_mode=sem_conv_opt_in_mode,
                 duration_histogram_new=duration_histogram_new,
+                capture_request_body=capture_request_body,
+                captured_request_body_size=captured_request_body_size,
             )
 
             tracer = trace.get_tracer(
