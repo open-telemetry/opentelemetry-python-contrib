@@ -889,7 +889,8 @@ def _record_prepare_metrics(server_histograms, handler, sem_conv_opt_in_mode):
 def _record_on_finish_metrics(server_histograms, handler, error, sem_conv_opt_in_mode):
     otel_handler_state = getattr(handler, _HANDLER_STATE_KEY, None)
     if otel_handler_state is None:
-        otel_handler_state = {}
+        # _prepare was skipped, so check the excluded URLs here as well
+        otel_handler_state = {"exclude_request": _excluded_urls.url_disabled(handler.request.uri)}
         setattr(handler, _HANDLER_STATE_KEY, otel_handler_state)
     # Tornado calls both log_exception and on_finish for a failed request,
     # record metrics only from whichever runs first.

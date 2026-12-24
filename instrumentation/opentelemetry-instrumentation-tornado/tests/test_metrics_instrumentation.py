@@ -285,6 +285,15 @@ class TestTornadoMetricsInstrumentation(TornadoTest):
         test_excluded("/healthz")
         test_excluded("/ping")
 
+    def test_exclude_lists_when_rejected_before_prepare(self):
+        # Tornado rejects the unknown method before calling prepare
+        response = self.fetch("/healthz", method="UNKNOWN", allow_nonstandard_methods=True)
+        self.assertEqual(response.code, 405)
+
+        metrics = self.get_sorted_metrics(SCOPE)
+        for metric in metrics:
+            self.assertTrue("http.server" not in metric.name, metric)
+
 
 class TornadoSemconvTestBase(AsyncHTTPTestCase, TestBase):
     def get_app(self):
