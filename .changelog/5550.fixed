@@ -1,0 +1,1 @@
+opentelemetry-instrumentation-boto3sqs: evict expired processing spans
