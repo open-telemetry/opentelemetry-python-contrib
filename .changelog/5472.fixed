@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-urllib`: prevent request and response hook exceptions from changing HTTP request outcomes.
