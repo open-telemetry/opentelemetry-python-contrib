@@ -40,6 +40,7 @@ from opentelemetry.semconv.attributes.http_attributes import (
     HTTP_REQUEST_METHOD,
     HTTP_RESPONSE_STATUS_CODE,
 )
+from opentelemetry.semconv.attributes.server_attributes import SERVER_ADDRESS, SERVER_PORT
 from opentelemetry.semconv.attributes.url_attributes import URL_FULL
 from opentelemetry.test.mock_textmap import MockTextMapPropagator
 from opentelemetry.test.test_base import TestBase
@@ -167,6 +168,8 @@ class URLLibIntegrationTestBase(abc.ABC):
             {
                 HTTP_REQUEST_METHOD: "GET",
                 URL_FULL: self.URL,
+                SERVER_ADDRESS: "mock",
+                SERVER_PORT: 80,
                 HTTP_RESPONSE_STATUS_CODE: 200,
             },
         )
@@ -192,6 +195,8 @@ class URLLibIntegrationTestBase(abc.ABC):
                 HTTP_STATUS_CODE: 200,
                 HTTP_REQUEST_METHOD: "GET",
                 URL_FULL: self.URL,
+                SERVER_ADDRESS: "mock",
+                SERVER_PORT: 80,
                 HTTP_RESPONSE_STATUS_CODE: 200,
             },
         )
@@ -451,6 +456,8 @@ class URLLibIntegrationTestBase(abc.ABC):
             {
                 HTTP_REQUEST_METHOD: "GET",
                 URL_FULL: "http://mock/status/500",
+                SERVER_ADDRESS: "mock",
+                SERVER_PORT: 80,
                 HTTP_RESPONSE_STATUS_CODE: 500,
                 ERROR_TYPE: "HTTPError",
             },
@@ -470,6 +477,8 @@ class URLLibIntegrationTestBase(abc.ABC):
                 HTTP_STATUS_CODE: 500,
                 HTTP_REQUEST_METHOD: "GET",
                 URL_FULL: "http://mock/status/500",
+                SERVER_ADDRESS: "mock",
+                SERVER_PORT: 80,
                 HTTP_RESPONSE_STATUS_CODE: 500,
                 ERROR_TYPE: "HTTPError",
             },
