@@ -24,6 +24,7 @@ from opentelemetry.instrumentation._semconv import (
 from opentelemetry.instrumentation.propagators import (
     get_global_response_propagator,
 )
+from opentelemetry.instrumentation.pyramid.package import _instrumentation_name
 from opentelemetry.instrumentation.pyramid.version import __version__
 from opentelemetry.instrumentation.utils import _start_internal_or_server_span
 from opentelemetry.metrics import get_meter
@@ -100,7 +101,7 @@ def _before_traversal(event):
 
     start_time = request_environ.get(_ENVIRON_STARTTIME_KEY)
     tracer = trace.get_tracer(
-        __name__,
+        _instrumentation_name,
         __version__,
         schema_url=_get_schema_url(_sem_conv_opt_in_mode),
     )
@@ -158,7 +159,7 @@ def trace_tween_factory(handler, registry):
     duration_histogram_old = None
     if _report_old(_sem_conv_opt_in_mode):
         meter_old = get_meter(
-            __name__,
+            _instrumentation_name,
             __version__,
             schema_url=_get_schema_url(_StabilityMode.DEFAULT),
         )
@@ -171,7 +172,7 @@ def trace_tween_factory(handler, registry):
     duration_histogram_new = None
     if _report_new(_sem_conv_opt_in_mode):
         meter_new = get_meter(
-            __name__,
+            _instrumentation_name,
             __version__,
             schema_url=_get_schema_url(_StabilityMode.HTTP),
         )
@@ -184,7 +185,7 @@ def trace_tween_factory(handler, registry):
 
     # Use a single meter for active requests counter (attributes are compatible)
     meter = get_meter(
-        __name__,
+        _instrumentation_name,
         __version__,
         schema_url=_get_schema_url(_sem_conv_opt_in_mode),
     )
