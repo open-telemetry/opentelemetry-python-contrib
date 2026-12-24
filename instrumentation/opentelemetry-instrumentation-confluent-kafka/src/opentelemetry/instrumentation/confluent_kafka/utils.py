@@ -115,10 +115,19 @@ def _end_current_consume_span(instance):
     instance._current_consume_span = None
 
 
+def _extract_batch_topic(records: Sequence[Message]) -> str | None:
+    """Return the common topic if all records share the same topic, else None."""
+    topics = {record.topic() for record in records}
+    if len(topics) == 1:
+        return next(iter(topics))
+    return None
+
+
 def _create_new_consume_span(instance: Any, tracer: Tracer, records: Sequence[Message], attributes: Attributes) -> None:
     links = _get_links_from_records(records)
+    topic = _extract_batch_topic(records)
     instance._current_consume_span = tracer.start_span(
-        name=f"{records[0].topic()} process",
+        name=_get_span_name("process", topic),
         links=links,
         attributes=attributes,
         kind=SpanKind.CONSUMER,
@@ -161,7 +170,7 @@ def _get_bootstrap_servers_attributes(bootstrap_servers: str | None) -> dict[str
 
 
 def _get_attributes(
-    topic: str,
+    topic: str | None = None,
     partition: int | None = None,
     offset: int | None = None,
     operation: MessagingOperationTypeValues | None = None,
@@ -169,9 +178,10 @@ def _get_attributes(
 ) -> dict[str, AttributeValue]:
     attributes: dict[str, AttributeValue] = {
         MESSAGING_SYSTEM: MessagingSystemValues.KAFKA.value,
-        SpanAttributes.MESSAGING_DESTINATION: topic,
         SpanAttributes.MESSAGING_DESTINATION_KIND: MessagingDestinationKindValues.QUEUE.value,
     }
+    if topic:
+        attributes[SpanAttributes.MESSAGING_DESTINATION] = topic
 
     if partition is not None:
         attributes[SpanAttributes.MESSAGING_KAFKA_PARTITION] = partition
@@ -194,5 +204,7 @@ def _get_attributes(
 _kafka_setter = KafkaContextSetter()
 
 
-def _get_span_name(operation: str, topic: str):
-    return f"{topic} {operation}"
+def _get_span_name(operation: str, topic: str | None) -> str:
+    if topic:
+        return f"{topic} {operation}"
+    return operation
