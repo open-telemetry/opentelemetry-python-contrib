@@ -359,7 +359,10 @@ def _wrap_send(  # type: ignore[reportUnusedFunction]
         headers: HeadersT | None = _extract_send_headers(args, kwargs)
         if headers is None:
             headers = []
-            kwargs["headers"] = headers
+        else:
+            fields = propagate.get_global_textmap().fields
+            headers = [(key, value) for key, value in headers if key not in fields]
+        kwargs["headers"] = headers
 
         topic = _extract_send_topic(args, kwargs)
         bootstrap_servers = _extract_bootstrap_servers(instance.client)
