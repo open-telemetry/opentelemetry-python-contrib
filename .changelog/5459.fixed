@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-boto3sqs`: suppress downstream instrumentation during traced SQS operations
