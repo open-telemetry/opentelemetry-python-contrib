@@ -247,6 +247,49 @@ class TestConfluentKafkaSemConv(TestBase):
         self.assertEqual(len(spans), 1)
         self.assertNotIn(MESSAGING_BATCH_MESSAGE_COUNT, spans[0].attributes)
 
+    def _recv_span(self):
+        instrumentation = ConfluentKafkaInstrumentor()
+        consumer = MockConsumer(
+            [MockedMessage("topic-10", 2, 4, [])],
+            {
+                "bootstrap.servers": "localhost:29092",
+                "group.id": "mygroup",
+                "auto.offset.reset": "earliest",
+            },
+        )
+        consumer = instrumentation.instrument_consumer(consumer)
+        self.memory_exporter.clear()
+        consumer.poll()
+        consumer.poll()
+        spans = [span for span in self.memory_exporter.get_finished_spans() if span.name == "recv"]
+        self.assertEqual(len(spans), 1)
+        return spans[0]
+
+    @stability_mode("")
+    def test_recv_span_default_mode(self):
+        attrs = self._recv_span().attributes
+        self.assertEqual(attrs[MESSAGING_OPERATION], "receive")
+        self.assertEqual(attrs[SpanAttributes.MESSAGING_KAFKA_CONSUMER_GROUP], "mygroup")
+        self.assertNotIn(MESSAGING_OPERATION_TYPE, attrs)
+        self.assertNotIn(MESSAGING_OPERATION_NAME, attrs)
+
+    @stability_mode("messaging")
+    def test_recv_span_messaging_mode(self):
+        # The internal recv scaffold span must not leak the old
+        # messaging.operation attribute in new-only mode.
+        attrs = self._recv_span().attributes
+        self.assertEqual(attrs[MESSAGING_OPERATION_TYPE], "receive")
+        self.assertEqual(attrs[MESSAGING_OPERATION_NAME], "receive")
+        self.assertEqual(attrs[MESSAGING_CONSUMER_GROUP_NAME], "mygroup")
+        self.assertNotIn(MESSAGING_OPERATION, attrs)
+
+    @stability_mode("messaging/dup")
+    def test_recv_span_messaging_dup_mode(self):
+        attrs = self._recv_span().attributes
+        self.assertEqual(attrs[MESSAGING_OPERATION], "receive")
+        self.assertEqual(attrs[MESSAGING_OPERATION_TYPE], "receive")
+        self.assertEqual(attrs[MESSAGING_OPERATION_NAME], "receive")
+
     @stability_mode("")
     def test_schema_url_default_mode(self):
         self.assertEqual(

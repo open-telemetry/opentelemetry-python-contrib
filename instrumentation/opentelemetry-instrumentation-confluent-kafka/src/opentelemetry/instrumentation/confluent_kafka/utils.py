@@ -1,7 +1,11 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 
+from __future__ import annotations
+
+from collections.abc import Sequence
 from logging import getLogger
+from typing import TYPE_CHECKING, Any
 
 from opentelemetry import context, propagate
 from opentelemetry.instrumentation._semconv import (
@@ -22,6 +26,7 @@ from opentelemetry.semconv._incubating.attributes.messaging_attributes import (
     MESSAGING_KAFKA_OFFSET,
     MESSAGING_MESSAGE_ID,
     MESSAGING_OPERATION_NAME,
+    MESSAGING_OPERATION_TYPE,
     MESSAGING_SYSTEM,
     MessagingOperationTypeValues,
     MessagingSystemValues,
@@ -34,7 +39,11 @@ from opentelemetry.semconv.trace import (
     MessagingDestinationKindValues,
     SpanAttributes,
 )
-from opentelemetry.trace import Link, SpanKind
+from opentelemetry.trace import Link, SpanKind, Tracer
+from opentelemetry.util.types import Attributes, AttributeValue
+
+if TYPE_CHECKING:
+    from confluent_kafka import Message
 
 _LOG = getLogger(__name__)
 
@@ -142,11 +151,12 @@ def _end_current_consume_span(instance):
     instance._current_consume_span = None
 
 
-def _create_new_consume_span(instance, tracer, records):
+def _create_new_consume_span(instance: Any, tracer: Tracer, records: Sequence[Message], attributes: Attributes) -> None:
     links = _get_links_from_records(records)
     instance._current_consume_span = tracer.start_span(
         name=f"{records[0].topic()} process",
         links=links,
+        attributes=attributes,
         kind=SpanKind.CONSUMER,
     )
 
@@ -163,33 +173,34 @@ def _get_links_from_records(records):
     return links
 
 
-def _set_bootstrap_servers_attributes(span, bootstrap_servers):
-    """Populate server.address and server.port from a bootstrap.servers
-    string (e.g. ``host1:9092,host2:9092``)."""
+def _get_bootstrap_servers_attributes(bootstrap_servers: str | None) -> dict[str, AttributeValue]:
+    """Collect server.address and server.port from the first bootstrap server."""
+    attributes: dict[str, AttributeValue] = {}
     if not bootstrap_servers:
-        return
+        return attributes
 
     first_broker = bootstrap_servers.split(",")[0].strip()
     if not first_broker:
-        return
+        return attributes
 
     if ":" in first_broker:
         host, _, port = first_broker.rpartition(":")
-        span.set_attribute(SERVER_ADDRESS, host)
+        attributes[SERVER_ADDRESS] = host
         try:
-            span.set_attribute(SERVER_PORT, int(port))
+            attributes[SERVER_PORT] = int(port)
         except ValueError:
             # Port wasn't numeric; skip rather than emit a bad attribute.
             _LOG.debug("non-numeric port in bootstrap.servers: %r", port)
     else:
-        span.set_attribute(SERVER_ADDRESS, first_broker)
+        attributes[SERVER_ADDRESS] = first_broker
+    return attributes
 
 
 def _set_operation_name(
-    attributes: dict,
+    attributes: dict[str, AttributeValue],
     operation: MessagingOperationTypeValues,
     sem_conv_opt_in_mode: _StabilityMode,
-):
+) -> None:
     if not _report_new(sem_conv_opt_in_mode):
         return
     # `messaging.operation.name` is required by the new conventions. The
@@ -203,10 +214,10 @@ def _set_operation_name(
 
 
 def _set_partition(
-    attributes: dict,
+    attributes: dict[str, AttributeValue],
     partition: int | None,
     sem_conv_opt_in_mode: _StabilityMode,
-):
+) -> None:
     if partition is None:
         return
     if _report_old(sem_conv_opt_in_mode):
@@ -216,10 +227,10 @@ def _set_partition(
 
 
 def _set_consumer_group(
-    attributes: dict,
+    attributes: dict[str, AttributeValue],
     consumer_group: str | None,
     sem_conv_opt_in_mode: _StabilityMode,
-):
+) -> None:
     if not consumer_group:
         return
     if _report_old(sem_conv_opt_in_mode):
@@ -229,11 +240,11 @@ def _set_consumer_group(
 
 
 def _set_new_mode_offset_and_batch_attributes(
-    attributes: dict,
+    attributes: dict[str, AttributeValue],
     offset: int | None,
     message_count: int | None,
     sem_conv_opt_in_mode: _StabilityMode,
-):
+) -> None:
     if not _report_new(sem_conv_opt_in_mode):
         return
     if offset is not None:
@@ -242,9 +253,8 @@ def _set_new_mode_offset_and_batch_attributes(
         attributes[MESSAGING_BATCH_MESSAGE_COUNT] = message_count
 
 
-def _enrich_span(
-    span,
-    topic,
+def _get_attributes(
+    topic: str,
     partition: int | None = None,
     offset: int | None = None,
     operation: MessagingOperationTypeValues | None = None,
@@ -252,16 +262,13 @@ def _enrich_span(
     consumer_group: str | None = None,
     message_count: int | None = None,
     sem_conv_opt_in_mode: _StabilityMode | None = None,
-):
-    if not span.is_recording():
-        return
-
+) -> dict[str, AttributeValue]:
     if sem_conv_opt_in_mode is None:
         sem_conv_opt_in_mode = _get_messaging_semconv_mode()
 
-    attributes: dict = {}
-
-    attributes[MESSAGING_SYSTEM] = MessagingSystemValues.KAFKA.value
+    attributes: dict[str, AttributeValue] = {
+        MESSAGING_SYSTEM: MessagingSystemValues.KAFKA.value,
+    }
 
     _set_messaging_destination(attributes, topic, sem_conv_opt_in_mode)
 
@@ -280,17 +287,37 @@ def _enrich_span(
     _set_consumer_group(attributes, consumer_group, sem_conv_opt_in_mode)
     _set_new_mode_offset_and_batch_attributes(attributes, offset, message_count, sem_conv_opt_in_mode)
 
-    span.set_attributes(attributes)
-
-    _set_bootstrap_servers_attributes(span, bootstrap_servers)
+    attributes.update(_get_bootstrap_servers_attributes(bootstrap_servers))
 
     # https://stackoverflow.com/questions/65935155/identify-and-find-specific-message-in-kafka-topic
     # A message within Kafka is uniquely defined by its topic name, topic partition and offset.
     if partition is not None and offset is not None and topic:
-        span.set_attribute(
-            MESSAGING_MESSAGE_ID,
-            f"{topic}.{partition}.{offset}",
-        )
+        attributes[MESSAGING_MESSAGE_ID] = f"{topic}.{partition}.{offset}"
+
+    return attributes
+
+
+def _get_receive_attributes(
+    attributes: dict[str, AttributeValue],
+    sem_conv_opt_in_mode: _StabilityMode | None = None,
+) -> dict[str, AttributeValue]:
+    """Return the attributes for the internal ``recv`` scaffold span.
+
+    Same attributes as the process span, with the operation reported as
+    ``receive`` in whichever convention(s) the current mode emits, so
+    that ``messaging`` (new-only) mode does not leak the old
+    ``messaging.operation`` attribute.
+    """
+    if sem_conv_opt_in_mode is None:
+        sem_conv_opt_in_mode = _get_messaging_semconv_mode()
+
+    receive_attributes = dict(attributes)
+    if _report_old(sem_conv_opt_in_mode):
+        receive_attributes[SpanAttributes.MESSAGING_OPERATION] = MessagingOperationTypeValues.RECEIVE.value
+    if _report_new(sem_conv_opt_in_mode):
+        receive_attributes[MESSAGING_OPERATION_TYPE] = MessagingOperationTypeValues.RECEIVE.value
+        receive_attributes[MESSAGING_OPERATION_NAME] = MessagingOperationTypeValues.RECEIVE.value
+    return receive_attributes
 
 
 _kafka_setter = KafkaContextSetter()
