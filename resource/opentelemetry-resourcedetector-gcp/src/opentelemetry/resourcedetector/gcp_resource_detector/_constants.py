@@ -29,6 +29,7 @@ class ResourceAttributes:
     GCP_GCE_INSTANCE_NAME = "gcp.gce.instance.name"
     GCP_KUBERNETES_ENGINE = "gcp_kubernetes_engine"
     HOST_ID = "host.id"
+    HOST_IMAGE_NAME = "host.image.name"
     HOST_NAME = "host.name"
     HOST_TYPE = "host.type"
     K8S_CLUSTER_NAME = "k8s.cluster.name"
