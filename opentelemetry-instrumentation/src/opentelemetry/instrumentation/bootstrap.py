@@ -4,6 +4,8 @@
 import argparse
 import logging
 import sys
+from collections.abc import Iterable, Iterator
+from platform import python_version
 from subprocess import (
     PIPE,
     CalledProcessError,
@@ -11,8 +13,10 @@ from subprocess import (
     SubprocessError,
     check_call,
 )
+from typing import TypedDict
 
 from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
 
 from opentelemetry.instrumentation.bootstrap_gen import (
     default_instrumentations as gen_default_instrumentations,
@@ -27,6 +31,17 @@ from opentelemetry.util._importlib_metadata import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class _LibraryRequirements(TypedDict, total=False):
+    library: str
+    instruments: list[str]
+    instruments_any: list[str]
+    requires_python: str
+
+
+class _Library(_LibraryRequirements):
+    instrumentation: str
 
 
 def _syscall(func):
@@ -83,15 +98,17 @@ def _pip_check(libraries):
                 raise RuntimeError(f"Dependency conflict found: {pip_check}")
 
 
-def _is_installed(req):
-    req = Requirement(req)
+def _is_installed(requirement: str) -> bool:
+    req = Requirement(requirement)
+    if req.marker and not req.marker.evaluate():
+        return False
 
     try:
         dist_version = version(req.name)
     except PackageNotFoundError:
         return False
 
-    if not req.specifier.filter(dist_version):
+    if not req.specifier.contains(dist_version):
         logger.warning(
             "instrumentation for package %s is available but version %s is installed. Skipping.",
             req,
@@ -101,11 +118,22 @@ def _is_installed(req):
     return True
 
 
-def _find_installed_libraries(default_instrumentations, libraries):
+def _find_installed_libraries(
+    default_instrumentations: Iterable[str],
+    libraries: Iterable[_Library],
+) -> Iterator[str]:
     yield from default_instrumentations
 
     for lib in libraries:
-        if _is_installed(lib["library"]):
+        requires_python = lib.get("requires_python")
+        if requires_python and not SpecifierSet(requires_python).contains(python_version(), prereleases=True):
+            continue
+        library = lib.get("library")
+        required = (library,) if library is not None else lib.get("instruments", [])
+        alternatives = lib.get("instruments_any", [])
+        if all(_is_installed(requirement) for requirement in required) and (
+            not alternatives or any(_is_installed(requirement) for requirement in alternatives)
+        ):
             yield lib["instrumentation"]
 
 
