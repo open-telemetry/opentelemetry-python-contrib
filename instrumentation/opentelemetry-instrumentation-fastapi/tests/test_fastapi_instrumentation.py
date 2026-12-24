@@ -22,7 +22,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette.background import BackgroundTask
 from starlette.routing import BaseRoute, Match
-from starlette.types import Receive, Scope, Send
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 import opentelemetry.instrumentation.fastapi as otel_fastapi
 from opentelemetry import trace
@@ -2094,6 +2094,361 @@ class TestFastAPIFallback(TestBaseFastAPI):
             errors[0].getMessage(),
             "Skipping FastAPI instrumentation due to unexpected middleware stack: expected ServerErrorMiddleware, got <class 'fastapi.middleware.asyncexitstack.AsyncExitStackMiddleware'>",
         )
+
+
+class _OuterWrapperMiddleware:
+    def __init__(self, app: ASGIApp, name: str = "outer", trace_order: list[str] | None = None) -> None:
+        self.app = app
+        self.name = name
+        self.trace_order = trace_order
+        self.call_count = 0
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        self.call_count += 1
+        if self.trace_order is not None:
+            self.trace_order.append(self.name)
+
+        async def send_with_header(message: dict[str, Any]) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                headers.append((b"x-outer-wrapper", self.name.encode("ascii")))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_header)
+
+
+class _ReadOnlyAppMiddleware:
+    __slots__ = ("_app", "call_count")
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+        self.call_count = 0
+
+    @property
+    def app(self) -> ASGIApp:
+        return self._app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        self.call_count += 1
+        await self._app(scope, receive, send)
+
+
+class _CyclicAppMiddleware:
+    def __init__(self, target_app: ASGIApp) -> None:
+        self._target_app = target_app
+        self.app: Any = self
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        await self._target_app(scope, receive, send)
+
+
+class TestFastAPIWrappedMiddlewareStack(TestBase):
+    @pytest.fixture(autouse=True)
+    def inject_fixtures(self, caplog):
+        self.caplog = caplog
+
+    def test_wrapped_build_middleware_stack(self):
+        app = fastapi.FastAPI()
+
+        @app.get("/user/{username}")
+        async def _user(username: str):
+            return {"username": username}
+
+        original_build = app.build_middleware_stack
+        wrappers: list[_OuterWrapperMiddleware] = []
+
+        def third_party_build_middleware_stack() -> ASGIApp:
+            wrapper = _OuterWrapperMiddleware(original_build())
+            wrappers.append(wrapper)
+            return wrapper
+
+        app.build_middleware_stack = third_party_build_middleware_stack
+        otel_fastapi.FastAPIInstrumentor().instrument_app(app)
+        try:
+            client = TestClient(app)
+            resp = client.get("/user/123")
+            self.assertEqual(200, resp.status_code)
+            self.assertEqual("outer", resp.headers.get("x-outer-wrapper"))
+            self.assertEqual(1, len(wrappers))
+            self.assertEqual(1, wrappers[0].call_count)
+
+            spans = self.memory_exporter.get_finished_spans()
+            self.assertEqual(3, len(spans))
+            server_span = next(span for span in spans if span.kind == trace.SpanKind.SERVER)
+            self.assertEqual("GET /user/{username}", server_span.name)
+            self.assertIsInstance(server_span.attributes[HTTP_ROUTE], str)
+            self.assertEqual("/user/{username}", server_span.attributes[HTTP_ROUTE])
+            self.assertIsInstance(server_span.attributes[HTTP_METHOD], str)
+            self.assertEqual("GET", server_span.attributes[HTTP_METHOD])
+            self.assertIsInstance(server_span.attributes[HTTP_STATUS_CODE], int)
+            self.assertEqual(200, server_span.attributes[HTTP_STATUS_CODE])
+
+            errors = [record for record in self.caplog.get_records("call") if record.levelno >= logging.ERROR]
+            self.assertEqual([], errors)
+        finally:
+            with self.disable_logging():
+                otel_fastapi.FastAPIInstrumentor().uninstrument_app(app)
+
+    def test_nested_wrapped_build_middleware_stack(self):
+        app = fastapi.FastAPI()
+
+        @app.get("/foobar")
+        async def _foobar():
+            return {"message": "hello"}
+
+        original_build = app.build_middleware_stack
+        call_order: list[str] = []
+
+        def nested_build_middleware_stack() -> ASGIApp:
+            inner_outer = _OuterWrapperMiddleware(original_build(), name="inner", trace_order=call_order)
+            return _OuterWrapperMiddleware(inner_outer, name="outermost", trace_order=call_order)
+
+        app.build_middleware_stack = nested_build_middleware_stack
+        otel_fastapi.FastAPIInstrumentor().instrument_app(app)
+        try:
+            client = TestClient(app)
+            resp = client.get("/foobar")
+            self.assertEqual(200, resp.status_code)
+            self.assertEqual(["outermost", "inner"], call_order)
+
+            spans = self.memory_exporter.get_finished_spans()
+            self.assertEqual(3, len(spans))
+            server_span = next(span for span in spans if span.kind == trace.SpanKind.SERVER)
+            self.assertEqual("GET /foobar", server_span.name)
+            self.assertEqual("/foobar", server_span.attributes[HTTP_ROUTE])
+        finally:
+            with self.disable_logging():
+                otel_fastapi.FastAPIInstrumentor().uninstrument_app(app)
+
+    def test_wrapped_build_middleware_stack_exception_handler(self):
+        app = fastapi.FastAPI()
+        executed = 0
+        request_trace_id = None
+        error_trace_id = None
+        status_code = 501
+
+        @app.exception_handler(Exception)
+        async def _(*_):
+            nonlocal error_trace_id, executed
+            error_trace_id = trace.get_current_span().get_span_context().trace_id
+            executed += 1
+            return PlainTextResponse("", status_code)
+
+        @app.get("/foobar")
+        async def _foobar():
+            nonlocal request_trace_id
+            request_trace_id = trace.get_current_span().get_span_context().trace_id
+            raise UnhandledException("Test Exception")
+
+        original_build = app.build_middleware_stack
+        wrappers: list[_OuterWrapperMiddleware] = []
+
+        def third_party_build_middleware_stack() -> ASGIApp:
+            wrapper = _OuterWrapperMiddleware(original_build())
+            wrappers.append(wrapper)
+            return wrapper
+
+        app.build_middleware_stack = third_party_build_middleware_stack
+        otel_fastapi.FastAPIInstrumentor().instrument_app(app, exclude_spans=["receive", "send"])
+        try:
+            client = TestClient(app)
+            try:
+                client.get("/foobar")
+            except UnhandledException:
+                pass
+
+            self.assertEqual(1, len(wrappers))
+            self.assertEqual(1, wrappers[0].call_count)
+            self.assertIsNotNone(request_trace_id)
+            self.assertEqual(request_trace_id, error_trace_id)
+            self.assertEqual(1, executed)
+
+            spans = self.memory_exporter.get_finished_spans()
+            self.assertEqual(1, len(spans))
+            span = spans[0]
+            self.assertEqual("GET /foobar", span.name)
+            self.assertIsInstance(span.attributes.get(HTTP_STATUS_CODE), int)
+            self.assertEqual(status_code, span.attributes.get(HTTP_STATUS_CODE))
+            self.assertEqual(StatusCode.ERROR, span.status.status_code)
+            self.assertEqual(1, len(span.events))
+            event = span.events[0]
+            self.assertEqual("exception", event.name)
+            assert event.attributes is not None
+            self.assertEqual(f"{__name__}.UnhandledException", event.attributes.get(EXCEPTION_TYPE))
+        finally:
+            with self.disable_logging():
+                otel_fastapi.FastAPIInstrumentor().uninstrument_app(app)
+
+    def test_wrapped_build_middleware_stack_unhandled_exception(self):
+        app = fastapi.FastAPI()
+
+        @app.get("/error")
+        async def _error():
+            raise UnhandledException("Test Exception")
+
+        original_build = app.build_middleware_stack
+        wrappers: list[_OuterWrapperMiddleware] = []
+
+        def third_party_build_middleware_stack() -> ASGIApp:
+            wrapper = _OuterWrapperMiddleware(original_build())
+            wrappers.append(wrapper)
+            return wrapper
+
+        app.build_middleware_stack = third_party_build_middleware_stack
+        otel_fastapi.FastAPIInstrumentor().instrument_app(app, exclude_spans=["receive", "send"])
+        try:
+            client = TestClient(app)
+            with self.assertRaises(UnhandledException):
+                client.get("/error")
+
+            self.assertEqual(1, len(wrappers))
+            self.assertEqual(1, wrappers[0].call_count)
+            spans = self.memory_exporter.get_finished_spans()
+            self.assertEqual(1, len(spans))
+            span = spans[0]
+            self.assertEqual("GET /error", span.name)
+            self.assertEqual(500, span.attributes.get(HTTP_STATUS_CODE))
+            self.assertEqual(StatusCode.ERROR, span.status.status_code)
+            self.assertEqual(1, len(span.events))
+        finally:
+            with self.disable_logging():
+                otel_fastapi.FastAPIInstrumentor().uninstrument_app(app)
+
+    def test_wrapped_build_middleware_stack_auto_instrumentation(self):
+        original_cls_build = fastapi.FastAPI.build_middleware_stack
+        wrappers: list[_OuterWrapperMiddleware] = []
+
+        def third_party_build_middleware_stack(self_app: fastapi.FastAPI) -> ASGIApp:
+            wrapper = _OuterWrapperMiddleware(original_cls_build(self_app))
+            wrappers.append(wrapper)
+            return wrapper
+
+        instrumentor = otel_fastapi.FastAPIInstrumentor()
+        with patch.object(fastapi.FastAPI, "build_middleware_stack", third_party_build_middleware_stack):
+            instrumentor.instrument()
+            try:
+                app = fastapi.FastAPI()
+
+                @app.get("/foobar")
+                async def _foobar():
+                    return {"message": "hello"}
+
+                client = TestClient(app)
+                resp = client.get("/foobar")
+                self.assertEqual(200, resp.status_code)
+                self.assertEqual("outer", resp.headers.get("x-outer-wrapper"))
+                self.assertEqual(1, len(wrappers))
+                self.assertEqual(1, wrappers[0].call_count)
+
+                spans = self.memory_exporter.get_finished_spans()
+                self.assertEqual(3, len(spans))
+                server_span = next(span for span in spans if span.kind == trace.SpanKind.SERVER)
+                self.assertEqual("GET /foobar", server_span.name)
+            finally:
+                with self.disable_logging():
+                    instrumentor.uninstrument()
+
+    def test_wrapped_build_middleware_stack_uninstrument_preserves_outer_wrapper(self):
+        app = fastapi.FastAPI()
+
+        @app.get("/foobar")
+        async def _foobar():
+            return {"message": "hello"}
+
+        original_build = app.build_middleware_stack
+        wrappers: list[_OuterWrapperMiddleware] = []
+
+        def third_party_build_middleware_stack() -> ASGIApp:
+            wrapper = _OuterWrapperMiddleware(original_build())
+            wrappers.append(wrapper)
+            return wrapper
+
+        app.build_middleware_stack = third_party_build_middleware_stack
+        instrumentor = otel_fastapi.FastAPIInstrumentor()
+        instrumentor.instrument_app(app)
+
+        client = TestClient(app)
+        resp1 = client.get("/foobar")
+        self.assertEqual(200, resp1.status_code)
+        self.assertEqual(3, len(self.memory_exporter.get_finished_spans()))
+        self.assertEqual(1, wrappers[0].call_count)
+
+        with self.disable_logging():
+            instrumentor.uninstrument_app(app)
+
+        self.memory_exporter.clear()
+        resp2 = client.get("/foobar")
+        self.assertEqual(200, resp2.status_code)
+        self.assertEqual("outer", resp2.headers.get("x-outer-wrapper"))
+        self.assertEqual(0, len(self.memory_exporter.get_finished_spans()))
+        self.assertEqual(2, len(wrappers))
+        self.assertEqual(1, wrappers[1].call_count)
+
+    def test_wrapped_build_middleware_stack_non_writable_app_fallback(self):
+        app = fastapi.FastAPI()
+
+        @app.get("/foobar")
+        async def _foobar():
+            return {"message": "hello"}
+
+        original_build = app.build_middleware_stack
+        wrappers: list[_ReadOnlyAppMiddleware] = []
+
+        def readonly_build_middleware_stack() -> ASGIApp:
+            wrapper = _ReadOnlyAppMiddleware(original_build())
+            wrappers.append(wrapper)
+            return wrapper
+
+        app.build_middleware_stack = readonly_build_middleware_stack
+        otel_fastapi.FastAPIInstrumentor().instrument_app(app)
+        try:
+            client = TestClient(app)
+            resp = client.get("/foobar")
+            self.assertEqual(200, resp.status_code)
+            self.assertEqual(1, len(wrappers))
+            self.assertEqual(1, wrappers[0].call_count)
+            self.assertEqual(0, len(self.memory_exporter.get_finished_spans()))
+
+            errors = [record for record in self.caplog.get_records("call") if record.levelno >= logging.ERROR]
+            self.assertEqual(1, len(errors))
+            self.assertEqual(
+                errors[0].getMessage(),
+                f"Skipping FastAPI instrumentation due to non-writable middleware stack: expected mutable .app on {_ReadOnlyAppMiddleware}",
+            )
+        finally:
+            with self.disable_logging():
+                otel_fastapi.FastAPIInstrumentor().uninstrument_app(app)
+
+    def test_wrapped_build_middleware_stack_cycle_fallback(self):
+        app = fastapi.FastAPI()
+
+        @app.get("/foobar")
+        async def _foobar():
+            return {"message": "hello"}
+
+        original_build = app.build_middleware_stack
+
+        def cyclic_build_middleware_stack() -> ASGIApp:
+            return _CyclicAppMiddleware(original_build())
+
+        app.build_middleware_stack = cyclic_build_middleware_stack
+        otel_fastapi.FastAPIInstrumentor().instrument_app(app)
+        try:
+            client = TestClient(app)
+            resp = client.get("/foobar")
+            self.assertEqual(200, resp.status_code)
+            self.assertEqual(0, len(self.memory_exporter.get_finished_spans()))
+
+            errors = [record for record in self.caplog.get_records("call") if record.levelno >= logging.ERROR]
+            self.assertEqual(1, len(errors))
+            self.assertEqual(
+                errors[0].getMessage(),
+                f"Skipping FastAPI instrumentation due to unexpected middleware stack: expected ServerErrorMiddleware, got {_CyclicAppMiddleware}",
+            )
+        finally:
+            with self.disable_logging():
+                otel_fastapi.FastAPIInstrumentor().uninstrument_app(app)
 
 
 class TestFastAPIHostHeaderURL(TestBaseManualFastAPI):
