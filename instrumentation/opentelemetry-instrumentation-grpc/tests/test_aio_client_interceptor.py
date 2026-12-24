@@ -1,7 +1,7 @@
-import asyncio
-
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
+
+import asyncio
 import unittest
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
