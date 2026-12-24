@@ -329,6 +329,137 @@ class TestOpenTelemetryAioServerInterceptor(TestBase, IsolatedAsyncioTestCase):
         self.assertEqual(child_span.name, "child")
         self.assertEqual(parent_span.context.trace_id, child_span.context.trace_id)
 
+    async def test_create_span_streaming_context_write(self):
+        """Check that a server streaming handler which is a coroutine using
+        context.write instead of an async generator is traced."""
+        rpc_call = "/GRPCTestServer/ServerStreamingMethod"
+
+        class WriteServicer(GRPCTestServerServicer):
+            # pylint:disable=C0103
+            async def ServerStreamingMethod(self, request, context):
+                for data in ("one", "two", "three"):
+                    await context.write(
+                        Response(
+                            server_id=request.client_id,
+                            response_data=data,
+                        )
+                    )
+
+        async def request(channel):
+            request = Request(client_id=1, request_data="test")
+            msg = request.SerializeToString()
+            return [
+                Response.FromString(response).response_data async for response in channel.unary_stream(rpc_call)(msg)
+            ]
+
+        responses = await run_with_test_server(
+            request,
+            servicer=WriteServicer(),
+            interceptors=[aio_server_interceptor()],
+        )
+
+        self.assertEqual(responses, ["one", "two", "three"])
+
+        spans_list = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans_list), 1)
+        span = spans_list[0]
+
+        self.assertEqual(span.name, rpc_call)
+        self.assertIs(span.kind, trace.SpanKind.SERVER)
+        self.assertSpanHasAttributes(
+            span,
+            {
+                RPC_METHOD: "ServerStreamingMethod",
+                RPC_SERVICE: "GRPCTestServer",
+                RPC_SYSTEM: "grpc",
+                RPC_GRPC_STATUS_CODE: grpc.StatusCode.OK.value[0],
+            },
+        )
+
+    async def test_create_span_bidi_streaming_context_read_write(self):
+        """Check that a bidirectional streaming handler which is a coroutine
+        using context.read and context.write is traced."""
+        rpc_call = "/GRPCTestServer/BidirectionalStreamingMethod"
+
+        class ReadWriteServicer(GRPCTestServerServicer):
+            # pylint:disable=C0103
+            async def BidirectionalStreamingMethod(self, request_iterator, context):
+                while True:
+                    request = await context.read()
+                    if request is grpc.aio.EOF:
+                        break
+                    await context.write(
+                        Response(
+                            server_id=request.client_id,
+                            response_data=request.request_data,
+                        )
+                    )
+
+        async def request(channel):
+            call = channel.stream_stream(rpc_call)()
+            for data in ("one", "two"):
+                await call.write(Request(client_id=1, request_data=data).SerializeToString())
+            await call.done_writing()
+            return [Response.FromString(response).response_data async for response in call]
+
+        responses = await run_with_test_server(
+            request,
+            servicer=ReadWriteServicer(),
+            interceptors=[aio_server_interceptor()],
+        )
+
+        self.assertEqual(responses, ["one", "two"])
+
+        spans_list = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans_list), 1)
+        span = spans_list[0]
+
+        self.assertEqual(span.name, rpc_call)
+        self.assertIs(span.kind, trace.SpanKind.SERVER)
+        self.assertSpanHasAttributes(
+            span,
+            {
+                RPC_METHOD: "BidirectionalStreamingMethod",
+                RPC_SERVICE: "GRPCTestServer",
+                RPC_SYSTEM: "grpc",
+                RPC_GRPC_STATUS_CODE: grpc.StatusCode.OK.value[0],
+            },
+        )
+
+    async def test_streaming_context_write_error(self):
+        """Check that an exception raised by a coroutine streaming handler is
+        recorded on the span."""
+        rpc_call = "/GRPCTestServer/ServerStreamingMethod"
+
+        class ErrorServicer(GRPCTestServerServicer):
+            # pylint:disable=C0103
+            async def ServerStreamingMethod(self, request, context):
+                await context.write(Response(server_id=request.client_id, response_data="one"))
+                raise ValueError("boom")
+
+        async def request(channel):
+            request = Request(client_id=1, request_data="test")
+            msg = request.SerializeToString()
+            with self.assertRaises(grpc.aio.AioRpcError) as cm:
+                async for _ in channel.unary_stream(rpc_call)(msg):
+                    pass
+            return cm.exception.code()
+
+        code = await run_with_test_server(
+            request,
+            servicer=ErrorServicer(),
+            interceptors=[aio_server_interceptor()],
+        )
+
+        self.assertEqual(code, grpc.StatusCode.UNKNOWN)
+
+        spans_list = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans_list), 1)
+        span = spans_list[0]
+        self.assertEqual(span.name, rpc_call)
+        self.assertEqual(span.events[0].name, "exception")
+        self.assertEqual(span.events[0].attributes["exception.type"], "ValueError")
+
     async def test_suppress_instrumentation(self):
         """Check that no span is created for a call when instrumentation
         is suppressed."""
