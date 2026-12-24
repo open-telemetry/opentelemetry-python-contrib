@@ -15,7 +15,7 @@ except ImportError:
 
 from opentelemetry.instrumentation.click import ClickInstrumentor
 from opentelemetry.test.test_base import TestBase
-from opentelemetry.trace import SpanKind
+from opentelemetry.trace import NoOpTracerProvider, SpanKind
 from opentelemetry.trace.status import StatusCode
 
 
@@ -271,4 +271,31 @@ class ClickTestCase(TestBase):
         result = runner.invoke(notracecommand)
         self.assertEqual(result.exit_code, 0)
 
+        self.assertFalse(self.memory_exporter.get_finished_spans())
+
+    @mock.patch("sys.argv", ["command.py"])
+    def test_noop_tracer_provider(self):
+        ClickInstrumentor().uninstrument()
+        ClickInstrumentor().instrument(tracer_provider=NoOpTracerProvider())
+
+        @click.command()
+        def command():
+            pass
+
+        result = CliRunner().invoke(command)
+        self.assertEqual(result.exit_code, 0)
+        self.assertFalse(self.memory_exporter.get_finished_spans())
+
+    @mock.patch("sys.argv", ["command-raises.py"])
+    def test_noop_tracer_provider_raises_error(self):
+        ClickInstrumentor().uninstrument()
+        ClickInstrumentor().instrument(tracer_provider=NoOpTracerProvider())
+
+        @click.command()
+        def command_raises():
+            raise ValueError("boom")
+
+        result = CliRunner().invoke(command_raises)
+        self.assertEqual(result.exit_code, 1)
+        self.assertIsInstance(result.exception, ValueError)
         self.assertFalse(self.memory_exporter.get_finished_spans())
