@@ -190,6 +190,7 @@ from opentelemetry.semconv._incubating.attributes.http_attributes import (
     HTTP_SERVER_NAME,
     HTTP_URL,
 )
+from opentelemetry.semconv.attributes.client_attributes import CLIENT_ADDRESS
 from opentelemetry.semconv.metrics import MetricInstruments
 from opentelemetry.semconv.metrics.http_metrics import (
     HTTP_SERVER_REQUEST_DURATION,
@@ -322,6 +323,9 @@ def collect_request_attributes(
 
     flavor = f"{request.version.major}.{request.version.minor}"
     _set_http_flavor_version(result, flavor, sem_conv_opt_in_mode)
+
+    if _report_new(sem_conv_opt_in_mode) and request.remote:
+        result[CLIENT_ADDRESS] = request.remote
 
     if route := _get_canonical_path(request):
         result[HTTP_ROUTE] = route
