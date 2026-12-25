@@ -600,6 +600,35 @@ class TestURLLib3InstrumentorMetric(HttpTestBase, TestBase):
         self.assertEqual(len(metrics), 2)
         self.assertNotIn("http.client.request.size", [m.name for m in metrics])
 
+    def test_repeated_content_length_values(self):
+        """Test that repeated identical Content-Length values are handled correctly.
+
+        Regression test for https://github.com/open-telemetry/opentelemetry-python-contrib/issues/5515
+        urllib3 supports repeated identical Content-Length values (e.g., "5, 5")
+        and the instrumentation should handle them the same way.
+        """
+        # Register a mock endpoint that returns Content-Length: 5, 5
+        Entry.single_register(
+            Entry.GET, self.HTTP_URL + "repeated-cl", body="Hello", headers={"Content-Length": "5, 5"}
+        )
+
+        response = self.pool.request("GET", self.HTTP_URL + "repeated-cl")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.data, b"Hello")
+
+        metrics = self.get_sorted_metrics(SCOPE)
+        # Find the response size metric
+        response_size_metric = None
+        for metric in metrics:
+            if "response" in metric.name.lower() and "size" in metric.name.lower():
+                response_size_metric = metric
+                break
+
+        self.assertIsNotNone(response_size_metric)
+        # The response body is 5 bytes, so the metric should record 5
+        for point in response_size_metric.data.data_points:
+            self.assertEqual(point.sum, 5)
+
     def test_metric_uninstrument(self):
         self.pool.request("GET", self.HTTP_URL)
         URLLib3Instrumentor().uninstrument()
