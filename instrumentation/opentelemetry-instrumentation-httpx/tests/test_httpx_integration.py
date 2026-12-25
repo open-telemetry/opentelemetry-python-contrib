@@ -246,6 +246,7 @@ class BaseTestCases:
                     HTTP_STATUS_CODE: 200,
                     HTTP_METHOD: "GET",
                     HTTP_SCHEME: "http",
+                    NET_PEER_PORT: 80,
                 },
             )
             self.assertEqual(duration_data_point.count, 1)
@@ -287,6 +288,7 @@ class BaseTestCases:
                     HTTP_STATUS_CODE: 405,
                     HTTP_METHOD: "_OTHER",
                     HTTP_SCHEME: "http",
+                    NET_PEER_PORT: 80,
                 },
             )
 
@@ -324,6 +326,7 @@ class BaseTestCases:
                 {
                     HTTP_REQUEST_METHOD: "_OTHER",
                     SERVER_ADDRESS: "mock",
+                    SERVER_PORT: 80,
                     HTTP_RESPONSE_STATUS_CODE: 405,
                     NETWORK_PROTOCOL_VERSION: "1.1",
                     ERROR_TYPE: "405",
@@ -333,6 +336,36 @@ class BaseTestCases:
                 duration_data_point.explicit_bounds,
                 HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
             )
+
+        def test_implicit_http_port_metric_both_semconv(self) -> None:
+            self._assert_implicit_port_metric("http", 80)
+
+        def test_implicit_https_port_metric_both_semconv(self) -> None:
+            self._assert_implicit_port_metric("https", 443)
+
+        def _assert_implicit_port_metric(self, scheme: str, port: int) -> None:
+            url = f"{scheme}://mock/status/200"
+            respx.get(url).mock(httpx.Response(200, extensions={"http_version": b"HTTP/1.1"}))
+            self.perform_request(url)
+
+            old_metric, new_metric = self.get_sorted_metrics(SCOPE)
+            self.assertEqual(new_metric.name, "http.client.request.duration")
+            old_port = old_metric.data.data_points[0].attributes[NET_PEER_PORT]
+            self.assertEqual(old_port, port)
+            self.assertIs(type(old_port), int)
+            self.assertEqual(len(new_metric.data.data_points), 1)
+            attributes = new_metric.data.data_points[0].attributes
+            self.assertEqual(
+                dict(attributes),
+                {
+                    HTTP_RESPONSE_STATUS_CODE: 200,
+                    SERVER_ADDRESS: "mock",
+                    SERVER_PORT: port,
+                    HTTP_REQUEST_METHOD: "GET",
+                    NETWORK_PROTOCOL_VERSION: "1.1",
+                },
+            )
+            self.assertIs(type(attributes[SERVER_PORT]), int)
 
         def test_basic_new_semconv(self):
             url = "http://mock:8080/status/200"
