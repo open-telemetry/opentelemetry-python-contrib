@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-botocore`: inject trace context when the request already has an `X-Amzn-Trace-Id` header, keeping fields such as `Lineage`
