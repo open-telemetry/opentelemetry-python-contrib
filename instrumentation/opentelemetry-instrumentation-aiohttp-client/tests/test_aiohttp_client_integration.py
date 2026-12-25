@@ -310,6 +310,42 @@ class TestAioHttpIntegration(TestBase):
             self.assertTrue(duration_data_point.max > 0)
             self.assertTrue(duration_data_point.sum > 0)
 
+    def test_implicit_port_metric_both_semconv(self) -> None:
+        async def make_requests() -> None:
+            trace_config = aiohttp_client.create_trace_config(
+                sem_conv_opt_in_mode=_StabilityMode.HTTP_DUP,
+            )
+            async with aiohttp.ClientSession(trace_configs=[trace_config]) as session:
+                for scheme in ("http", "https"):
+                    with self.assertRaises(aiohttp.ClientConnectionError):
+                        await session.get(f"{scheme}://examplehost/test-path")
+
+        with mock.patch.object(aiohttp.TCPConnector, "connect", side_effect=aiohttp.ClientConnectionError):
+            asyncio.run(make_requests())
+
+        old_metric, new_metric = self._assert_metrics(2)
+        self.assertEqual(new_metric.name, "http.client.request.duration")
+        self.assertCountEqual(
+            [dict(point.attributes) for point in new_metric.data.data_points],
+            [
+                {
+                    HTTP_REQUEST_METHOD: "GET",
+                    SERVER_ADDRESS: "examplehost",
+                    SERVER_PORT: port,
+                    ERROR_TYPE: "ClientConnectionError",
+                }
+                for port in (80, 443)
+            ],
+        )
+        for point in new_metric.data.data_points:
+            self.assertIs(type(point.attributes[SERVER_PORT]), int)
+        self.assertCountEqual(
+            [point.attributes[NET_PEER_PORT] for point in old_metric.data.data_points],
+            [80, 443],
+        )
+        for point in old_metric.data.data_points:
+            self.assertIs(type(point.attributes[NET_PEER_PORT]), int)
+
     def test_schema_url(self):
         with self.subTest(status_code=200):
             self._http_request(
