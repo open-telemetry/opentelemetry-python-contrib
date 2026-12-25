@@ -8,6 +8,11 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlparse
 
+from opentelemetry.instrumentation._semconv import (
+    _OpenTelemetrySemanticConventionStability,
+    _OpenTelemetryStabilitySignalType,
+    _report_old,
+)
 from opentelemetry.instrumentation.botocore.extensions.types import (
     _AttributeMapT,
     _AwsSdkCallContext,
@@ -344,7 +349,13 @@ class _DynamoDbExtension(_AwsSdkExtension):
     def extract_attributes(self, attributes: _AttributeMapT):
         attributes[db_attributes.DB_SYSTEM] = db_attributes.DbSystemValues.DYNAMODB.value
         attributes[db_attributes.DB_OPERATION] = self._call_context.operation
-        attributes[NET_PEER_NAME] = self._get_peer_name()
+        # server.address, the stable replacement, is already set for all AWS SDK calls
+        if _report_old(
+            _OpenTelemetrySemanticConventionStability._get_opentelemetry_stability_opt_in_mode(
+                _OpenTelemetryStabilitySignalType.HTTP,
+            )
+        ):
+            attributes[NET_PEER_NAME] = self._get_peer_name()
 
         if self._op is None:
             return

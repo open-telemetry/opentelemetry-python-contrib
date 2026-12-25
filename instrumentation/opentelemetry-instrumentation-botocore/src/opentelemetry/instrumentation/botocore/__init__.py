@@ -71,6 +71,11 @@ also enable the threading instrumentation:
 When using auto-instrumentation (``opentelemetry-instrument``), both instrumentors
 are enabled automatically if their packages are installed.
 
+Configuration
+-------------
+
+.. include:: /_includes/http-semconv.rst
+
 API
 ---
 
@@ -116,6 +121,12 @@ from botocore.endpoint import Endpoint
 from botocore.exceptions import ClientError
 from wrapt import wrap_function_wrapper
 
+from opentelemetry.instrumentation._semconv import (
+    _OpenTelemetrySemanticConventionStability,
+    _OpenTelemetryStabilitySignalType,
+    _set_http_status_code,
+    _StabilityMode,
+)
 from opentelemetry.instrumentation.botocore.extensions import (
     _AIOBOTOCORE_EXTENSIONS,
     _BOTOCORE_EXTENSIONS,
@@ -149,9 +160,6 @@ from opentelemetry.propagators.aws.aws_xray_propagator import (
 )
 from opentelemetry.semconv._incubating.attributes.cloud_attributes import (
     CLOUD_REGION,
-)
-from opentelemetry.semconv._incubating.attributes.http_attributes import (
-    HTTP_STATUS_CODE,
 )
 from opentelemetry.semconv._incubating.attributes.rpc_attributes import (
     RPC_METHOD,
@@ -201,12 +209,18 @@ class BotocoreInstrumentor(BaseInstrumentor):
         if propagator is not None:
             self.propagator = propagator
 
+        _OpenTelemetrySemanticConventionStability._initialize()
+        self._sem_conv_opt_in_mode = _OpenTelemetrySemanticConventionStability._get_opentelemetry_stability_opt_in_mode(
+            _OpenTelemetryStabilitySignalType.HTTP,
+        )
+
         self.extension_registry = ExtensionRegistry(
             __name__,
             _BOTOCORE_EXTENSIONS,
             kwargs.get("tracer_provider"),
             kwargs.get("logger_provider"),
             kwargs.get("meter_provider"),
+            sem_conv_opt_in_mode=self._sem_conv_opt_in_mode,
         )
 
         wrap_function_wrapper(
@@ -292,7 +306,7 @@ class BotocoreInstrumentor(BaseInstrumentor):
                         result = original_func(*args, **kwargs)
                     except ClientError as error:
                         result = getattr(error, "response", None)
-                        _apply_response_attributes(span, result)
+                        _apply_response_attributes(span, result, self._sem_conv_opt_in_mode)
                         http_status = (result or {}).get("ResponseMetadata", {}).get("HTTPStatusCode", 0)
                         if http_status_to_status_code(http_status) is StatusCode.ERROR:
                             span.set_status(StatusCode.ERROR, str(error))
@@ -303,7 +317,7 @@ class BotocoreInstrumentor(BaseInstrumentor):
                     except Exception as error:
                         span.set_status(StatusCode.ERROR, str(error))
                         raise
-                    _apply_response_attributes(span, result)
+                    _apply_response_attributes(span, result, self._sem_conv_opt_in_mode)
                     _safe_invoke(extension.on_success, span, result, instrumentor_ctx)
             finally:
                 _safe_invoke(extension.after_service_call, instrumentor_ctx)
@@ -360,12 +374,18 @@ class AiobotocoreInstrumentor(BaseInstrumentor):
         if propagator is not None:
             self.propagator = propagator
 
+        _OpenTelemetrySemanticConventionStability._initialize()
+        self._sem_conv_opt_in_mode = _OpenTelemetrySemanticConventionStability._get_opentelemetry_stability_opt_in_mode(
+            _OpenTelemetryStabilitySignalType.HTTP,
+        )
+
         self.extension_registry = ExtensionRegistry(
             __name__,
             _AIOBOTOCORE_EXTENSIONS,
             kwargs.get("tracer_provider"),
             kwargs.get("logger_provider"),
             kwargs.get("meter_provider"),
+            sem_conv_opt_in_mode=self._sem_conv_opt_in_mode,
         )
 
         wrap_function_wrapper(
@@ -451,7 +471,7 @@ class AiobotocoreInstrumentor(BaseInstrumentor):
                         result = await original_func(*args, **kwargs)
                     except ClientError as error:
                         result = getattr(error, "response", None)
-                        _apply_response_attributes(span, result)
+                        _apply_response_attributes(span, result, self._sem_conv_opt_in_mode)
                         http_status = (result or {}).get("ResponseMetadata", {}).get("HTTPStatusCode", 0)
                         if http_status_to_status_code(http_status) is StatusCode.ERROR:
                             span.set_status(StatusCode.ERROR, str(error))
@@ -462,7 +482,7 @@ class AiobotocoreInstrumentor(BaseInstrumentor):
                     except Exception as error:
                         span.set_status(StatusCode.ERROR, str(error))
                         raise
-                    _apply_response_attributes(span, result)
+                    _apply_response_attributes(span, result, self._sem_conv_opt_in_mode)
                     _safe_invoke(extension.on_success, span, result, instrumentor_ctx)
             finally:
                 _safe_invoke(extension.after_service_call, instrumentor_ctx)
@@ -486,7 +506,7 @@ class AiobotocoreInstrumentor(BaseInstrumentor):
         self.response_hook(span, call_context.service, call_context.operation, result)
 
 
-def _apply_response_attributes(span: Span, result):
+def _apply_response_attributes(span: Span, result, sem_conv_opt_in_mode: _StabilityMode = _StabilityMode.DEFAULT):
     if result is None or not span.is_recording():
         return
 
@@ -510,7 +530,9 @@ def _apply_response_attributes(span: Span, result):
 
     status_code = metadata.get("HTTPStatusCode")
     if status_code is not None:
-        span.set_attribute(HTTP_STATUS_CODE, status_code)
+        status_code_attributes = {}
+        _set_http_status_code(status_code_attributes, status_code, sem_conv_opt_in_mode)
+        span.set_attributes(status_code_attributes)
 
 
 def _determine_call_context(client: BaseClient, args: tuple[str, dict[str, Any]]) -> _AwsSdkCallContext | None:
