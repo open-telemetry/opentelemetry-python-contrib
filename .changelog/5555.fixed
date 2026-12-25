@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-httpx`: emit host, peer, and protocol attributes on `http.client.duration` in default semconv mode

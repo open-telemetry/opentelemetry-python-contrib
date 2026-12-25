@@ -246,6 +246,9 @@ class BaseTestCases:
                     HTTP_STATUS_CODE: 200,
                     HTTP_METHOD: "GET",
                     HTTP_SCHEME: "http",
+                    HTTP_HOST: "mock",
+                    NET_PEER_NAME: "mock",
+                    HTTP_FLAVOR: "1.1",
                 },
             )
             self.assertEqual(duration_data_point.count, 1)
@@ -255,6 +258,48 @@ class BaseTestCases:
             self.assertEqual(
                 duration_data_point.explicit_bounds,
                 HTTP_DURATION_HISTOGRAM_BUCKETS_OLD,
+            )
+
+        def test_basic_metrics_with_port_and_unset_semconv(self):
+            url = "http://mock:8080/status/200"
+            with mock.patch.dict("os.environ", {}, clear=False) as env:
+                with respx.mock:
+                    env.pop(OTEL_SEMCONV_STABILITY_OPT_IN, None)
+                    _OpenTelemetrySemanticConventionStability._initialized = False
+                    respx.get(url).mock(
+                        httpx.Response(
+                            200,
+                            text="Hello!",
+                            extensions={"http_version": b"HTTP/1.1"},
+                        )
+                    )
+                    if hasattr(self, "create_transport"):
+                        client = self.create_client(self.create_transport())
+                        self.perform_request(url, client=client)
+                    else:
+                        client = self.create_client()
+                        HTTPXClientInstrumentor.instrument_client(client)
+                        try:
+                            self.perform_request(url, client=client)
+                        finally:
+                            HTTPXClientInstrumentor.uninstrument_client(client)
+
+            metrics = self.get_sorted_metrics(SCOPE)
+            self.assertEqual(len(metrics), 1)
+            self.assertEqual(metrics[0].name, "http.client.duration")
+            duration_data_point = metrics[0].data.data_points[0]
+            self.assertEqual(duration_data_point.count, 1)
+            self.assertEqual(
+                dict(duration_data_point.attributes),
+                {
+                    HTTP_STATUS_CODE: 200,
+                    HTTP_METHOD: "GET",
+                    HTTP_SCHEME: "http",
+                    HTTP_HOST: "mock",
+                    NET_PEER_NAME: "mock",
+                    NET_PEER_PORT: 8080,
+                    HTTP_FLAVOR: "1.1",
+                },
             )
 
         def test_nonstandard_http_method(self):
@@ -287,6 +332,9 @@ class BaseTestCases:
                     HTTP_STATUS_CODE: 405,
                     HTTP_METHOD: "_OTHER",
                     HTTP_SCHEME: "http",
+                    HTTP_HOST: "mock",
+                    NET_PEER_NAME: "mock",
+                    HTTP_FLAVOR: "1.1",
                 },
             )
 
@@ -825,6 +873,10 @@ class BaseTestCases:
                     HTTP_STATUS_CODE: 200,
                     HTTP_METHOD: "GET",
                     HTTP_SCHEME: "http",
+                    HTTP_FLAVOR: "1.1",
+                    HTTP_HOST: "mock",
+                    NET_PEER_NAME: "mock",
+                    NET_PEER_PORT: 8080,
                 },
                 expected_number_of_metrics=1,
             )
