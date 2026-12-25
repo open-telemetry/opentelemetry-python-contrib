@@ -81,6 +81,8 @@ def _decorate_callback(
             operation=MessagingOperationValues.RECEIVE,
         )
         try:
+            if not span:
+                return callback(channel, method, properties, body)
             with trace.use_span(span, end_on_exit=True):
                 try:
                     consume_hook(span, body, properties)
@@ -210,6 +212,7 @@ class ReadyMessagesDequeProxy(ObjectProxy):
             # end active context if exists
             if self._self_active_token:
                 context.detach(self._self_active_token)
+                self._self_active_token = None
         except Exception as inst_exception:  # pylint: disable=W0703
             _LOG.exception(inst_exception)
 
@@ -237,6 +240,9 @@ class ReadyMessagesDequeProxy(ObjectProxy):
                     task_name=self._self_queue_consumer_generator.consumer_tag,
                     operation=MessagingOperationValues.RECEIVE,
                 )
+                if not span:
+                    context.detach(message_ctx_token)
+                    return evt
                 try:
                     if message_ctx_token:
                         context.detach(message_ctx_token)
