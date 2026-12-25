@@ -108,9 +108,11 @@ for example:
 """
 
 import logging
+import os
 from collections.abc import Collection
 from typing import Any
 
+from botocore.awsrequest import HTTPHeaders
 from botocore.client import BaseClient
 from botocore.endpoint import Endpoint
 from botocore.exceptions import ClientError
@@ -147,6 +149,7 @@ from opentelemetry.propagators.aws.aws_xray_propagator import (
     TRACE_HEADER_KEY,
     AwsXRayPropagator,
 )
+from opentelemetry.propagators.textmap import TextMapPropagator
 from opentelemetry.semconv._incubating.attributes.cloud_attributes import (
     CLOUD_REGION,
 )
@@ -162,6 +165,11 @@ from opentelemetry.trace.span import Span
 from opentelemetry.trace.status import StatusCode
 
 logger = logging.getLogger(__name__)
+
+_AWS_LAMBDA_FUNCTION_NAME_ENV = "AWS_LAMBDA_FUNCTION_NAME"
+_AWS_LAMBDA_TRACE_ID_ENV = "_X_AMZN_TRACE_ID"
+# X-Amzn-Trace-Id fields that carry the span context, other fields are kept
+_XRAY_SPAN_CONTEXT_FIELDS = frozenset(("root", "parent", "sampled"))
 
 
 class BotocoreInstrumentor(BaseInstrumentor):
@@ -227,19 +235,9 @@ class BotocoreInstrumentor(BaseInstrumentor):
 
     # pylint: disable=unused-argument
     def _patched_endpoint_prepare_request(self, wrapped, instance, args, kwargs):
-        request = args[0]
-        headers = request.headers
-
-        # There may be situations where both Botocore and Aiobotocore are
-        # instrumented at the same time. To avoid double-injection of headers,
-        # we add a check to see if the header is already present. If it is,
-        # we skip injection.
-        if TRACE_HEADER_KEY in headers:
-            return wrapped(*args, **kwargs)
-
         # Only the x-ray header is propagated by AWS services. Using any
         # other propagator will lose the trace context.
-        self.propagator.inject(headers)
+        _inject_trace_headers(self.propagator, args[0].headers)
 
         return wrapped(*args, **kwargs)
 
@@ -386,19 +384,9 @@ class AiobotocoreInstrumentor(BaseInstrumentor):
 
     # pylint: disable=unused-argument
     def _patched_endpoint_prepare_request(self, wrapped, instance, args, kwargs):
-        request = args[0]
-        headers = request.headers
-
-        # There may be situations where both Botocore and Aiobotocore are
-        # instrumented at the same time. To avoid double-injection of headers,
-        # we add a check to see if the header is already present. If it is,
-        # we skip injection.
-        if TRACE_HEADER_KEY in headers:
-            return wrapped(*args, **kwargs)
-
         # Only the x-ray header is propagated by AWS services. Using any
         # other propagator will lose the trace context.
-        self.propagator.inject(headers)
+        _inject_trace_headers(self.propagator, args[0].headers)
 
         return wrapped(*args, **kwargs)
 
@@ -484,6 +472,52 @@ class AiobotocoreInstrumentor(BaseInstrumentor):
         if not callable(self.response_hook):
             return
         self.response_hook(span, call_context.service, call_context.operation, result)
+
+
+def _inject_trace_headers(propagator: TextMapPropagator, headers: HTTPHeaders) -> None:
+    """Inject the current context into the request headers.
+
+    botocore may already have set an X-Amzn-Trace-Id header, e.g. in AWS
+    Lambda it is copied from the ``_X_AMZN_TRACE_ID`` environment variable.
+    The injected X-Amzn-Trace-Id takes Root, Parent and Sampled from the
+    current span and keeps all other fields of the existing header (such as
+    Lineage) in their original order.
+
+    Every injected header is set exactly once, so injecting more than once,
+    e.g. when both botocore and aiobotocore are instrumented, results in a
+    single header.
+    """
+    carrier: dict[str, str] = {}
+    propagator.inject(carrier)
+    # Without a valid span the X-Ray propagator does not inject anything, so
+    # the existing X-Amzn-Trace-Id header is left untouched.
+    if not carrier:
+        return
+
+    # botocore request headers are case-insensitive
+    existing_trace_header = headers.get(TRACE_HEADER_KEY)
+    if not existing_trace_header and os.environ.get(_AWS_LAMBDA_FUNCTION_NAME_ENV):
+        existing_trace_header = os.environ.get(_AWS_LAMBDA_TRACE_ID_ENV)
+
+    for key, value in carrier.items():
+        if existing_trace_header and key.lower() == TRACE_HEADER_KEY.lower():
+            value = _merge_trace_header(value, existing_trace_header)
+        # botocore request headers append on assignment, so remove any
+        # existing value first
+        if key in headers:
+            del headers[key]
+        headers[key] = value
+
+
+def _merge_trace_header(span_trace_header: str, existing_trace_header: str) -> str:
+    """Return the span X-Amzn-Trace-Id value followed by the fields of the
+    existing header that do not carry span context."""
+    fields = [span_trace_header]
+    for field in existing_trace_header.split(";"):
+        field = field.strip()
+        if field and field.split("=", 1)[0].strip().lower() not in _XRAY_SPAN_CONTEXT_FIELDS:
+            fields.append(field)
+    return ";".join(fields)
 
 
 def _apply_response_attributes(span: Span, result):
