@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-grpc`: finalize aio unary spans in `add_done_callback` so client cancellation propagates and `StreamUnary` `call.write()` does not deadlock
