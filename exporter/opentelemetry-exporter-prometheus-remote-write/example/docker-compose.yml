@@ -24,7 +24,7 @@ services:
     ports:
       - 9009:9009
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:13.0.14
     ports:
       - 3000:3000
   sample_app:
