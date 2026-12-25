@@ -355,6 +355,20 @@ class TestMySQLClientIntegration(TestBase):
         self.assertEqual(kwargs["commenter_options"], {"foo": True})
         self.assertEqual(kwargs["enable_attribute_commenter"], True)
 
+    @mock.patch("opentelemetry.instrumentation.dbapi.wrap_connect")
+    @mock.patch("MySQLdb.connect")
+    # pylint: disable=unused-argument
+    def test_instrument_capture_parameters(self, mock_connect, mock_wrap_connect):
+        MySQLClientInstrumentor().instrument(capture_parameters=True)
+        self.assertTrue(mock_wrap_connect.call_args.kwargs["capture_parameters"])
+
+    @mock.patch("opentelemetry.instrumentation.dbapi.wrap_connect")
+    @mock.patch("MySQLdb.connect")
+    # pylint: disable=unused-argument
+    def test_instrument_capture_parameters_default(self, mock_connect, mock_wrap_connect):
+        MySQLClientInstrumentor().instrument()
+        self.assertFalse(mock_wrap_connect.call_args.kwargs["capture_parameters"])
+
     def test_instrument_with_dbapi_sqlcomment_enabled(
         self,
     ):
