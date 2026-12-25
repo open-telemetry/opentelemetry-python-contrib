@@ -1,5 +1,6 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
+import asyncio
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
@@ -342,3 +343,151 @@ class TestAioClientInterceptor(TestBase, IsolatedAsyncioTestCase):
                 RPC_GRPC_STATUS_CODE: grpc.StatusCode.OK.value[0],
             },
         )
+
+
+class TestAioClientInterceptorLifecycle(TestBase, IsolatedAsyncioTestCase):
+    async def test_unary_unary_cancellation_propagates_to_server(self):
+        """Cancelling an in-flight unary-unary RPC must reach the server and end the span."""
+        server_started = asyncio.Event()
+        server_cancelled = asyncio.Event()
+
+        async def slow_handler(_request, _context):
+            server_started.set()
+            try:
+                await asyncio.sleep(60)
+                return b"ok"
+            except asyncio.CancelledError:
+                server_cancelled.set()
+                raise
+
+        handler = grpc.method_handlers_generic_handler(
+            "test.CancelService",
+            {"Slow": grpc.unary_unary_rpc_method_handler(slow_handler)},
+        )
+        server = grpc.aio.server()
+        server.add_generic_rpc_handlers((handler,))
+        port = server.add_insecure_port("127.0.0.1:0")
+        await server.start()
+        try:
+            async with grpc.aio.insecure_channel(
+                f"127.0.0.1:{port}",
+                interceptors=aio_client_interceptors(),
+            ) as channel:
+                stub = channel.unary_unary("/test.CancelService/Slow")
+
+                async def invoke():
+                    return await stub(b"ping")
+
+                rpc_task = asyncio.create_task(invoke())
+                await asyncio.wait_for(server_started.wait(), timeout=2.0)
+
+                rpc_task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await rpc_task
+
+                await asyncio.wait_for(server_cancelled.wait(), timeout=2.0)
+        finally:
+            await server.stop(grace=0)
+
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans), 1)
+        self.assertEqual(
+            spans[0].attributes[RPC_GRPC_STATUS_CODE],
+            grpc.StatusCode.CANCELLED.value[0],
+        )
+
+    async def test_stream_unary_write_does_not_deadlock(self):
+        """Calling call.write() on a stream-unary RPC must not block on interceptor completion."""
+
+        async def collect_handler(request_iterator, _context):
+            chunks = [req async for req in request_iterator]
+            return b",".join(chunks)
+
+        handler = grpc.method_handlers_generic_handler(
+            "test.StreamService",
+            {"Upload": grpc.stream_unary_rpc_method_handler(collect_handler)},
+        )
+        server = grpc.aio.server()
+        server.add_generic_rpc_handlers((handler,))
+        port = server.add_insecure_port("127.0.0.1:0")
+        await server.start()
+        try:
+            async with grpc.aio.insecure_channel(
+                f"127.0.0.1:{port}",
+                interceptors=aio_client_interceptors(),
+            ) as channel:
+                stub = channel.stream_unary("/test.StreamService/Upload")
+                call = stub()
+                await asyncio.wait_for(call.write(b"a"), timeout=2.0)
+                await asyncio.wait_for(call.write(b"b"), timeout=2.0)
+                await asyncio.wait_for(call.done_writing(), timeout=2.0)
+                response = await asyncio.wait_for(call, timeout=2.0)
+                self.assertEqual(response, b"a,b")
+        finally:
+            await server.stop(grace=0)
+
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans), 1)
+        self.assertEqual(
+            spans[0].attributes[RPC_GRPC_STATUS_CODE],
+            grpc.StatusCode.OK.value[0],
+        )
+
+    async def test_unary_unary_deferred_code_finalizes_in_tracked_task(self):
+        """When code()/details() yield after add_done_callback, finish span in a tracked task."""
+        interceptor = UnaryUnaryAioClientInterceptor(
+            tracer=trace.get_tracer(__name__),
+            response_hook=None,
+            request_hook=None,
+        )
+        span_ended = asyncio.Event()
+
+        class DeferredCall:
+            def __init__(self):
+                self._callbacks = []
+
+            @staticmethod
+            async def code():
+                await asyncio.sleep(0)
+                return grpc.StatusCode.OK
+
+            @staticmethod
+            async def details():
+                await asyncio.sleep(0)
+                return ""
+
+            def add_done_callback(self, cb):
+                self._callbacks.append(cb)
+
+        fake_call = DeferredCall()
+
+        async def continuation(_details, _request):
+            return fake_call
+
+        details = grpc.aio.ClientCallDetails(
+            method="/test.Deferred/Call",
+            timeout=None,
+            metadata=None,
+            credentials=None,
+            wait_for_ready=None,
+        )
+        returned = await interceptor.intercept_unary_unary(continuation, details, b"req")
+        self.assertIs(returned, fake_call)
+        self.assertEqual(len(self.memory_exporter.get_finished_spans()), 0)
+
+        for cb in fake_call._callbacks:
+            cb(fake_call)
+
+        for _ in range(100):
+            if self.memory_exporter.get_finished_spans() and not interceptor._background_tasks:
+                span_ended.set()
+                break
+            await asyncio.sleep(0)
+
+        self.assertTrue(span_ended.is_set())
+        self.assertEqual(len(self.memory_exporter.get_finished_spans()), 1)
+        self.assertEqual(
+            self.memory_exporter.get_finished_spans()[0].attributes[RPC_GRPC_STATUS_CODE],
+            grpc.StatusCode.OK.value[0],
+        )
+        self.assertEqual(len(interceptor._background_tasks), 0)
