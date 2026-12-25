@@ -14,7 +14,7 @@ from asyncclick.testing import CliRunner
 
 from opentelemetry.instrumentation.asyncclick import AsyncClickInstrumentor
 from opentelemetry.test.test_base import TestBase
-from opentelemetry.trace import SpanKind
+from opentelemetry.trace import NoOpTracerProvider, SpanKind
 from opentelemetry.trace.status import StatusCode
 
 
@@ -404,3 +404,31 @@ class ClickTestCase(TestBase, IsolatedAsyncioTestCase):
         span_names = [span.name for span in spans]
         self.assertIn("command1", span_names)
         self.assertIn("command2", span_names)
+
+    @mock.patch("sys.argv", ["command.py"])
+    def test_noop_tracer_provider(self):
+        """Test instrumentation with NoOpTracerProvider does not emit spans."""
+        AsyncClickInstrumentor().uninstrument()
+        AsyncClickInstrumentor().instrument(tracer_provider=NoOpTracerProvider())
+
+        @asyncclick.command()
+        async def command() -> None:
+            pass
+
+        result = run_asyncclick_command_test(command)
+        self.assertEqual(result.exit_code, 0)
+        self.assertFalse(self.memory_exporter.get_finished_spans())
+
+    @mock.patch("sys.argv", ["command-raises.py"])
+    def test_noop_tracer_provider_with_error(self):
+        """Test instrumentation with NoOpTracerProvider handles errors without emitting spans."""
+        AsyncClickInstrumentor().uninstrument()
+        AsyncClickInstrumentor().instrument(tracer_provider=NoOpTracerProvider())
+
+        @asyncclick.command()
+        async def command_raises() -> None:
+            raise ValueError()
+
+        result = run_asyncclick_command_test(command_raises)
+        self.assertEqual(result.exit_code, 1)
+        self.assertFalse(self.memory_exporter.get_finished_spans())
