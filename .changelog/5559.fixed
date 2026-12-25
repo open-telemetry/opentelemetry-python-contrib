@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-pika`: fix consumers failing with `AttributeError` when instrumentation is suppressed
