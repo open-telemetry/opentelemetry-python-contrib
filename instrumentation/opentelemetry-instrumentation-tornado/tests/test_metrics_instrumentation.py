@@ -545,6 +545,7 @@ class TestTornadoSemconvHttpNew(TornadoSemconvTestBase):
         self.assertIn(URL_FULL, server_span.attributes)
         self.assertIn(USER_AGENT_ORIGINAL, server_span.attributes)
         self.assertIn(URL_PATH, server_span.attributes)
+        self.assertEqual(server_span.attributes[HTTP_ROUTE], "/")
         # URL_QUERY should not be present for requests without query strings
         self.assertNotIn(URL_QUERY, server_span.attributes)
         # Verify old semconv attributes are NOT present
@@ -664,6 +665,7 @@ class TestTornadoSemconvHttpDup(TornadoSemconvTestBase):
         self.assertIn(URL_FULL, server_span.attributes)
         self.assertIn(USER_AGENT_ORIGINAL, server_span.attributes)
         self.assertIn(URL_PATH, server_span.attributes)
+        self.assertEqual(server_span.attributes[HTTP_ROUTE], "/")
         # URL_QUERY should not be present for requests without query strings
         self.assertNotIn(URL_QUERY, server_span.attributes)
         # Verify values match between old and new

@@ -750,7 +750,7 @@ def _get_attributes_from_request(request, sem_conv_opt_in_mode):
     return extract_attributes_from_object(request, _traced_request_attrs, attrs)
 
 
-def _get_default_span_name(handler):
+def _get_default_span_name(handler, route):
     """
     Default span name is the HTTP method and route, or just the method.
     https://github.com/open-telemetry/opentelemetry-specification/pull/3165
@@ -758,6 +758,7 @@ def _get_default_span_name(handler):
 
     Args:
         handler: Tornado handler object.
+        route: Route the request matched, None if there is no match, like for a 404.
     Returns:
         Default span name.
     """
@@ -765,9 +766,6 @@ def _get_default_span_name(handler):
     method = sanitize_method(handler.request.method)
     if method == "_OTHER":
         method = "HTTP"
-    rule = find_matched_rule(handler)
-    # if there's no rule, like for 404 just return the method
-    route = route_from_rule(rule, handler) if rule else None
     if method and route:
         return f"{method} {route}"
     return f"{method}"
@@ -780,13 +778,17 @@ def _get_full_handler_name(handler):
 
 def _start_span(tracer, handler, sem_conv_opt_in_mode) -> _TraceContext:
     attributes = _get_attributes_from_request(handler.request, sem_conv_opt_in_mode)
+    rule = find_matched_rule(handler)
+    route = route_from_rule(rule, handler) if rule else None
+    if route:
+        attributes[HTTP_ROUTE] = route
     # Captured request headers are only added to SERVER spans, which
     # _start_internal_or_server_span creates when there is no current span.
     if trace.get_current_span() is trace.INVALID_SPAN:
         attributes.update(_collect_custom_request_headers_attributes(handler.request.headers))
     span, token = _start_internal_or_server_span(
         tracer=tracer,
-        span_name=_get_default_span_name(handler),
+        span_name=_get_default_span_name(handler, route),
         start_time=time_ns(),
         context_carrier=handler.request.headers,
         context_getter=textmap.default_getter,
