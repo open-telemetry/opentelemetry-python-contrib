@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-asynciohttp-client`, `opentelemetry-instrumentation-httpx`, `opentelemetry-instrumentation-requests`: Fix implicit HTTP client metric port parsing
