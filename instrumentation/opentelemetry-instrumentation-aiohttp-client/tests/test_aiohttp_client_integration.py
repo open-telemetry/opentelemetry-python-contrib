@@ -53,6 +53,7 @@ from opentelemetry.semconv.attributes.http_attributes import (
     HTTP_REQUEST_METHOD_ORIGINAL,
     HTTP_RESPONSE_STATUS_CODE,
 )
+from opentelemetry.semconv.attributes.network_attributes import NETWORK_PROTOCOL_VERSION
 from opentelemetry.semconv.attributes.url_attributes import URL_FULL
 from opentelemetry.test.test_base import TestBase
 from opentelemetry.trace import Span, StatusCode
@@ -196,6 +197,7 @@ class TestAioHttpIntegration(TestBase):
                     HTTP_REQUEST_METHOD: "GET",
                     URL_FULL: url,
                     HTTP_RESPONSE_STATUS_CODE: status_code,
+                    NETWORK_PROTOCOL_VERSION: "1.1",
                     SERVER_ADDRESS: host,
                     SERVER_PORT: port,
                 }
@@ -244,6 +246,7 @@ class TestAioHttpIntegration(TestBase):
                     HTTP_URL: url,
                     HTTP_RESPONSE_STATUS_CODE: status_code,
                     HTTP_STATUS_CODE: status_code,
+                    NETWORK_PROTOCOL_VERSION: "1.1",
                     SERVER_ADDRESS: host,
                     SERVER_PORT: port,
                     NET_PEER_PORT: port,
@@ -733,6 +736,7 @@ class TestAioHttpIntegration(TestBase):
                         HTTP_RESPONSE_STATUS_CODE: int(HTTPStatus.METHOD_NOT_ALLOWED),
                         HTTP_REQUEST_METHOD_ORIGINAL: "NONSTANDARD",
                         ERROR_TYPE: "405",
+                        NETWORK_PROTOCOL_VERSION: "1.0",
                         SERVER_ADDRESS: "localhost",
                         SERVER_PORT: 5000,
                     },
@@ -1292,6 +1296,7 @@ class TestAioHttpClientInstrumentor(TestBase):
                 {
                     HTTP_RESPONSE_STATUS_CODE: 200,
                     HTTP_REQUEST_METHOD: "GET",
+                    NETWORK_PROTOCOL_VERSION: "1.1",
                     SERVER_ADDRESS: host,
                     SERVER_PORT: port,
                 },
@@ -1315,6 +1320,7 @@ class TestAioHttpClientInstrumentor(TestBase):
                     HTTP_URL: url,
                     HTTP_RESPONSE_STATUS_CODE: 200,
                     HTTP_STATUS_CODE: 200,
+                    NETWORK_PROTOCOL_VERSION: "1.1",
                     SERVER_ADDRESS: host,
                     SERVER_PORT: port,
                     NET_PEER_PORT: port,
@@ -1340,6 +1346,7 @@ class TestAioHttpClientInstrumentor(TestBase):
                 {
                     HTTP_RESPONSE_STATUS_CODE: 200,
                     HTTP_REQUEST_METHOD: "GET",
+                    NETWORK_PROTOCOL_VERSION: "1.1",
                     SERVER_ADDRESS: host,
                     SERVER_PORT: port,
                 },

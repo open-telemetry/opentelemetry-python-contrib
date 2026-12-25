@@ -19,6 +19,7 @@ from opentelemetry.instrumentation._semconv import (
 from opentelemetry.instrumentation.urllib3 import (
     RequestInfo,
     URLLib3Instrumentor,
+    _get_protocol_version,
 )
 from opentelemetry.instrumentation.utils import (
     suppress_http_instrumentation,
@@ -113,6 +114,7 @@ class TestURLLib3Instrumentor(TestBase):
             "http.request.method": "GET",
             "url.full": url,
             "http.response.status_code": 200,
+            "network.protocol.version": "1.1",
         }
 
         attributes = {
@@ -207,6 +209,12 @@ class TestURLLib3Instrumentor(TestBase):
         response = pool.request("GET", "/status/200")
 
         self.assert_success_span(response, self.HTTPS_URL)
+
+    def test_get_protocol_version(self):
+        for version, expected in ((0, None), (10, "1.0"), (11, "1.1"), (20, "2")):
+            with self.subTest(version=version):
+                response = urllib3.response.HTTPResponse(version=version)
+                self.assertEqual(_get_protocol_version(response), expected)
 
     def test_schema_url(self):
         pool = urllib3.HTTPSConnectionPool("mock")

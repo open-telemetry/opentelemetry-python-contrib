@@ -238,6 +238,7 @@ from opentelemetry.instrumentation.utils import (
 from opentelemetry.metrics import MeterProvider, get_meter
 from opentelemetry.propagate import inject
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
+from opentelemetry.semconv.attributes.network_attributes import NETWORK_PROTOCOL_VERSION
 from opentelemetry.semconv.metrics import (
     MetricInstruments,  # type: ignore[reportDeprecated]
 )
@@ -547,6 +548,12 @@ def create_trace_config(
             trace_config_ctx.metric_attributes,
             sem_conv_opt_in_mode,
         )
+
+        version = params.response.version
+        if version and _report_new(sem_conv_opt_in_mode):
+            protocol_version = f"{version.major}.{version.minor}"
+            trace_config_ctx.span.set_attribute(NETWORK_PROTOCOL_VERSION, protocol_version)
+            trace_config_ctx.metric_attributes[NETWORK_PROTOCOL_VERSION] = protocol_version
 
         trace_config_ctx.span.set_attributes(
             get_custom_header_attributes(
