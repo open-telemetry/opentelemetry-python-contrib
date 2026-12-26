@@ -82,7 +82,8 @@ class _ServerTestBase(TestBase):
 
     def _assert_server(self, expected):
         self._assert_reported((SERVER_ADDRESS, SERVER_PORT), expected)
-        self._assert_reported((DB_NAMESPACE, NETWORK_TRANSPORT), {DB_NAMESPACE: "0", NETWORK_TRANSPORT: "tcp"})
+        self._assert_reported((DB_NAMESPACE,), {DB_NAMESPACE: "0"})
+        self.assertEqual(self.memory_exporter.get_finished_spans()[-1].attributes[NETWORK_TRANSPORT], "tcp")
 
     def _assert_peer(self, expected):
         self._assert_reported((NETWORK_PEER_ADDRESS, NETWORK_PEER_PORT), expected)

@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 from opentelemetry.instrumentation.valkey._commands import (
+    _CMD_MAX_LEN,
     _format_command_args,
     _get_operation_name,
     _get_stored_procedure_name,
@@ -129,7 +130,15 @@ def _get_batch_query_text(command_stack: list[tuple[Any, ...]]) -> str:
     Commands are joined with a newline, the separator the Redis CLI uses, and
     collapse to a single entry when every queued operation has the same text.
     """
-    queries = [_format_command_args(command) for command in command_stack]
-    if len(set(queries)) == 1:
-        return queries[0]
-    return _truncate_query_text("\n".join(queries))
+    if not command_stack:
+        return ""
+    first = _format_command_args(command_stack[0])
+    if all(_format_command_args(command) == first for command in command_stack):
+        return first
+    text = first
+    for command in command_stack[1:]:
+        # The rest would only be built to be cut off.
+        if len(text) > _CMD_MAX_LEN:
+            break
+        text += "\n" + _format_command_args(command)
+    return _truncate_query_text(text)

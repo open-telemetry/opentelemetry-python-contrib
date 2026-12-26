@@ -18,6 +18,7 @@ from opentelemetry.instrumentation.valkey._connection import (
     _get_connection_attributes,
     _get_network_peer_attributes,
     _get_server_attributes,
+    _get_transport_attributes,
     _is_valid_host,
 )
 from opentelemetry.instrumentation.valkey._errors import (
@@ -37,7 +38,6 @@ from opentelemetry.instrumentation.valkey._telemetry import (
 )
 from opentelemetry.semconv.attributes.db_attributes import (
     DB_NAMESPACE,
-    DB_OPERATION_BATCH_SIZE,
     DB_OPERATION_NAME,
     DB_RESPONSE_STATUS_CODE,
     DB_STORED_PROCEDURE_NAME,
@@ -197,17 +197,16 @@ class TestValkeyUtil(TestBase):
         cases = [
             (
                 "required fields only",
-                ("GET", None, None),
+                ("GET", None),
                 {DB_SYSTEM_NAME: "valkey", DB_OPERATION_NAME: "GET"},
             ),
             (
                 "with optional fields",
-                ("PIPELINE", "abc123", 2),
+                ("PIPELINE", "abc123"),
                 {
                     DB_SYSTEM_NAME: "valkey",
                     DB_OPERATION_NAME: "PIPELINE",
                     DB_STORED_PROCEDURE_NAME: "abc123",
-                    DB_OPERATION_BATCH_SIZE: 2,
                 },
             ),
         ]
@@ -247,25 +246,17 @@ class TestValkeyUtil(TestBase):
                 SimpleNamespace(
                     connection_pool=SimpleNamespace(connection_kwargs={"host": "localhost", "port": 6379, "db": 0})
                 ),
-                {
-                    DB_NAMESPACE: "0",
-                    SERVER_ADDRESS: "localhost",
-                    NETWORK_TRANSPORT: "tcp",
-                },
+                {DB_NAMESPACE: "0", SERVER_ADDRESS: "localhost", NETWORK_TRANSPORT: "tcp"},
             ),
             (
                 "unix socket",
                 SimpleNamespace(connection_pool=SimpleNamespace(connection_kwargs={"path": "/tmp/valkey.sock"})),
-                {
-                    DB_NAMESPACE: "0",
-                    SERVER_ADDRESS: "/tmp/valkey.sock",
-                    NETWORK_TRANSPORT: "unix",
-                },
+                {DB_NAMESPACE: "0", SERVER_ADDRESS: "/tmp/valkey.sock", NETWORK_TRANSPORT: "unix"},
             ),
         ]
         for name, instance, expected in cases:
             with self.subTest(name):
-                self.assertEqual(_get_connection_attributes(instance), expected)
+                self.assertEqual(_get_connection_attributes(instance) | _get_transport_attributes(instance), expected)
 
     def test_get_network_peer_attributes(self):
         def sync_connection(peername=None, error=None):
@@ -419,6 +410,31 @@ class TestValkeyUtil(TestBase):
         self.assertTrue(query_text.startswith("SET ? ?\nGET ?\n"))
         self.assertTrue(query_text.endswith("..."))
 
+    def test_query_text_limit(self):
+        """The text is only built as far as needed, which must not show."""
+
+        def expected(commands):
+            texts = [" ".join([command[0], *("?" for _ in command[1:])]) for command in commands]
+            text = texts[0] if len(set(texts)) == 1 else "\n".join(texts)
+            return text if len(text) <= 1000 else text[:997] + "..."
+
+        cases = [[("MGET", *("key" for _ in range(count)))] for count in (497, 498, 499, 1000, 5000)]
+        for length in range(90, 104):
+            cases.append([("GET", "key"), *[("HSETNX", "key")] * 110, ("G" * (length - 80), "key")])
+            cases.append([("SET", "k", "v"), *[("PING",)] * 198, ("G" * (length - 88),)])
+        cases.append([("GET", "key")] * 5000)
+        cases.append([("GET", *["key"] * 5000), ("PING",)])
+        for commands in cases:
+            with self.subTest(commands=len(commands), arguments=len(commands[-1])):
+                self.assertEqual(_get_batch_query_text(commands), expected(commands))
+
+    def test_query_text_construction_is_bounded(self):
+        with mock.patch(
+            "opentelemetry.instrumentation.valkey._pipelines._format_command_args", wraps=_format_command_args
+        ) as format_command_args:
+            _get_batch_query_text([("SET", "one", 1), *[("GET", "two")] * 10000])
+        self.assertLess(format_command_args.call_count, 200)
+
 
 class TestValkeyMetrics(TestBase):
     def test_get_error_attributes(self):
@@ -457,3 +473,7 @@ class TestValkeyMetrics(TestBase):
         data_point = list(metrics[0].data.data_points)[0]
         self.assertEqual(dict(data_point.attributes), {DB_SYSTEM_NAME: "valkey"})
         self.assertEqual(data_point.count, 1)
+        self.assertEqual(
+            list(data_point.explicit_bounds),
+            [0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10],
+        )

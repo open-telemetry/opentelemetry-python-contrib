@@ -21,6 +21,7 @@ from opentelemetry.instrumentation.valkey._commands import (
 )
 from opentelemetry.instrumentation.valkey._connection import (
     _get_connection_attributes,
+    _get_transport_attributes,
 )
 from opentelemetry.instrumentation.valkey._errors import (
     _get_error_attributes,
@@ -64,24 +65,13 @@ _logger = logging.getLogger(__name__)
 DB_SYSTEM_NAME_VALKEY = "valkey"
 
 # https://opentelemetry.io/docs/specs/semconv/database/database-metrics/
-_DB_DURATION_BUCKETS = [
-    0.001,
-    0.005,
-    0.01,
-    0.05,
-    0.1,
-    0.5,
-    1,
-    5,
-    10,
-]
+_DB_DURATION_BUCKETS = [0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]
 
 
 def _get_common_attributes(
     instance: Any,
     operation_name: str,
     stored_procedure_name: str | None,
-    operation_batch_size: int | None,
 ) -> dict[str, AttributeValue]:
     """Return the attributes reported on both the span and the duration metric."""
     attributes: dict[str, AttributeValue] = {DB_SYSTEM_NAME: DB_SYSTEM_NAME_VALKEY}
@@ -90,6 +80,20 @@ def _get_common_attributes(
     attributes.update(_get_connection_attributes(instance))
     if stored_procedure_name is not None:
         attributes[DB_STORED_PROCEDURE_NAME] = stored_procedure_name
+    return attributes
+
+
+def _get_span_only_attributes(
+    instance: Any,
+    query_text: str,
+    operation_batch_size: int | None,
+) -> dict[str, AttributeValue]:
+    """Return the attributes that the conventions do not define for the metric.
+
+    Each batch size in particular would add a time series.
+    """
+    attributes: dict[str, AttributeValue] = {DB_QUERY_TEXT: query_text}
+    attributes |= _get_transport_attributes(instance)
     if operation_batch_size is not None:
         attributes[DB_OPERATION_BATCH_SIZE] = operation_batch_size
     return attributes
@@ -225,35 +229,41 @@ class _ValkeyTelemetry:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         *,
-        query_text: str | None = None,
+        query_text: str,
         stored_procedure_name: str | None = None,
         operation_batch_size: int | None = None,
     ) -> Iterator[_CallContext]:
-        attributes = _get_common_attributes(instance, operation_name, stored_procedure_name, operation_batch_size)
-        span_attributes = dict(attributes)
-        if query_text is not None:
-            span_attributes[DB_QUERY_TEXT] = query_text
-            if self._metric_query_text:
-                attributes[DB_QUERY_TEXT] = query_text
-        span_name = _get_span_name(operation_name, stored_procedure_name)
+        attributes = _get_common_attributes(instance, operation_name, stored_procedure_name)
+        span_attributes = attributes | _get_span_only_attributes(instance, query_text, operation_batch_size)
+        if self._metric_query_text:
+            attributes[DB_QUERY_TEXT] = query_text
 
-        start_time = time.perf_counter()
+        # The span and the metric share these, so that they report the same
+        # duration. It is measured with a clock that never jumps.
+        start_time = time.time_ns()
+        start_counter = time.perf_counter_ns()
+        duration = 0
         # Failures are reported by hand so that exception messages stay out of the
         # span, and so that a changed watched key, which is control flow rather
         # than a failure, leaves the span status untouched.
         with self._tracer.start_as_current_span(
-            span_name,
+            _get_span_name(operation_name, stored_procedure_name),
             kind=SpanKind.CLIENT,
             attributes=span_attributes,
+            start_time=start_time,
             record_exception=False,
             set_status_on_exception=False,
+            end_on_exit=False,
         ) as span:
             ctx = _CallContext(span=span, handled_exception=sys.exc_info()[1])
-            if self._request_hook is not None:
-                _execute_hook(self._request_hook, span, instance, args, kwargs)
             try:
-                with _capture_peer(_PeerCapture(ctx.peer_attributes)):
-                    yield ctx
+                try:
+                    if self._request_hook is not None:
+                        _execute_hook(self._request_hook, span, instance, args, kwargs)
+                    with _capture_peer(_PeerCapture(ctx.peer_attributes)):
+                        yield ctx
+                finally:
+                    duration = time.perf_counter_ns() - start_counter
             except BaseException as exc:  # pylint: disable=broad-except
                 failure = _get_failure(exc, ctx.handled_exception)
                 if failure is not None:
@@ -268,7 +278,5 @@ class _ValkeyTelemetry:
                 attributes.update(ctx.peer_attributes)
                 if ctx.peer_attributes and span.is_recording():
                     span.set_attributes(ctx.peer_attributes)
-                self._duration_histogram.record(
-                    time.perf_counter() - start_time,
-                    attributes=attributes,
-                )
+                self._duration_histogram.record(duration / 1e9, attributes=attributes)
+                span.end(end_time=start_time + duration)

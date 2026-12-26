@@ -52,6 +52,9 @@ Instrument Single Client
 
     client.get("my-key")
 
+This has no effect other than a warning while all clients are instrumented, so use
+either one or the other.
+
 Request/Response Hooks
 **********************
 
@@ -69,7 +72,7 @@ Request/Response Hooks
 
 Both hooks are invoked for single commands and for pipelines, and an exception
 raised by a hook is logged and swallowed so that it never breaks the traced
-call.
+call. The time spent in the response hook is not part of the reported duration.
 
 Suppress Instrumentation
 ************************
@@ -112,6 +115,12 @@ Behaviors the conventions ask instrumentations to document explicitly:
   have it reported.
 * The ``server.address`` of a client using Sentinel lists the Sentinels followed
   by the service name, such as ``one:26379,two:26379/myservice``.
+* Each call is reported as one operation, including the commands valkey-py sends by
+  itself while executing it, such as asking a Sentinel for a node, loading a missing
+  script or looking up the nodes of a cluster. Cluster client methods that split a
+  command by slot, such as ``delete()``, report that command.
+* ``db.operation.batch.size`` and ``network.transport`` are only reported on spans,
+  because the conventions do not define them for the metric.
 * Span names hold the operation and the name of the function or script it calls,
   such as ``FCALL myfunc``.
 * ``error.type`` is the module-qualified name of the exception class, such as
@@ -159,8 +168,15 @@ import valkey.asyncio
 from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
 from opentelemetry.instrumentation.utils import is_instrumentation_enabled, unwrap
 from opentelemetry.instrumentation.valkey._connection import _remember_seed_nodes
+from opentelemetry.instrumentation.valkey._convenience import (
+    _MULTI_KEY_METHODS,
+    _get_multi_key_call,
+    _get_script_call,
+)
 from opentelemetry.instrumentation.valkey._errors import _remember_reply_code
 from opentelemetry.instrumentation.valkey._peer import (
+    _internal_work,
+    _is_operation_in_progress,
     _record_network_peer,
     _track_connect,
 )
@@ -239,6 +255,30 @@ _ASYNC_CONNECT_TARGETS = (
 # Where the configured seed nodes of a cluster are still known.
 _CLUSTER_TARGETS = (("valkey.cluster", "NodesManager", "__init__"),)
 _ASYNC_CLUSTER_TARGETS = (("valkey.asyncio.cluster", "ValkeyCluster", "__init__"),)
+# Where cluster clients look up the nodes and commands of a cluster by themselves.
+_CLUSTER_SETUP_TARGETS = (
+    ("valkey.cluster", "ValkeyCluster", "__init__"),
+    ("valkey.cluster", "NodesManager", "initialize"),
+)
+_ASYNC_CLUSTER_SETUP_TARGETS = (("valkey.asyncio.cluster", "ValkeyCluster", "initialize"),)
+_SCRIPT_TARGETS = (("valkey.commands.core", "Script", "__call__"),)
+_ASYNC_SCRIPT_TARGETS = (("valkey.commands.core", "AsyncScript", "__call__"),)
+_MULTI_KEY_TARGETS = tuple(("valkey.cluster", "ValkeyCluster", method) for method in _MULTI_KEY_METHODS)
+_ASYNC_MULTI_KEY_TARGETS = tuple(("valkey.asyncio.cluster", "ValkeyCluster", method) for method in _MULTI_KEY_METHODS)
+
+_CLUSTER_CLASSES = (valkey.ValkeyCluster, valkey.asyncio.ValkeyCluster)
+
+# Holds the telemetry of a client passed to instrument_client().
+_TELEMETRY_ATTRIBUTE = "_opentelemetry_valkey_telemetry"
+
+
+def _is_traced() -> bool:
+    """Return whether a call is made by the application and to be traced.
+
+    valkey-py sends commands of its own while executing a call, e.g. to find a
+    node. They are part of that call.
+    """
+    return is_instrumentation_enabled() and not _is_operation_in_progress()
 
 
 def _traced_send_packed_command(
@@ -304,6 +344,65 @@ def _async_traced_cluster_init(
     _remember_seed_nodes(instance, instance.nodes_manager.startup_nodes.values())
 
 
+def _internal_call(
+    func: _WrappedFunc,
+    instance: Any,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> Any:
+    with _internal_work():
+        return func(*args, **kwargs)
+
+
+async def _async_internal_call(
+    func: _AsyncWrappedFunc,
+    instance: Any,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> Any:
+    with _internal_work():
+        return await func(*args, **kwargs)
+
+
+def _get_client_telemetry(client: Any) -> _ValkeyTelemetry | None:
+    """Return the telemetry of a client, or None if it is not instrumented."""
+    return getattr(client, _TELEMETRY_ATTRIBUTE, None) or ValkeyInstrumentor()._telemetry
+
+
+def _traced_script_call(
+    func: _WrappedFunc,
+    instance: Any,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> Any:
+    call = _get_script_call(instance, args, kwargs) if _is_traced() else None
+    if call is None:
+        return func(*args, **kwargs)
+    telemetry = _get_client_telemetry(call.client)
+    if telemetry is None:
+        return func(*call.args)
+    with telemetry.trace_command(call.client, call.command, {}) as ctx:
+        ctx.result = func(*call.args)
+    return ctx.result
+
+
+async def _async_traced_script_call(
+    func: _AsyncWrappedFunc,
+    instance: Any,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> Any:
+    call = _get_script_call(instance, args, kwargs) if _is_traced() else None
+    if call is None:
+        return await func(*args, **kwargs)
+    telemetry = _get_client_telemetry(call.client)
+    if telemetry is None:
+        return await func(*call.args)
+    with telemetry.trace_command(call.client, call.command, {}) as ctx:
+        ctx.result = await func(*call.args)
+    return ctx.result
+
+
 def _traced_parse_error(
     func: _WrappedFunc,
     instance: Any,
@@ -342,10 +441,10 @@ def _uninstrument_parser() -> None:
         parser.parse_error = inspect.getattr_static(parser, "parse_error").__wrapped__
 
 
-def _instrument_connections() -> None:
-    """Wrap the shared connection and cluster internals, unless they already are.
+def _instrument_internals() -> None:
+    """Wrap what does not depend on the telemetry, unless it already is.
 
-    The wrappers report nothing by themselves, so they are shared by
+    The wrappers do nothing for clients that are not instrumented, so they are shared by
     ``instrument()`` and every ``instrument_client()`` call.
     """
     _instrument_parser()
@@ -356,6 +455,10 @@ def _instrument_connections() -> None:
         (_ASYNC_CONNECT_TARGETS, _async_traced_connect),
         (_CLUSTER_TARGETS, _traced_nodes_manager_init),
         (_ASYNC_CLUSTER_TARGETS, _async_traced_cluster_init),
+        (_CLUSTER_SETUP_TARGETS, _internal_call),
+        (_ASYNC_CLUSTER_SETUP_TARGETS, _async_internal_call),
+        (_SCRIPT_TARGETS, _traced_script_call),
+        (_ASYNC_SCRIPT_TARGETS, _async_traced_script_call),
     ):
         for module, class_name, method in targets:
             cls = getattr(importlib.import_module(module), class_name)
@@ -370,7 +473,7 @@ def _traced_execute_command_factory(telemetry: _ValkeyTelemetry) -> _Wrapper:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
     ) -> Any:
-        if not is_instrumentation_enabled():
+        if not _is_traced():
             return func(*args, **kwargs)
         with telemetry.trace_command(instance, args, kwargs) as ctx:
             ctx.result = func(*args, **kwargs)
@@ -386,7 +489,7 @@ def _traced_execute_pipeline_factory(telemetry: _ValkeyTelemetry) -> _Wrapper:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
     ) -> Any:
-        if not is_instrumentation_enabled():
+        if not _is_traced():
             return func(*args, **kwargs)
         with telemetry.trace_pipeline(instance, args, kwargs) as ctx:
             ctx.result = func(*args, **kwargs)
@@ -404,7 +507,7 @@ def _async_traced_execute_command_factory(
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
     ) -> Any:
-        if not is_instrumentation_enabled():
+        if not _is_traced():
             return await func(*args, **kwargs)
         with telemetry.trace_command(instance, args, kwargs) as ctx:
             ctx.result = await func(*args, **kwargs)
@@ -422,13 +525,47 @@ def _async_traced_execute_pipeline_factory(
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
     ) -> Any:
-        if not is_instrumentation_enabled():
+        if not _is_traced():
             return await func(*args, **kwargs)
         with telemetry.trace_pipeline(instance, args, kwargs) as ctx:
             ctx.result = await func(*args, **kwargs)
         return ctx.result
 
     return _async_traced_execute_pipeline
+
+
+def _traced_multi_key_factory(telemetry: _ValkeyTelemetry, method: str) -> _Wrapper:
+    def _traced_multi_key(
+        func: _WrappedFunc,
+        instance: Any,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+    ) -> Any:
+        call = _get_multi_key_call(instance, method, args, kwargs) if _is_traced() else None
+        if call is None:
+            return func(*args, **kwargs)
+        with telemetry.trace_command(instance, call.command, {}) as ctx:
+            ctx.result = func(*call.args)
+        return ctx.result
+
+    return _traced_multi_key
+
+
+def _async_traced_multi_key_factory(telemetry: _ValkeyTelemetry, method: str) -> _AsyncWrapper:
+    async def _async_traced_multi_key(
+        func: _AsyncWrappedFunc,
+        instance: Any,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+    ) -> Any:
+        call = _get_multi_key_call(instance, method, args, kwargs) if _is_traced() else None
+        if call is None:
+            return await func(*args, **kwargs)
+        with telemetry.trace_command(instance, call.command, {}) as ctx:
+            ctx.result = await func(*call.args)
+        return ctx.result
+
+    return _async_traced_multi_key
 
 
 def _pipeline_wrapper_factory(telemetry: _ValkeyTelemetry, is_async: bool) -> _Wrapper:
@@ -449,6 +586,7 @@ def _pipeline_wrapper_factory(telemetry: _ValkeyTelemetry, is_async: bool) -> _W
         kwargs: dict[str, Any],
     ) -> Any:
         pipeline: Any = func(*args, **kwargs)
+        setattr(pipeline, _TELEMETRY_ATTRIBUTE, telemetry)
         _wrap_function_wrapper(pipeline, "execute", traced_pipeline)
         if hasattr(pipeline, "immediate_execute_command"):
             # Cluster pipelines do not support immediate execution.
@@ -473,7 +611,13 @@ def _instrument(telemetry: _ValkeyTelemetry) -> None:
     for targets, wrapper in targets_and_wrappers:
         for module, class_name, method in targets:
             _wrap_function_wrapper(module, f"{class_name}.{method}", wrapper)
-    _instrument_connections()
+    for targets, factory in (
+        (_MULTI_KEY_TARGETS, _traced_multi_key_factory),
+        (_ASYNC_MULTI_KEY_TARGETS, _async_traced_multi_key_factory),
+    ):
+        for module, class_name, method in targets:
+            _wrap_function_wrapper(module, f"{class_name}.{method}", factory(telemetry, method))
+    _instrument_internals()
 
 
 def _instrument_client(client: Any, telemetry: _ValkeyTelemetry) -> None:
@@ -486,7 +630,12 @@ def _instrument_client(client: Any, telemetry: _ValkeyTelemetry) -> None:
 
     _wrap_function_wrapper(client, "execute_command", traced_command)
     _wrap_function_wrapper(client, "pipeline", _pipeline_wrapper_factory(telemetry, is_async))
-    _instrument_connections()
+    if isinstance(client, _CLUSTER_CLASSES):
+        factory = _async_traced_multi_key_factory if is_async else _traced_multi_key_factory
+        for method in _MULTI_KEY_METHODS:
+            _wrap_function_wrapper(client, method, factory(telemetry, method))
+    setattr(client, _TELEMETRY_ATTRIBUTE, telemetry)
+    _instrument_internals()
 
 
 class ValkeyInstrumentor(BaseInstrumentor):
@@ -494,6 +643,9 @@ class ValkeyInstrumentor(BaseInstrumentor):
 
     See `BaseInstrumentor`.
     """
+
+    # Used for scripts, which are not bound to a wrapper of their client.
+    _telemetry: _ValkeyTelemetry | None = None
 
     def instrumentation_dependencies(self) -> Collection[str]:
         return _instruments
@@ -529,7 +681,8 @@ class ValkeyInstrumentor(BaseInstrumentor):
         )
 
     def _instrument(self, **kwargs: Any) -> None:
-        _instrument(_build_telemetry(**kwargs))
+        self._telemetry = _build_telemetry(**kwargs)
+        _instrument(self._telemetry)
 
     def _uninstrument(self, **kwargs: Any) -> None:
         for targets in (
@@ -543,10 +696,17 @@ class ValkeyInstrumentor(BaseInstrumentor):
             _ASYNC_CONNECT_TARGETS,
             _CLUSTER_TARGETS,
             _ASYNC_CLUSTER_TARGETS,
+            _CLUSTER_SETUP_TARGETS,
+            _ASYNC_CLUSTER_SETUP_TARGETS,
+            _SCRIPT_TARGETS,
+            _ASYNC_SCRIPT_TARGETS,
+            _MULTI_KEY_TARGETS,
+            _ASYNC_MULTI_KEY_TARGETS,
         ):
             for module, class_name, method in targets:
                 unwrap(f"{module}.{class_name}", method)
         _uninstrument_parser()
+        self._telemetry = None
 
     @staticmethod
     def instrument_client(
@@ -559,6 +719,8 @@ class ValkeyInstrumentor(BaseInstrumentor):
     ) -> None:
         """Instrument a single Valkey client.
 
+        This has no effect while all clients are instrumented by ``instrument()``.
+
         Args:
             client: The Valkey client to instrument.
             tracer_provider: A TracerProvider, defaults to global.
@@ -570,6 +732,9 @@ class ValkeyInstrumentor(BaseInstrumentor):
             metric_query_text: Whether to also report ``db.query.text`` on the
                 ``db.client.operation.duration`` metric, which is opt-in.
         """
+        if ValkeyInstrumentor().is_instrumented_by_opentelemetry:
+            _logger.warning("Attempting to instrument Valkey client while all clients are already instrumented")
+            return
         if getattr(client, "_is_instrumented_by_opentelemetry", False):
             _logger.warning("Attempting to instrument Valkey connection while already instrumented")
             return
@@ -596,6 +761,10 @@ class ValkeyInstrumentor(BaseInstrumentor):
             return
         unwrap(client, "execute_command")
         unwrap(client, "pipeline")
+        if isinstance(client, _CLUSTER_CLASSES):
+            for method in _MULTI_KEY_METHODS:
+                unwrap(client, method)
+        setattr(client, _TELEMETRY_ATTRIBUTE, None)
         setattr(client, "_is_instrumented_by_opentelemetry", False)
 
 

@@ -52,7 +52,8 @@ def _split_command(args: tuple[Any, ...]) -> tuple[Any, ...]:
     if not isinstance(command, bytes):
         return args
     # Keep an empty command in place so its operands are not mistaken for it.
-    return (*(command.split() or [b""]), *args[1:])
+    # Nothing needs more words than fit into the query text.
+    return (*(command.split(maxsplit=_CMD_MAX_LEN) or [b""]), *args[1:])
 
 
 def _match_word(pattern: re.Pattern[str], word: Any) -> str | None:
@@ -72,7 +73,8 @@ def _get_operation_name(args: tuple[Any, ...]) -> str:
     This is a metric dimension, so it only ever holds the command and a known
     subcommand. It is empty when the first word does not look like a command.
     """
-    words = _split_command(args)
+    # A command and its subcommand are all that is needed, so spare the rest.
+    words = _split_command(args[:2])
     command = _match_word(_COMMAND_PATTERN, words[0]) if words else None
     if command is None:
         return ""
@@ -87,12 +89,13 @@ def _get_operation_name(args: tuple[Any, ...]) -> str:
 
 def _format_command_args(args: tuple[Any, ...]) -> str:
     """Return the command with every operand masked, trimmed as needed."""
-    words = _split_command(args)
-    if not words:
+    if not args:
         return ""
     # Sanitized query format: "COMMAND ? ?"
     operation_name = _get_operation_name(args)
-    operand_count = len(words) - len(operation_name.split())
+    word_count = len(_split_command(args[:1])) + len(args) - 1
+    # More placeholders than the limit would only be built to be cut off.
+    operand_count = min(word_count - len(operation_name.split()), _CMD_MAX_LEN)
     operands = " ".join([_PLACEHOLDER] * operand_count)
     return _truncate_query_text(f"{operation_name} {operands}".strip())
 
@@ -101,7 +104,7 @@ def _get_stored_procedure_name(args: tuple[Any, ...]) -> str | None:
     """Return ``db.stored_procedure.name`` for a Lua script or function call."""
     if _get_operation_name(args).upper() not in _STORED_PROCEDURE_COMMANDS:
         return None
-    words = _split_command(args)
+    words = _split_command(args[:2])
     if len(words) < 2:
         return None
     return _match_word(_STORED_PROCEDURE_PATTERN, words[1])

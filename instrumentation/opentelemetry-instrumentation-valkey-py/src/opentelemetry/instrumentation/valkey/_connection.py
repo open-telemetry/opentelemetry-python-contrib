@@ -162,28 +162,43 @@ def _get_cluster_server_attributes(instance: Any) -> dict[str, AttributeValue] |
     return None
 
 
+def _get_connection_kwargs(instance: Any) -> dict[str, Any] | None:
+    """Return the connection settings of a client that is not a cluster client.
+
+    Clients built in tests may have a mocked pool, for which this returns None.
+    """
+    connection_pool = getattr(instance, "connection_pool", None)
+    connection_kwargs = getattr(connection_pool, "connection_kwargs", None)
+    return cast("dict[str, Any]", connection_kwargs) if isinstance(connection_kwargs, dict) else None
+
+
+def _get_transport_attributes(instance: ValkeyInstance | AsyncValkeyInstance) -> dict[str, AttributeValue]:
+    """Return ``network.transport``, which only spans report."""
+    if _get_cluster_server_attributes(instance) is not None:
+        # Cluster clients cannot be configured with a Unix domain socket.
+        return {NETWORK_TRANSPORT: NetworkTransportValues.TCP.value}
+    connection_kwargs = _get_connection_kwargs(instance)
+    if connection_kwargs is None:
+        return {}
+    transport = NetworkTransportValues.UNIX if "path" in connection_kwargs else NetworkTransportValues.TCP
+    return {NETWORK_TRANSPORT: transport.value}
+
+
 def _get_connection_attributes(
     instance: ValkeyInstance | AsyncValkeyInstance,
 ) -> dict[str, AttributeValue]:
     """Return the connection-derived span/metric attributes for a Valkey client.
 
-    Clients built in tests may have a mocked pool, so this returns an empty dict
-    when the attributes are unavailable.
+    This is empty when the attributes are unavailable.
     """
     cluster_server = _get_cluster_server_attributes(instance)
     if cluster_server is not None:
-        # Cluster clients can neither be configured with another database nor
-        # with a Unix domain socket.
-        return {
-            DB_NAMESPACE: _DEFAULT_NAMESPACE,
-            NETWORK_TRANSPORT: NetworkTransportValues.TCP.value,
-        } | cluster_server
+        # Cluster clients cannot be configured with another database.
+        return {DB_NAMESPACE: _DEFAULT_NAMESPACE} | cluster_server
 
-    connection_pool = getattr(instance, "connection_pool", None)
-    connection_kwargs = getattr(connection_pool, "connection_kwargs", None)
-    if not isinstance(connection_kwargs, dict):
+    connection_kwargs = _get_connection_kwargs(instance)
+    if connection_kwargs is None:
         return {}
-    connection_kwargs = cast("dict[str, Any]", connection_kwargs)
 
     db = connection_kwargs.get("db")
     # Written directly rather than through a helper because the default index 0
@@ -195,10 +210,9 @@ def _get_connection_attributes(
         # A URL passed as the path by mistake can carry credentials.
         if "://" not in path:
             attributes[SERVER_ADDRESS] = path
-        attributes[NETWORK_TRANSPORT] = NetworkTransportValues.UNIX.value
         return attributes
 
-    attributes[NETWORK_TRANSPORT] = NetworkTransportValues.TCP.value
+    connection_pool = getattr(instance, "connection_pool", None)
     if isinstance(
         connection_pool,
         (valkey.sentinel.SentinelConnectionPool, valkey.asyncio.sentinel.SentinelConnectionPool),

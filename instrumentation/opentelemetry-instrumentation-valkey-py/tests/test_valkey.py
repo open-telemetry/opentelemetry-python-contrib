@@ -40,13 +40,12 @@ from opentelemetry.trace import SpanKind, StatusCode
 
 _LOGGER_NAME = "opentelemetry.instrumentation.valkey"
 
-# Reported for every operation of the cluster clients under test.
+# Reported on the span and metric of every operation of the clusters under test.
 _CLUSTER_ATTRIBUTES = {
     DB_SYSTEM_NAME: "valkey",
     DB_NAMESPACE: "0",
     SERVER_ADDRESS: "seed",
     SERVER_PORT: 7000,
-    NETWORK_TRANSPORT: "tcp",
 }
 
 
@@ -472,7 +471,6 @@ class TestValkeyBehaviour(_ValkeyTestBase):
                     DB_NAMESPACE: "0",
                     DB_OPERATION_NAME: "GET",
                     SERVER_ADDRESS: "localhost",
-                    NETWORK_TRANSPORT: "tcp",
                 }
             ],
         )
@@ -951,7 +949,6 @@ class TestValkeyAsyncBehaviour(_ValkeyTestBase, IsolatedAsyncioTestCase):
                     DB_NAMESPACE: "0",
                     DB_OPERATION_NAME: "GET",
                     SERVER_ADDRESS: "localhost",
-                    NETWORK_TRANSPORT: "tcp",
                 }
             ],
         )
@@ -1216,7 +1213,7 @@ class TestValkeyCluster(_ValkeyTestBase):
         self.assertEqual(span.name, "GET")
         self.assertEqual(
             dict(span.attributes),
-            {**_CLUSTER_ATTRIBUTES, DB_OPERATION_NAME: "GET", DB_QUERY_TEXT: "GET ?"},
+            {**_CLUSTER_ATTRIBUTES, NETWORK_TRANSPORT: "tcp", DB_OPERATION_NAME: "GET", DB_QUERY_TEXT: "GET ?"},
         )
         _assert_duration_metric(self, [{**_CLUSTER_ATTRIBUTES, DB_OPERATION_NAME: "GET"}])
 
@@ -1238,6 +1235,7 @@ class TestValkeyCluster(_ValkeyTestBase):
             dict(span.attributes),
             {
                 **_CLUSTER_ATTRIBUTES,
+                NETWORK_TRANSPORT: "tcp",
                 DB_OPERATION_NAME: "PIPELINE",
                 DB_QUERY_TEXT: "SET ? ?\nGET ?",
                 DB_OPERATION_BATCH_SIZE: 2,
@@ -1245,7 +1243,7 @@ class TestValkeyCluster(_ValkeyTestBase):
         )
         _assert_duration_metric(
             self,
-            [{**_CLUSTER_ATTRIBUTES, DB_OPERATION_NAME: "PIPELINE", DB_OPERATION_BATCH_SIZE: 2}],
+            [{**_CLUSTER_ATTRIBUTES, DB_OPERATION_NAME: "PIPELINE"}],
         )
 
     def test_response_error(self):
@@ -1296,7 +1294,7 @@ class TestValkeyAsyncCluster(_ValkeyTestBase, IsolatedAsyncioTestCase):
         self.assertEqual(span.name, "GET")
         self.assertEqual(
             dict(span.attributes),
-            {**_CLUSTER_ATTRIBUTES, DB_OPERATION_NAME: "GET", DB_QUERY_TEXT: "GET ?"},
+            {**_CLUSTER_ATTRIBUTES, NETWORK_TRANSPORT: "tcp", DB_OPERATION_NAME: "GET", DB_QUERY_TEXT: "GET ?"},
         )
         _assert_duration_metric(self, [{**_CLUSTER_ATTRIBUTES, DB_OPERATION_NAME: "GET"}])
 
@@ -1319,6 +1317,7 @@ class TestValkeyAsyncCluster(_ValkeyTestBase, IsolatedAsyncioTestCase):
             dict(span.attributes),
             {
                 **_CLUSTER_ATTRIBUTES,
+                NETWORK_TRANSPORT: "tcp",
                 DB_OPERATION_NAME: "PIPELINE",
                 DB_QUERY_TEXT: "SET ? ?\nGET ?",
                 DB_OPERATION_BATCH_SIZE: 2,
@@ -1326,7 +1325,7 @@ class TestValkeyAsyncCluster(_ValkeyTestBase, IsolatedAsyncioTestCase):
         )
         _assert_duration_metric(
             self,
-            [{**_CLUSTER_ATTRIBUTES, DB_OPERATION_NAME: "PIPELINE", DB_OPERATION_BATCH_SIZE: 2}],
+            [{**_CLUSTER_ATTRIBUTES, DB_OPERATION_NAME: "PIPELINE"}],
         )
 
     async def test_response_error(self):

@@ -1,7 +1,7 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Track the node an operation last contacted."""
+"""Track the operation in progress and the node it last contacted."""
 
 # pyright: reportUnusedFunction=false
 
@@ -50,6 +50,18 @@ def _capture_peer(capture: _PeerCapture | None) -> Iterator[None]:
         yield
     finally:
         _ACTIVE_CAPTURE.reset(token)
+
+
+def _is_operation_in_progress() -> bool:
+    """Return whether valkey-py is executing a traced call, but not its hooks."""
+    return _ACTIVE_CAPTURE.get() is not None
+
+
+@contextmanager
+def _internal_work() -> Iterator[None]:
+    """Neither trace commands nor report the nodes they are sent to."""
+    with _capture_peer(_PeerCapture({})):
+        yield
 
 
 @contextmanager
