@@ -8,13 +8,12 @@
 from __future__ import annotations
 
 import logging
+import sys
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
-
-from valkey.exceptions import WatchError
 
 from opentelemetry.instrumentation.valkey._commands import (
     _format_command_args,
@@ -27,13 +26,14 @@ from opentelemetry.instrumentation.valkey._connection import (
 )
 from opentelemetry.instrumentation.valkey._errors import (
     _get_error_attributes,
-    _get_error_status_code,
+    _get_failure,
 )
 from opentelemetry.instrumentation.valkey._pipelines import (
     _get_batch_operation_name,
     _get_batch_query_text,
     _get_batch_stored_procedure_name,
     _get_command_stack,
+    _get_returned_error,
 )
 from opentelemetry.semconv.attributes.db_attributes import (
     DB_OPERATION_BATCH_SIZE,
@@ -131,12 +131,27 @@ class _CallContext:
 
     span: Span
     result: Any = None
+    # A failure reported through the result rather than raised.
+    returned_error: Exception | None = None
+    # What the caller was already handling, which is unrelated to this call.
+    handled_exception: BaseException | None = None
     deferred_attributes: dict[str, AttributeValue] = field(default_factory=dict)  # pyright: ignore[reportUnknownVariableType]
 
 
 # The traced operation currently in progress, so that the connection wrappers
 # can report the node they wrote to.
 _ACTIVE_CALL: ContextVar[_CallContext | None] = ContextVar("opentelemetry_valkey_active_call", default=None)
+
+
+def _report_failure(span: Span, exception: BaseException) -> dict[str, AttributeValue]:
+    """Mark the span as failed and return the error attributes for the metric."""
+    error_attributes = _get_error_attributes(exception)
+    if span.is_recording():
+        span.set_attributes(error_attributes)
+        # The message is left out because it can repeat command arguments or the
+        # credentials of a malformed host.
+        span.set_status(Status(StatusCode.ERROR))
+    return error_attributes
 
 
 class _ValkeyTelemetry:
@@ -205,6 +220,7 @@ class _ValkeyTelemetry:
             operation_batch_size=batch_size,
         ) as ctx:
             yield ctx
+            ctx.returned_error = _get_returned_error(ctx.result)
 
     @contextmanager
     def _trace(
@@ -228,8 +244,8 @@ class _ValkeyTelemetry:
 
         start_time = time.perf_counter()
         # Failures are reported by hand so that exception messages stay out of the
-        # span, and so that a WatchError, which is control flow rather than a
-        # failure, leaves the span status untouched.
+        # span, and so that a changed watched key, which is control flow rather
+        # than a failure, leaves the span status untouched.
         with self._tracer.start_as_current_span(
             span_name,
             kind=SpanKind.CLIENT,
@@ -237,24 +253,20 @@ class _ValkeyTelemetry:
             record_exception=False,
             set_status_on_exception=False,
         ) as span:
-            ctx = _CallContext(span=span)
+            ctx = _CallContext(span=span, handled_exception=sys.exc_info()[1])
             token = _ACTIVE_CALL.set(ctx)
             if self._request_hook is not None:
                 _execute_hook(self._request_hook, span, instance, args, kwargs)
             try:
                 yield ctx
-            except WatchError:
-                raise
             except BaseException as exc:  # pylint: disable=broad-except
-                error_attributes = _get_error_attributes(type(exc).__qualname__, _get_error_status_code(exc))
-                attributes.update(error_attributes)
-                if span.is_recording():
-                    span.set_attributes(error_attributes)
-                    # The message is left out because it can repeat command
-                    # arguments or the credentials of a malformed host.
-                    span.set_status(Status(StatusCode.ERROR))
+                failure = _get_failure(exc, ctx.handled_exception)
+                if failure is not None:
+                    attributes.update(_report_failure(span, failure))
                 raise
             else:
+                if ctx.returned_error is not None:
+                    attributes.update(_report_failure(span, ctx.returned_error))
                 if self._response_hook is not None:
                     _execute_hook(self._response_hook, span, instance, ctx.result)
             finally:

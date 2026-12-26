@@ -385,18 +385,23 @@ class TestValkeyMetrics(TestBase):
         cases = [
             (
                 "with a status code",
-                ("ResponseError", "WRONGTYPE"),
-                {ERROR_TYPE: "ResponseError", DB_RESPONSE_STATUS_CODE: "WRONGTYPE"},
+                valkey.ResponseError("WRONGTYPE Operation against a key"),
+                {ERROR_TYPE: "valkey.exceptions.ResponseError", DB_RESPONSE_STATUS_CODE: "WRONGTYPE"},
             ),
             (
                 "without a status code",
-                ("ConnectionError", None),
+                valkey.ConnectionError("connection refused"),
+                {ERROR_TYPE: "valkey.exceptions.ConnectionError"},
+            ),
+            (
+                "a built-in exception of the same name",
+                ConnectionError("connection refused"),
                 {ERROR_TYPE: "ConnectionError"},
             ),
         ]
-        for name, args, expected in cases:
+        for name, exception, expected in cases:
             with self.subTest(name):
-                self.assertEqual(_get_error_attributes(*args), expected)
+                self.assertEqual(_get_error_attributes(exception), expected)
 
     def test_create_duration_histogram(self):
         meter = self.meter_provider.get_meter(__name__)

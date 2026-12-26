@@ -60,6 +60,18 @@ def _get_command_stack(
     return commands
 
 
+def _get_returned_error(result: Any) -> Exception | None:
+    """Return the first error a pipeline returned instead of raising.
+
+    This happens with ``raise_on_error=False``. The first one is also the error
+    that is raised otherwise.
+    """
+    if not isinstance(result, list):
+        return None
+    replies = cast("list[Any]", result)
+    return next((reply for reply in replies if isinstance(reply, Exception)), None)
+
+
 def _is_transaction(instance: PipelineInstance | AsyncPipelineInstance) -> bool:
     """Return whether a pipeline is executed as a MULTI/EXEC transaction."""
     for flag in _TRANSACTION_FLAGS:

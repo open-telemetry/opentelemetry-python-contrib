@@ -435,7 +435,7 @@ class TestValkeyBehaviour(_ValkeyTestBase):
         span = self.memory_exporter.get_finished_spans()[-1]
         self.assertEqual(span.name, "INCRBY")
         self.assertIs(span.status.status_code, StatusCode.ERROR)
-        self.assertEqual(span.attributes[ERROR_TYPE], "ResponseError")
+        self.assertEqual(span.attributes[ERROR_TYPE], "valkey.exceptions.ResponseError")
         self.assertEqual(span.attributes[DB_RESPONSE_STATUS_CODE], "WRONGTYPE")
         self.assertIsNone(span.status.description)
         self.assertEqual(len(span.events), 0)
@@ -449,7 +449,7 @@ class TestValkeyBehaviour(_ValkeyTestBase):
 
         span = self.memory_exporter.get_finished_spans()[0]
         self.assertIs(span.status.status_code, StatusCode.ERROR)
-        self.assertEqual(span.attributes[ERROR_TYPE], "ConnectionError")
+        self.assertEqual(span.attributes[ERROR_TYPE], "valkey.exceptions.ConnectionError")
         # A transport failure carries no server error code.
         self.assertNotIn(DB_RESPONSE_STATUS_CODE, span.attributes)
 
@@ -496,7 +496,7 @@ class TestValkeyBehaviour(_ValkeyTestBase):
         error_points = [point for point in metric.data.data_points if ERROR_TYPE in dict(point.attributes)]
         self.assertEqual(len(error_points), 1)
         attributes = dict(error_points[0].attributes)
-        self.assertEqual(attributes[ERROR_TYPE], "ResponseError")
+        self.assertEqual(attributes[ERROR_TYPE], "valkey.exceptions.ResponseError")
         self.assertEqual(attributes[DB_RESPONSE_STATUS_CODE], "WRONGTYPE")
         self.assertEqual(attributes[DB_OPERATION_NAME], "INCRBY")
 
@@ -919,7 +919,7 @@ class TestValkeyAsyncBehaviour(_ValkeyTestBase, IsolatedAsyncioTestCase):
         span = self.memory_exporter.get_finished_spans()[-1]
         self.assertEqual(span.name, "INCRBY")
         self.assertIs(span.status.status_code, StatusCode.ERROR)
-        self.assertEqual(span.attributes[ERROR_TYPE], "ResponseError")
+        self.assertEqual(span.attributes[ERROR_TYPE], "valkey.exceptions.ResponseError")
         self.assertEqual(span.attributes[DB_RESPONSE_STATUS_CODE], "WRONGTYPE")
 
     async def test_connection_error(self):
@@ -931,7 +931,7 @@ class TestValkeyAsyncBehaviour(_ValkeyTestBase, IsolatedAsyncioTestCase):
 
         span = self.memory_exporter.get_finished_spans()[0]
         self.assertIs(span.status.status_code, StatusCode.ERROR)
-        self.assertEqual(span.attributes[ERROR_TYPE], "ConnectionError")
+        self.assertEqual(span.attributes[ERROR_TYPE], "valkey.exceptions.ConnectionError")
         # A transport failure carries no server error code.
         self.assertNotIn(DB_RESPONSE_STATUS_CODE, span.attributes)
 
@@ -980,7 +980,7 @@ class TestValkeyAsyncBehaviour(_ValkeyTestBase, IsolatedAsyncioTestCase):
         error_points = [point for point in metric.data.data_points if ERROR_TYPE in dict(point.attributes)]
         self.assertEqual(len(error_points), 1)
         attributes = dict(error_points[0].attributes)
-        self.assertEqual(attributes[ERROR_TYPE], "ResponseError")
+        self.assertEqual(attributes[ERROR_TYPE], "valkey.exceptions.ResponseError")
         self.assertEqual(attributes[DB_RESPONSE_STATUS_CODE], "WRONGTYPE")
         self.assertEqual(attributes[DB_OPERATION_NAME], "INCRBY")
 
@@ -1255,7 +1255,7 @@ class TestValkeyCluster(_ValkeyTestBase):
         self.assertIs(raised.exception, error)
         span = self.memory_exporter.get_finished_spans()[0]
         self.assertIs(span.status.status_code, StatusCode.ERROR)
-        self.assertEqual(span.attributes[ERROR_TYPE], "ResponseError")
+        self.assertEqual(span.attributes[ERROR_TYPE], "valkey.exceptions.ResponseError")
         self.assertEqual(span.attributes[DB_RESPONSE_STATUS_CODE], "WRONGTYPE")
 
 
@@ -1342,5 +1342,5 @@ class TestValkeyAsyncCluster(_ValkeyTestBase, IsolatedAsyncioTestCase):
         self.assertIs(raised.exception, error)
         span = self.memory_exporter.get_finished_spans()[0]
         self.assertIs(span.status.status_code, StatusCode.ERROR)
-        self.assertEqual(span.attributes[ERROR_TYPE], "ResponseError")
+        self.assertEqual(span.attributes[ERROR_TYPE], "valkey.exceptions.ResponseError")
         self.assertEqual(span.attributes[DB_RESPONSE_STATUS_CODE], "WRONGTYPE")

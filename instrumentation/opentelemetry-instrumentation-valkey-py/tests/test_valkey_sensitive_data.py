@@ -103,13 +103,13 @@ class _SensitiveDataTestBase(TestBase):
         self.assertEqual(span.attributes.get(DB_OPERATION_NAME), operation_name)
         self.assertEqual(span.attributes[DB_QUERY_TEXT], query_text)
 
-    def _assert_failed_without_details(self, error_type):
+    def _assert_failed_without_details(self, error_type, status_code=None):
         span = self.memory_exporter.get_finished_spans()[-1]
         self.assertIs(span.status.status_code, StatusCode.ERROR)
         self.assertIsNone(span.status.description)
         self.assertEqual(len(span.events), 0)
         self.assertEqual(span.attributes[ERROR_TYPE], error_type)
-        self.assertNotIn(DB_RESPONSE_STATUS_CODE, span.attributes)
+        self.assertEqual(span.attributes.get(DB_RESPONSE_STATUS_CODE), status_code)
 
     def _assert_host(self, address, port):
         span = self.memory_exporter.get_finished_spans()[-1]
@@ -171,7 +171,7 @@ class TestValkeySensitiveData(_SensitiveDataTestBase):
                 # The caller still gets the message valkey-py built.
                 with self.assertRaisesRegex(valkey.ResponseError, _SECRET):
                     pipeline.execute()
-                self._assert_failed_without_details("ResponseError")
+                self._assert_failed_without_details("valkey.exceptions.ResponseError", "WRONGTYPE")
         self._assert_no_secret_exported()
 
     def test_error_reply_repeating_arguments(self):
@@ -185,7 +185,7 @@ class TestValkeySensitiveData(_SensitiveDataTestBase):
                         client.get("key")
                 self.assertIs(raised.exception, error)
                 self.assertEqual(str(raised.exception), message)
-                self._assert_failed_without_details("ResponseError")
+                self._assert_failed_without_details("valkey.exceptions.ResponseError")
         self._assert_no_secret_exported()
 
     def test_host_of_failed_connection(self):
@@ -196,7 +196,7 @@ class TestValkeySensitiveData(_SensitiveDataTestBase):
                     with self.assertRaisesRegex(valkey.ConnectionError, _SECRET):
                         client.get("key")
                 self._assert_host(None, None)
-                self._assert_failed_without_details("ConnectionError")
+                self._assert_failed_without_details("valkey.exceptions.ConnectionError")
         self._assert_no_secret_exported()
 
     def test_urls(self):
@@ -238,7 +238,7 @@ class TestValkeySensitiveData(_SensitiveDataTestBase):
                 client.execute_command(f"SET key {_SECRET}")
 
         self._assert_operation("SET", "SET ? ?")
-        self._assert_failed_without_details("ResponseError")
+        self._assert_failed_without_details("valkey.exceptions.ResponseError")
         self._assert_no_secret_exported()
 
 
@@ -281,7 +281,7 @@ class TestValkeyAsyncSensitiveData(_SensitiveDataTestBase, IsolatedAsyncioTestCa
                 with mock.patch.object(pipeline, "parse_response", mock.AsyncMock(side_effect=replies)):
                     with self.assertRaisesRegex(valkey.ResponseError, _SECRET):
                         await pipeline.execute()
-                self._assert_failed_without_details("ResponseError")
+                self._assert_failed_without_details("valkey.exceptions.ResponseError")
         self._assert_no_secret_exported()
 
     async def test_error_reply_repeating_arguments(self):
@@ -293,7 +293,7 @@ class TestValkeyAsyncSensitiveData(_SensitiveDataTestBase, IsolatedAsyncioTestCa
                     with self.assertRaises(valkey.ResponseError) as raised:
                         await client.get("key")
                 self.assertIs(raised.exception, error)
-                self._assert_failed_without_details("ResponseError")
+                self._assert_failed_without_details("valkey.exceptions.ResponseError")
         self._assert_no_secret_exported()
 
     async def test_host_of_failed_connection(self):
@@ -304,7 +304,7 @@ class TestValkeyAsyncSensitiveData(_SensitiveDataTestBase, IsolatedAsyncioTestCa
                     with self.assertRaisesRegex(valkey.ConnectionError, _SECRET):
                         await client.get("key")
                 self._assert_host(None, None)
-                self._assert_failed_without_details("ConnectionError")
+                self._assert_failed_without_details("valkey.exceptions.ConnectionError")
         self._assert_no_secret_exported()
 
     async def test_failed_cluster_command(self):
@@ -320,5 +320,5 @@ class TestValkeyAsyncSensitiveData(_SensitiveDataTestBase, IsolatedAsyncioTestCa
                 await client.execute_command(f"SET key {_SECRET}")
 
         self._assert_operation("SET", "SET ? ?")
-        self._assert_failed_without_details("ResponseError")
+        self._assert_failed_without_details("valkey.exceptions.ResponseError")
         self._assert_no_secret_exported()

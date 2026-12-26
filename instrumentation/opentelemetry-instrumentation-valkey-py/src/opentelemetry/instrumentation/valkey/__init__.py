@@ -103,10 +103,16 @@ Behaviors the conventions ask instrumentations to document explicitly:
   established. A connection's index can change later through ``SELECT``, but
   reading the current one would cost an extra round trip on every command, so
   the conventions sanction this fallback.
-* ``error.type`` is the canonical name of the exception class raised by the
-  client. When the server replied with a known Valkey error prefix, such as
-  ``WRONGTYPE``, ``db.response.status_code`` additionally carries it. Error codes
-  made up by a script are not reported.
+* ``error.type`` is the module-qualified name of the exception class, such as
+  ``valkey.exceptions.ConnectionError``. Built-in exceptions have no module.
+* ``db.response.status_code`` is the prefix of the server's error reply, such as
+  ``WRONGTYPE`` or ``ERR``. Prefixes made up by a script are not reported.
+* A pipeline or transaction fails when any of its commands does, including when
+  ``raise_on_error=False`` returns the errors instead of raising them. The first
+  failed command determines ``error.type`` and ``db.response.status_code``.
+* A ``WatchError`` caused by a changed key is not reported as a failure, because
+  it is the normal outcome of optimistic locking. When it was caused by a lost
+  connection, the underlying error is reported.
 
 Sensitive Data
 --------------
@@ -132,6 +138,7 @@ API
 from __future__ import annotations
 
 import importlib
+import inspect
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -140,6 +147,7 @@ import valkey.asyncio
 
 from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
 from opentelemetry.instrumentation.utils import is_instrumentation_enabled, unwrap
+from opentelemetry.instrumentation.valkey._errors import _remember_reply_code
 from opentelemetry.instrumentation.valkey._telemetry import (
     _record_network_peer,
     _ValkeyTelemetry,
@@ -230,12 +238,51 @@ async def _async_traced_send_packed_command(
     return result
 
 
-def _instrument_connections() -> None:
-    """Wrap the connection write methods, unless they already are.
+def _traced_parse_error(
+    func: _WrappedFunc,
+    instance: Any,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> Any:
+    exception = func(*args, **kwargs)
+    _remember_reply_code(exception, args[0] if args else kwargs.get("response"))
+    return exception
 
-    The wrappers only act inside a traced operation, so they are shared by
+
+def _get_base_parser() -> Any:
+    """Return the class every parser inherits ``parse_error`` from.
+
+    It is private to valkey-py. A client without it only loses the error codes
+    that valkey-py leaves out of its messages.
+    """
+    try:
+        return importlib.import_module("valkey._parsers").BaseParser
+    except (ImportError, AttributeError):
+        return None
+
+
+def _instrument_parser() -> None:
+    parser = _get_base_parser()
+    parse_error = getattr(parser, "parse_error", None)
+    if parse_error is not None and not hasattr(parse_error, "__wrapped__"):
+        _wrap_function_wrapper(parser, "parse_error", _traced_parse_error)
+
+
+def _uninstrument_parser() -> None:
+    # unwrap() would replace the classmethod with one bound to the base class,
+    # and cluster clients would stop recognizing redirects.
+    parser = _get_base_parser()
+    if hasattr(getattr(parser, "parse_error", None), "__wrapped__"):
+        parser.parse_error = inspect.getattr_static(parser, "parse_error").__wrapped__
+
+
+def _instrument_connections() -> None:
+    """Wrap the connection write methods and error parsing, unless they already are.
+
+    The wrappers report nothing by themselves, so they are shared by
     ``instrument()`` and every ``instrument_client()`` call.
     """
+    _instrument_parser()
     for targets, wrapper in (
         (_CONNECTION_TARGETS, _traced_send_packed_command),
         (_ASYNC_CONNECTION_TARGETS, _async_traced_send_packed_command),
@@ -425,6 +472,7 @@ class ValkeyInstrumentor(BaseInstrumentor):
         ):
             for module, class_name, method in targets:
                 unwrap(f"{module}.{class_name}", method)
+        _uninstrument_parser()
 
     @staticmethod
     def instrument_client(
