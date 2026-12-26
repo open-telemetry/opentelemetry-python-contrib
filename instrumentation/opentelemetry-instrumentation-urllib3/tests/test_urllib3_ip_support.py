@@ -43,7 +43,7 @@ class TestURLLib3InstrumentorWithRealSocket(HttpTestBase, TestBase):
 
             self.assert_success_span(response, self.http_url)
 
-            # Test that when re-using an existing connection, everything still works.
+            # Test that when reusing an existing connection, everything still works.
             # Especially relevant for IP capturing.
             response = pool.request("GET", "/status/200")
 

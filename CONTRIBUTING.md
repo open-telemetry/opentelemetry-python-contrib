@@ -65,18 +65,13 @@ context, reviewing PRs, and helping those get merged. Buddies will not be availa
 
 ## Development
 
-This project uses [tox](https://tox.readthedocs.io) to automate
-some aspects of development, including testing against multiple Python versions.
-To install `tox`, run:
+This project uses [tox](https://tox.readthedocs.io) to run checks and test against
+multiple Python versions. Install [uv](https://docs.astral.sh/uv/getting-started/installation/),
+then install the locked versions of `tox` and `tox-uv` and activate the environment.
 
 ```sh
-pip install tox
-```
-
-You can also run tox with `uv` support. By default [tox.ini](./tox.ini) will automatically create a provisioned tox environment with `tox-uv`, but you can install it at host level:
-
-```sh
-pip install tox-uv
+uv sync --locked --only-group tox
+source .venv/bin/activate
 ```
 
 You can run `tox` with the following arguments:
@@ -89,18 +84,13 @@ You can run `tox` with the following arguments:
 * `tox -e spellcheck` to run a spellcheck on all the code
 * `tox -e lint-some-package` to run lint checks on `some-package`
 * `tox -e generate-workflows` to run creation of new CI workflows if tox environments have been updated
-* `tox -e ruff` to run ruff linter and formatter checks against the entire codebase
-* `tox -e precommit` to run all `pre-commit` actions
+* `tox -e precommit` or `tox -e ruff` to run all pre-commit hooks, including Ruff and rstcheck
 
-`ruff check` and `ruff format` are executed when `tox -e ruff` is run. We strongly recommend you to configure [pre-commit](https://pre-commit.com/) locally to run `ruff` and `rstcheck` automatically before each commit by installing it as git hooks. You just need to [install pre-commit](https://pre-commit.com/#install) in your environment:
+To run the hooks automatically before each commit, use the `dev` group, which
+includes both tox and [pre-commit](https://pre-commit.com/).
 
-```console
-pip install pre-commit -c dev-requirements.txt
-```
-
-and run this command inside the git repository:
-
-```console
+```sh
+uv sync --locked --only-group dev
 pre-commit install
 ```
 
@@ -110,17 +100,11 @@ for more detail on available tox commands.
 
 ### Virtual Environment
 
-You can also create a single virtual environment to make it easier to run local tests.
-
-For that, you'll need to install [`uv`](https://docs.astral.sh/uv/getting-started/installation/).
-
-After installing `uv`, you can run the following command:
+To install the workspace dependencies alongside the development tools in `.venv`, run:
 
 ```sh
 uv sync
 ```
-
-This will create a virtual environment in the `.venv` directory and install all the necessary dependencies.
 
 ### Troubleshooting
 
@@ -177,11 +161,8 @@ Add your fork as an origin:
 git remote add fork https://github.com/YOUR_GITHUB_USERNAME/opentelemetry-python-contrib.git
 ```
 
-make sure you have all supported versions of Python installed, install `tox` only for the first time:
-
-```sh
-pip install tox tox-uv
-```
+Install the supported Python versions and follow the [development setup](#development)
+to install tox and activate the environment.
 
 Run tests in the root of the repository (this will run all tox environments and may take some time):
 
@@ -318,7 +299,7 @@ For a deeper discussion, see: https://github.com/open-telemetry/opentelemetry-sp
 ## Running Tests Locally
 
 1. Go to your Contrib repo directory. `git clone git@github.com:open-telemetry/opentelemetry-python-contrib.git && cd opentelemetry-python-contrib`.
-2. Make sure you have `tox` installed. `pip install tox`.
+2. Follow the [development setup](#development) to install tox and activate the environment.
 3. Run `tox` without any arguments to run tests for all the packages. Read more about [tox](https://tox.readthedocs.io/en/latest/).
 
 Some tests can be slow due to pre-steps that do dependencies installs. To help with that, you can run tox a first time, and after that run the tests using previous installed dependencies in toxdir as following:
