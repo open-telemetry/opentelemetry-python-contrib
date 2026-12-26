@@ -179,6 +179,7 @@ API
 
 from __future__ import annotations
 
+import copy
 import functools
 import types
 from collections.abc import Callable, Collection
@@ -235,7 +236,7 @@ from opentelemetry.semconv.metrics import MetricInstruments
 from opentelemetry.semconv.metrics.http_metrics import (
     HTTP_CLIENT_REQUEST_DURATION,
 )
-from opentelemetry.trace import SpanKind, Tracer, get_tracer
+from opentelemetry.trace import SpanKind, Status, StatusCode, Tracer, get_tracer
 from opentelemetry.trace.span import Span
 from opentelemetry.util.http import (
     OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_CLIENT_REQUEST,
@@ -250,6 +251,7 @@ from opentelemetry.util.http import (
     normalise_response_header_name,
     normalize_user_agent,
     parse_excluded_urls,
+    redact_query_string,
     redact_url,
     sanitize_method,
 )
@@ -259,6 +261,64 @@ _excluded_urls_from_env = get_excluded_urls("REQUESTS")
 
 _RequestHookT = Callable[[Span, PreparedRequest], None] | None
 _ResponseHookT = Callable[[Span, PreparedRequest, Response], None] | None
+
+
+def _redact_exception_text(
+    text: str,
+    raw_url: str | None,
+    redacted_url: str,
+    raw_query: str,
+    redacted_query: str,
+) -> str:
+    if raw_url and raw_url != redacted_url:
+        text = text.replace(raw_url, redacted_url)
+    if raw_query and raw_query != redacted_query:
+        text = text.replace(raw_query, redacted_query)
+    return text
+
+
+def _redact_exception(
+    exc: BaseException,
+    raw_url: str | None,
+    redacted_url: str,
+) -> BaseException:
+    raw_query = urlparse(raw_url).query if raw_url else ""
+    redacted_query = redact_query_string(raw_query) if raw_query else ""
+    if (not raw_url or raw_url == redacted_url) and raw_query == redacted_query:
+        return exc
+
+    seen: dict[int, BaseException] = {}
+
+    def _clone(err: BaseException) -> BaseException:
+        if id(err) in seen:
+            return seen[id(err)]
+        new_args = tuple(
+            _redact_exception_text(
+                arg, raw_url, redacted_url, raw_query, redacted_query
+            )
+            if isinstance(arg, str)
+            else arg
+            for arg in err.args
+        )
+        new_cause = _clone(err.__cause__) if err.__cause__ is not None else None
+        new_context = (
+            _clone(err.__context__) if err.__context__ is not None else None
+        )
+        if (
+            new_args == err.args
+            and new_cause is err.__cause__
+            and new_context is err.__context__
+        ):
+            seen[id(err)] = err
+            return err
+        cloned = copy.copy(err)
+        cloned.args = new_args
+        cloned.__cause__ = new_cause
+        cloned.__context__ = new_context
+        seen[id(err)] = cloned
+        return cloned
+
+    return _clone(exc)
 
 
 def _set_http_status_code_attribute(
@@ -397,85 +457,105 @@ def _instrument(
             pass
 
         with (
-            tracer.start_as_current_span(span_name, kind=SpanKind.CLIENT, attributes=span_attributes) as span,
+            tracer.start_as_current_span(
+                span_name,
+                kind=SpanKind.CLIENT,
+                attributes=span_attributes,
+                record_exception=False,
+                set_status_on_exception=False,
+            ) as span,
             set_ip_on_next_http_connection(span),
         ):
-            exception = None
-            if callable(request_hook):
-                request_hook(span, request)
+            try:
+                exception = None
+                if callable(request_hook):
+                    request_hook(span, request)
 
-            inject(headers)
+                inject(headers)
 
-            with suppress_http_instrumentation():
-                start_time = default_timer()
-                try:
-                    result = wrapped_send(self, request, **kwargs)  # *** PROCEED
-                except Exception as exc:  # pylint: disable=W0703
-                    exception = exc
-                    result = getattr(exc, "response", None)
-                finally:
-                    elapsed_time = max(default_timer() - start_time, 0)
+                with suppress_http_instrumentation():
+                    start_time = default_timer()
+                    try:
+                        result = wrapped_send(self, request, **kwargs)  # *** PROCEED
+                    except Exception as exc:  # pylint: disable=W0703
+                        exception = exc
+                        result = getattr(exc, "response", None)
+                    finally:
+                        elapsed_time = max(default_timer() - start_time, 0)
 
-            if isinstance(result, Response):
-                span_attributes = {}
-                _set_http_status_code_attribute(
-                    span,
-                    result.status_code,
-                    metric_labels,
-                    sem_conv_opt_in_mode,
-                )
-
-                if result.raw is not None:
-                    version = getattr(result.raw, "version", None)
-                    if version:
-                        # Only HTTP/1 is supported by requests
-                        version_text = "1.1" if version == 11 else "1.0"
-                        _set_http_network_protocol_version(metric_labels, version_text, sem_conv_opt_in_mode)
-                        if _report_new(sem_conv_opt_in_mode):
-                            _set_http_network_protocol_version(
-                                span_attributes,
-                                version_text,
-                                sem_conv_opt_in_mode,
-                            )
-                span_attributes.update(
-                    get_custom_header_attributes(
-                        result.headers,
-                        captured_response_headers,
-                        sensitive_headers,
-                        normalise_response_header_name,
+                if isinstance(result, Response):
+                    span_attributes = {}
+                    _set_http_status_code_attribute(
+                        span,
+                        result.status_code,
+                        metric_labels,
+                        sem_conv_opt_in_mode,
                     )
-                )
-                span.set_attributes(span_attributes)
 
-                if callable(response_hook):
-                    response_hook(span, request, result)
+                    if result.raw is not None:
+                        version = getattr(result.raw, "version", None)
+                        if version:
+                            # Only HTTP/1 is supported by requests
+                            version_text = "1.1" if version == 11 else "1.0"
+                            _set_http_network_protocol_version(
+                                metric_labels, version_text, sem_conv_opt_in_mode
+                            )
+                            if _report_new(sem_conv_opt_in_mode):
+                                _set_http_network_protocol_version(
+                                    span_attributes,
+                                    version_text,
+                                    sem_conv_opt_in_mode,
+                                )
+                    span_attributes.update(
+                        get_custom_header_attributes(
+                            result.headers,
+                            captured_response_headers,
+                            sensitive_headers,
+                            normalise_response_header_name,
+                        )
+                    )
+                    span.set_attributes(span_attributes)
 
-            if exception is not None and _report_new(sem_conv_opt_in_mode):
-                span.set_attribute(ERROR_TYPE, type(exception).__qualname__)
-                metric_labels[ERROR_TYPE] = type(exception).__qualname__
+                    if callable(response_hook):
+                        response_hook(span, request, result)
 
-            if duration_histogram_old is not None:
-                duration_attrs_old = _filter_semconv_duration_attrs(
-                    metric_labels,
-                    _client_duration_attrs_old,
-                    _client_duration_attrs_new,
-                    _StabilityMode.DEFAULT,
-                )
-                duration_histogram_old.record(
-                    max(round(elapsed_time * 1000), 0),
-                    attributes=duration_attrs_old,
-                )
-            if duration_histogram_new is not None:
-                duration_attrs_new = _filter_semconv_duration_attrs(
-                    metric_labels,
-                    _client_duration_attrs_old,
-                    _client_duration_attrs_new,
-                    _StabilityMode.HTTP,
-                )
-                duration_histogram_new.record(elapsed_time, attributes=duration_attrs_new)
+                if exception is not None and _report_new(sem_conv_opt_in_mode):
+                    span.set_attribute(ERROR_TYPE, type(exception).__qualname__)
+                    metric_labels[ERROR_TYPE] = type(exception).__qualname__
 
-            if exception is not None:
-                raise exception.with_traceback(exception.__traceback__)
+                if duration_histogram_old is not None:
+                    duration_attrs_old = _filter_semconv_duration_attrs(
+                        metric_labels,
+                        _client_duration_attrs_old,
+                        _client_duration_attrs_new,
+                        _StabilityMode.DEFAULT,
+                    )
+                    duration_histogram_old.record(
+                        max(round(elapsed_time * 1000), 0),
+                        attributes=duration_attrs_old,
+                    )
+                if duration_histogram_new is not None:
+                    duration_attrs_new = _filter_semconv_duration_attrs(
+                        metric_labels,
+                        _client_duration_attrs_old,
+                        _client_duration_attrs_new,
+                        _StabilityMode.HTTP,
+                    )
+                    duration_histogram_new.record(elapsed_time, attributes=duration_attrs_new)
+
+                if exception is not None:
+                    raise exception.with_traceback(exception.__traceback__)
+            except Exception as exc:
+                if span.is_recording():
+                    redacted_exc = _redact_exception(exc, request.url, url)
+                    span.record_exception(redacted_exc)
+                    span.set_status(
+                        Status(
+                            StatusCode.ERROR,
+                            f"{type(redacted_exc).__name__}: {redacted_exc}",
+                        )
+                    )
+                raise
 
         return result
 

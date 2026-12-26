@@ -658,6 +658,37 @@ class RequestsIntegrationTestBase(abc.ABC):
         span = self.assert_span()
         self.assertEqual(span.status.status_code, StatusCode.ERROR)
 
+    def test_requests_exception_redacts_presigned_query_params(self):
+        presigned = (
+            f"{self.URL}?X-Amz-Algorithm=AWS4-HMAC-SHA256"
+            "&X-Amz-Credential=AKIASECRET%2F20260101%2Fus-east-1%2Fs3%2Faws4_request"
+            "&X-Amz-Signature=deadbeefsecret"
+            "&X-Amz-Security-Token=tokensecret"
+        )
+        err = requests.exceptions.ConnectionError(
+            f"Max retries exceeded with url: /status/200?X-Amz-Algorithm=AWS4-HMAC-SHA256"
+            f"&X-Amz-Credential=AKIASECRET%2F20260101%2Fus-east-1%2Fs3%2Faws4_request"
+            f"&X-Amz-Signature=deadbeefsecret&X-Amz-Security-Token=tokensecret"
+        )
+        with mock.patch("requests.adapters.HTTPAdapter.send", side_effect=err):
+            with self.assertRaises(requests.exceptions.ConnectionError) as ctx:
+                self.perform_request(presigned)
+        # Caller still sees original unredacted exception
+        self.assertIn("deadbeefsecret", str(ctx.exception))
+
+        span = self.assert_span()
+        self.assertEqual(span.status.status_code, StatusCode.ERROR)
+        self.assertNotIn("deadbeefsecret", span.status.description)
+        self.assertNotIn("AKIASECRET", span.status.description)
+        self.assertNotIn("tokensecret", span.status.description)
+        self.assertIn("REDACTED", span.status.description)
+        exc_event = next(e for e in span.events if e.name == "exception")
+        for val in exc_event.attributes.values():
+            if isinstance(val, str):
+                self.assertNotIn("deadbeefsecret", val)
+                self.assertNotIn("AKIASECRET", val)
+                self.assertNotIn("tokensecret", val)
+
     def test_adapter_with_custom_response(self):
         response = Response()
         response.status_code = 210
