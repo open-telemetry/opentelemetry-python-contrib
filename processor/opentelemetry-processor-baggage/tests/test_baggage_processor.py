@@ -179,6 +179,13 @@ class BaggageSpanProcessorIncludeExcludeTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     BaggageSpanProcessor(ALLOW_ALL_BAGGAGE_KEYS, **kwargs)
 
+    def test_string_include_exclude_raises(self):
+        for argument in ("included", "excluded"):
+            for value in ("user.*", ""):
+                with self.subTest(argument=argument, value=value):
+                    with self.assertRaisesRegex(TypeError, argument):
+                        BaggageSpanProcessor(**{argument: value})
+
     def test_entry_point(self):
         (entry_point,) = entry_points(group="opentelemetry_traces_processor", name="baggage")
         processor_class = entry_point.load()

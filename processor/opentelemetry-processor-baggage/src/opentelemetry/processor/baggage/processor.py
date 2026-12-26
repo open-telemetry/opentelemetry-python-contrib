@@ -38,6 +38,11 @@ def _baggage_key_predicates(
     included: Collection[str] | None,
     excluded: Collection[str] | None,
 ) -> list[BaggageKeyPredicateT]:
+    # A str is also a Collection[str], but would be split into one pattern per character
+    for name, patterns in (("included", included), ("excluded", excluded)):
+        if isinstance(patterns, str):
+            raise TypeError(f"{name} must be a collection of patterns, not a str")
+
     if baggage_key_predicate is not None:
         if included is not None or excluded is not None:
             raise ValueError("baggage_key_predicate cannot be combined with included or excluded")
