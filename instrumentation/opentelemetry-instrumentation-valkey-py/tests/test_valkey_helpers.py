@@ -17,6 +17,7 @@ from opentelemetry.instrumentation.valkey._commands import (
 from opentelemetry.instrumentation.valkey._connection import (
     _get_connection_attributes,
     _get_network_peer_attributes,
+    _get_server_attributes,
     _is_valid_host,
 )
 from opentelemetry.instrumentation.valkey._errors import (
@@ -128,6 +129,10 @@ class TestValkeyUtil(TestBase):
         cases = [
             ("no arguments", (), "", ""),
             ("command", ("GET", "key"), "GET", "GET ?"),
+            ("bytes and memoryview", (memoryview(b"GET"), b"key"), "GET", "GET ?"),
+            ("undecodable", (b"\xff\xfe", b"key"), "", "? ?"),
+            ("repeated spaces", ("CLIENT   ID",), "CLIENT ID", "CLIENT ID"),
+            ("case is kept", (b"get", b"key"), "get", "get ?"),
             ("command without operands", ("PING",), "PING", "PING"),
             ("case is preserved", ("config set", "key", "value"), "config set", "config set ? ?"),
             ("repeated whitespace", ("CLIENT \t ID",), "CLIENT ID", "CLIENT ID"),
@@ -177,13 +182,15 @@ class TestValkeyUtil(TestBase):
     def test_get_span_name(self):
         cases = [
             # The database index is deliberately absent from the span name.
-            ("named operation", "GET", "GET"),
+            ("named operation", ("GET", None), "GET"),
+            ("procedure", ("FCALL", "myfunc"), "FCALL myfunc"),
+            ("procedure shared by a batch", ("PIPELINE EVALSHA", "abc123"), "PIPELINE EVALSHA abc123"),
             # A command without arguments must still get a usable span name.
-            ("empty operation falls back to the system name", "", "valkey"),
+            ("empty operation falls back to the system name", ("", None), "valkey"),
         ]
-        for name, operation_name, expected in cases:
+        for name, args, expected in cases:
             with self.subTest(name):
-                self.assertEqual(_get_span_name(operation_name), expected)
+                self.assertEqual(_get_span_name(*args), expected)
 
     def test_get_common_attributes(self):
         instance = SimpleNamespace()
@@ -208,6 +215,30 @@ class TestValkeyUtil(TestBase):
             with self.subTest(name):
                 self.assertEqual(_get_common_attributes(instance, *args), expected)
 
+    def test_get_server_attributes(self):
+        cases = [
+            ("no endpoints", [], {}),
+            ("default port", [("one", 6379)], {SERVER_ADDRESS: "one"}),
+            ("other port", [("one", 7000)], {SERVER_ADDRESS: "one", SERVER_PORT: 7000}),
+            ("port as text", [("one", "7000")], {SERVER_ADDRESS: "one", SERVER_PORT: 7000}),
+            ("ipv6", [("::1", 7000)], {SERVER_ADDRESS: "::1", SERVER_PORT: 7000}),
+            ("sorted, default ports", [("two", 6379), ("one", 6379)], {SERVER_ADDRESS: "one,two"}),
+            ("sorted, one other port", [("two", 7000), ("one", 6379)], {SERVER_ADDRESS: "one:6379,two:7000"}),
+            ("ipv6 list", [("one", 7000), ("::1", 7000)], {SERVER_ADDRESS: "[::1]:7000,one:7000"}),
+            ("ipv6 list, default ports", [("one", 6379), ("::1", 6379)], {SERVER_ADDRESS: "::1,one"}),
+            ("duplicates", [("one", 7000), ("one", 7000)], {SERVER_ADDRESS: "one", SERVER_PORT: 7000}),
+            (
+                "at most five",
+                [(f"node{index}", 7000) for index in range(7)],
+                {SERVER_ADDRESS: "node0:7000,node1:7000,node2:7000,node3:7000,node4:7000"},
+            ),
+            ("one invalid host", [("one", 7000), ("user:password@two", 7000)], {}),
+            ("invalid port", [("one", "port")], {}),
+        ]
+        for name, endpoints, expected in cases:
+            with self.subTest(name):
+                self.assertEqual(_get_server_attributes(endpoints), expected)
+
     def test_get_connection_attributes(self):
         cases = [
             ("without a connection pool", SimpleNamespace(), {}),
@@ -219,7 +250,6 @@ class TestValkeyUtil(TestBase):
                 {
                     DB_NAMESPACE: "0",
                     SERVER_ADDRESS: "localhost",
-                    SERVER_PORT: 6379,
                     NETWORK_TRANSPORT: "tcp",
                 },
             ),
@@ -229,7 +259,6 @@ class TestValkeyUtil(TestBase):
                 {
                     DB_NAMESPACE: "0",
                     SERVER_ADDRESS: "/tmp/valkey.sock",
-                    NETWORK_PEER_ADDRESS: "/tmp/valkey.sock",
                     NETWORK_TRANSPORT: "unix",
                 },
             ),
@@ -266,8 +295,12 @@ class TestValkeyUtil(TestBase):
                 async_connection(("10.1.2.80", 6379)),
                 {NETWORK_PEER_ADDRESS: "10.1.2.80", NETWORK_PEER_PORT: 6379},
             ),
-            # The configured path already reports a Unix domain socket's peer.
-            ("unix socket", sync_connection("/tmp/valkey.sock"), {}),
+            (
+                "unix socket",
+                sync_connection("/tmp/valkey.sock"),
+                {NETWORK_PEER_ADDRESS: "/tmp/valkey.sock"},
+            ),
+            ("unnamed unix socket", sync_connection(""), {}),
             ("async not connected", async_connection(None), {}),
             ("not connected", SimpleNamespace(_sock=None, _writer=None), {}),
             ("socket closed", sync_connection(error=OSError("closed")), {}),
@@ -288,6 +321,7 @@ class TestValkeyUtil(TestBase):
             ("a plain command is not a stored procedure", ("GET", "key"), None),
             ("evalsha without a name", ("EVALSHA",), None),
             ("bytes", (b"FCALL", b"myfunc", 0), "myfunc"),
+            ("memoryview", (memoryview(b"FCALL"), memoryview(b"myfunc"), 0), "myfunc"),
             ("inline", ("fcall myfunc 0",), "myfunc"),
             ("not a valid function name", ("FCALL", "key=value", 0), None),
         ]
@@ -304,6 +338,12 @@ class TestValkeyUtil(TestBase):
                 "pipeline with a shared command",
                 SimpleNamespace(transaction=False),
                 shared,
+                "PIPELINE GET",
+            ),
+            (
+                "text and bytes are the same command",
+                SimpleNamespace(transaction=False),
+                [("GET", "one"), (b"GET", b"two")],
                 "PIPELINE GET",
             ),
             (

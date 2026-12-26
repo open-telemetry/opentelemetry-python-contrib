@@ -7,8 +7,6 @@ Most tests talk to a scripted server, so that replies pass through the parsers
 of valkey-py, which drop most error codes from the exception message.
 """
 
-import socket
-import threading
 from unittest import IsolatedAsyncioTestCase, mock
 
 import valkey
@@ -23,6 +21,8 @@ from opentelemetry.semconv.attributes.db_attributes import DB_RESPONSE_STATUS_CO
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.test.test_base import TestBase
 from opentelemetry.trace import StatusCode
+
+from .scripted_server import serve
 
 _OK = b"+OK\r\n"
 _MISS = b"$-1\r\n"
@@ -65,35 +65,6 @@ class _ErrorTestBase(TestBase):
         super().tearDown()
         ValkeyInstrumentor().uninstrument()
 
-    def _serve(self, *replies):
-        """Answer each request with the next reply, then drop the connection.
-
-        Returns the arguments a client needs to connect.
-        """
-        listener = socket.create_server(("127.0.0.1", 0))
-        listener.settimeout(10)
-
-        def serve():
-            with listener:
-                connection, _ = listener.accept()
-            with connection:
-                connection.settimeout(10)
-                for reply in replies:
-                    if not connection.recv(65536):
-                        return
-                    connection.sendall(reply)
-
-        thread = threading.Thread(target=serve, daemon=True)
-        thread.start()
-        self.addCleanup(thread.join, 10)
-        return {
-            "host": "127.0.0.1",
-            "port": listener.getsockname()[1],
-            # Otherwise sent to the server when connecting.
-            "lib_name": None,
-            "lib_version": None,
-        }
-
     def _assert_last_operation(self, error_type, status_code=None):
         """Assert how the last span and its metric point describe the outcome."""
         span = self.memory_exporter.get_finished_spans()[-1]
@@ -122,7 +93,7 @@ class _ErrorTestBase(TestBase):
 class TestValkeyErrors(_ErrorTestBase):
     def test_error_replies(self):
         for reply, error_type, status_code in _ERROR_REPLIES:
-            with self.subTest(reply), valkey.Valkey(**self._serve(reply)) as client:
+            with self.subTest(reply), valkey.Valkey(**serve(self, reply)) as client:
                 with self.assertRaises(valkey.ValkeyError):
                     client.get("key")
                 self._assert_last_operation(f"valkey.exceptions.{error_type}", status_code)
@@ -132,7 +103,7 @@ class TestValkeyErrors(_ErrorTestBase):
             for raise_on_error in (False, True):
                 with (
                     self.subTest(name, raise_on_error=raise_on_error),
-                    valkey.Valkey(**self._serve(b"".join(replies))) as client,
+                    valkey.Valkey(**serve(self, b"".join(replies))) as client,
                 ):
                     pipeline = client.pipeline(transaction=False)
                     pipeline.get("one").get("two")
@@ -149,7 +120,7 @@ class TestValkeyErrors(_ErrorTestBase):
 
     def test_returned_transaction_error(self):
         reply = b"+OK\r\n+QUEUED\r\n+QUEUED\r\n*2\r\n" + _MISS + _WRONGTYPE
-        with valkey.Valkey(**self._serve(reply)) as client:
+        with valkey.Valkey(**serve(self, reply)) as client:
             results = client.pipeline().get("one").get("two").execute(raise_on_error=False)
         self.assertIsNone(results[0])
         self.assertIsInstance(results[1], valkey.ResponseError)
@@ -159,12 +130,12 @@ class TestValkeyErrors(_ErrorTestBase):
         response_hook = mock.Mock()
         ValkeyInstrumentor().uninstrument()
         ValkeyInstrumentor().instrument(response_hook=response_hook)
-        with valkey.Valkey(**self._serve(_MISS + _WRONGTYPE)) as client:
+        with valkey.Valkey(**serve(self, _MISS + _WRONGTYPE)) as client:
             results = client.pipeline(transaction=False).get("one").get("two").execute(raise_on_error=False)
         self.assertIs(response_hook.call_args.args[2], results)
 
     def test_changed_watched_key(self):
-        with valkey.Valkey(**self._serve(_OK, _CONFLICT)) as client:
+        with valkey.Valkey(**serve(self, _OK, _CONFLICT)) as client:
             pipeline = client.pipeline()
             pipeline.watch("key")
             pipeline.multi()
@@ -179,7 +150,7 @@ class TestValkeyErrors(_ErrorTestBase):
         self._assert_last_operation(None)
 
     def test_retried_transaction(self):
-        with valkey.Valkey(**self._serve(_OK, _CONFLICT, _OK, _COMMITTED)) as client:
+        with valkey.Valkey(**serve(self, _OK, _CONFLICT, _OK, _COMMITTED)) as client:
             result = client.transaction(lambda pipeline: pipeline.multi() or pipeline.set("key", "value"), "key")
         self.assertEqual(result, [True])
         spans = self.memory_exporter.get_finished_spans()
@@ -190,7 +161,7 @@ class TestValkeyErrors(_ErrorTestBase):
 
     def test_lost_watched_connection(self):
         for immediate in (False, True):
-            with self.subTest(immediate=immediate), valkey.Valkey(**self._serve(_OK)) as client:
+            with self.subTest(immediate=immediate), valkey.Valkey(**serve(self, _OK)) as client:
                 pipeline = client.pipeline()
                 pipeline.watch("key")
                 with self.assertRaises(valkey.WatchError):
@@ -252,7 +223,7 @@ class TestValkeyErrors(_ErrorTestBase):
                 tracer_provider=self.tracer_provider,
                 meter_provider=self.meter_provider,
             )
-            with valkey.Valkey(**self._serve(_WRONGTYPE)) as client:
+            with valkey.Valkey(**serve(self, _WRONGTYPE)) as client:
                 with self.assertRaises(valkey.ResponseError):
                     client.get("key")
             ValkeyInstrumentor().uninstrument()
@@ -263,7 +234,7 @@ class TestValkeyAsyncErrors(_ErrorTestBase, IsolatedAsyncioTestCase):
     async def test_error_replies(self):
         for reply, error_type, status_code in _ERROR_REPLIES:
             with self.subTest(reply):
-                async with valkey.asyncio.Valkey(**self._serve(reply)) as client:
+                async with valkey.asyncio.Valkey(**serve(self, reply)) as client:
                     with self.assertRaises(valkey.ValkeyError):
                         await client.get("key")
                 self._assert_last_operation(f"valkey.exceptions.{error_type}", status_code)
@@ -272,7 +243,7 @@ class TestValkeyAsyncErrors(_ErrorTestBase, IsolatedAsyncioTestCase):
         for name, replies, error_type, status_code in _PIPELINE_REPLIES:
             for raise_on_error in (False, True):
                 with self.subTest(name, raise_on_error=raise_on_error):
-                    async with valkey.asyncio.Valkey(**self._serve(b"".join(replies))) as client:
+                    async with valkey.asyncio.Valkey(**serve(self, b"".join(replies))) as client:
                         pipeline = client.pipeline(transaction=False)
                         pipeline.get("one").get("two")
                         if raise_on_error and error_type:
@@ -288,14 +259,14 @@ class TestValkeyAsyncErrors(_ErrorTestBase, IsolatedAsyncioTestCase):
 
     async def test_returned_transaction_error(self):
         reply = b"+OK\r\n+QUEUED\r\n+QUEUED\r\n*2\r\n" + _MISS + _WRONGTYPE
-        async with valkey.asyncio.Valkey(**self._serve(reply)) as client:
+        async with valkey.asyncio.Valkey(**serve(self, reply)) as client:
             results = await client.pipeline().get("one").get("two").execute(raise_on_error=False)
         self.assertIsNone(results[0])
         self.assertIsInstance(results[1], valkey.ResponseError)
         self._assert_last_operation("valkey.exceptions.ResponseError", "WRONGTYPE")
 
     async def test_changed_watched_key(self):
-        async with valkey.asyncio.Valkey(**self._serve(_OK, _CONFLICT)) as client:
+        async with valkey.asyncio.Valkey(**serve(self, _OK, _CONFLICT)) as client:
             pipeline = client.pipeline()
             await pipeline.watch("key")
             pipeline.multi()
@@ -308,7 +279,7 @@ class TestValkeyAsyncErrors(_ErrorTestBase, IsolatedAsyncioTestCase):
         self._assert_last_operation(None)
 
     async def test_retried_transaction(self):
-        async with valkey.asyncio.Valkey(**self._serve(_OK, _CONFLICT, _OK, _COMMITTED)) as client:
+        async with valkey.asyncio.Valkey(**serve(self, _OK, _CONFLICT, _OK, _COMMITTED)) as client:
             result = await client.transaction(lambda pipeline: pipeline.multi() or pipeline.set("key", "value"), "key")
         self.assertEqual(result, [True])
         spans = self.memory_exporter.get_finished_spans()
@@ -320,7 +291,7 @@ class TestValkeyAsyncErrors(_ErrorTestBase, IsolatedAsyncioTestCase):
     async def test_lost_watched_connection(self):
         for immediate in (False, True):
             with self.subTest(immediate=immediate):
-                async with valkey.asyncio.Valkey(**self._serve(_OK)) as client:
+                async with valkey.asyncio.Valkey(**serve(self, _OK)) as client:
                     pipeline = client.pipeline()
                     await pipeline.watch("key")
                     with self.assertRaises(valkey.WatchError):

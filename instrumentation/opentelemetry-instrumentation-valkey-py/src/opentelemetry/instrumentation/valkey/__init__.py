@@ -103,6 +103,17 @@ Behaviors the conventions ask instrumentations to document explicitly:
   established. A connection's index can change later through ``SELECT``, but
   reading the current one would cost an extra round trip on every command, so
   the conventions sanction this fallback.
+* ``server.address`` and ``server.port`` identify the configured server, and the
+  default port 6379 is left out. ``network.peer.address`` and
+  ``network.peer.port`` identify the node an operation last contacted.
+* The ``server.address`` of a cluster lists its seed nodes in alphabetical order,
+  five at most. It is omitted for cluster clients created before instrumenting,
+  because valkey-py no longer knows their seed nodes. Create them afterwards to
+  have it reported.
+* The ``server.address`` of a client using Sentinel lists the Sentinels followed
+  by the service name, such as ``one:26379,two:26379/myservice``.
+* Span names hold the operation and the name of the function or script it calls,
+  such as ``FCALL myfunc``.
 * ``error.type`` is the module-qualified name of the exception class, such as
   ``valkey.exceptions.ConnectionError``. Built-in exceptions have no module.
 * ``db.response.status_code`` is the prefix of the server's error reply, such as
@@ -147,11 +158,13 @@ import valkey.asyncio
 
 from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
 from opentelemetry.instrumentation.utils import is_instrumentation_enabled, unwrap
+from opentelemetry.instrumentation.valkey._connection import _remember_seed_nodes
 from opentelemetry.instrumentation.valkey._errors import _remember_reply_code
-from opentelemetry.instrumentation.valkey._telemetry import (
+from opentelemetry.instrumentation.valkey._peer import (
     _record_network_peer,
-    _ValkeyTelemetry,
+    _track_connect,
 )
+from opentelemetry.instrumentation.valkey._telemetry import _ValkeyTelemetry
 from opentelemetry.instrumentation.valkey.package import _instruments
 from opentelemetry.instrumentation.valkey.version import __version__
 from opentelemetry.metrics import get_meter
@@ -212,8 +225,20 @@ _ASYNC_PIPELINE_TARGETS = (
 )
 # Every command, pipeline and cluster request is written through these, which
 # is where the node an operation was actually sent to becomes known.
-_CONNECTION_TARGETS = (("valkey.connection", "AbstractConnection", "send_packed_command"),)
-_ASYNC_CONNECTION_TARGETS = (("valkey.asyncio.connection", "AbstractConnection", "send_packed_command"),)
+_WRITE_TARGETS = (("valkey.connection", "AbstractConnection", "send_packed_command"),)
+_ASYNC_WRITE_TARGETS = (("valkey.asyncio.connection", "AbstractConnection", "send_packed_command"),)
+# Sentinel connections look up the node before calling the base method.
+_CONNECT_TARGETS = (
+    ("valkey.connection", "AbstractConnection", "connect"),
+    ("valkey.sentinel", "SentinelManagedConnection", "connect"),
+)
+_ASYNC_CONNECT_TARGETS = (
+    ("valkey.asyncio.connection", "AbstractConnection", "connect"),
+    ("valkey.asyncio.sentinel", "SentinelManagedConnection", "connect"),
+)
+# Where the configured seed nodes of a cluster are still known.
+_CLUSTER_TARGETS = (("valkey.cluster", "NodesManager", "__init__"),)
+_ASYNC_CLUSTER_TARGETS = (("valkey.asyncio.cluster", "ValkeyCluster", "__init__"),)
 
 
 def _traced_send_packed_command(
@@ -222,9 +247,10 @@ def _traced_send_packed_command(
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
 ) -> Any:
-    result = func(*args, **kwargs)
+    # Recorded first because a failed write closes the socket. If there is none
+    # yet, connecting records it.
     _record_network_peer(instance)
-    return result
+    return func(*args, **kwargs)
 
 
 async def _async_traced_send_packed_command(
@@ -233,9 +259,49 @@ async def _async_traced_send_packed_command(
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
 ) -> Any:
-    result = await func(*args, **kwargs)
     _record_network_peer(instance)
-    return result
+    return await func(*args, **kwargs)
+
+
+def _traced_connect(
+    func: _WrappedFunc,
+    instance: Any,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> Any:
+    with _track_connect(instance):
+        return func(*args, **kwargs)
+
+
+async def _async_traced_connect(
+    func: _AsyncWrappedFunc,
+    instance: Any,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> Any:
+    with _track_connect(instance):
+        return await func(*args, **kwargs)
+
+
+def _traced_nodes_manager_init(
+    func: _WrappedFunc,
+    instance: Any,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> None:
+    func(*args, **kwargs)
+    _remember_seed_nodes(instance, args[0] if args else kwargs["startup_nodes"])
+
+
+def _async_traced_cluster_init(
+    func: _WrappedFunc,
+    instance: Any,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> None:
+    func(*args, **kwargs)
+    # Discovery only starts with the first command.
+    _remember_seed_nodes(instance, instance.nodes_manager.startup_nodes.values())
 
 
 def _traced_parse_error(
@@ -277,15 +343,19 @@ def _uninstrument_parser() -> None:
 
 
 def _instrument_connections() -> None:
-    """Wrap the connection write methods and error parsing, unless they already are.
+    """Wrap the shared connection and cluster internals, unless they already are.
 
     The wrappers report nothing by themselves, so they are shared by
     ``instrument()`` and every ``instrument_client()`` call.
     """
     _instrument_parser()
     for targets, wrapper in (
-        (_CONNECTION_TARGETS, _traced_send_packed_command),
-        (_ASYNC_CONNECTION_TARGETS, _async_traced_send_packed_command),
+        (_WRITE_TARGETS, _traced_send_packed_command),
+        (_ASYNC_WRITE_TARGETS, _async_traced_send_packed_command),
+        (_CONNECT_TARGETS, _traced_connect),
+        (_ASYNC_CONNECT_TARGETS, _async_traced_connect),
+        (_CLUSTER_TARGETS, _traced_nodes_manager_init),
+        (_ASYNC_CLUSTER_TARGETS, _async_traced_cluster_init),
     ):
         for module, class_name, method in targets:
             cls = getattr(importlib.import_module(module), class_name)
@@ -467,8 +537,12 @@ class ValkeyInstrumentor(BaseInstrumentor):
             _PIPELINE_TARGETS,
             _ASYNC_COMMAND_TARGETS,
             _ASYNC_PIPELINE_TARGETS,
-            _CONNECTION_TARGETS,
-            _ASYNC_CONNECTION_TARGETS,
+            _WRITE_TARGETS,
+            _ASYNC_WRITE_TARGETS,
+            _CONNECT_TARGETS,
+            _ASYNC_CONNECT_TARGETS,
+            _CLUSTER_TARGETS,
+            _ASYNC_CLUSTER_TARGETS,
         ):
             for module, class_name, method in targets:
                 unwrap(f"{module}.{class_name}", method)

@@ -23,6 +23,7 @@ from opentelemetry.semconv.attributes.db_attributes import (
     DB_OPERATION_NAME,
     DB_QUERY_TEXT,
     DB_RESPONSE_STATUS_CODE,
+    DB_STORED_PROCEDURE_NAME,
 )
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.semconv.attributes.server_attributes import (
@@ -99,7 +100,8 @@ class _SensitiveDataTestBase(TestBase):
 
     def _assert_operation(self, operation_name, query_text):
         span = self.memory_exporter.get_finished_spans()[-1]
-        self.assertEqual(span.name, operation_name or "valkey")
+        target = span.attributes.get(DB_STORED_PROCEDURE_NAME)
+        self.assertEqual(span.name, " ".join(filter(None, (operation_name, target))) or "valkey")
         self.assertEqual(span.attributes.get(DB_OPERATION_NAME), operation_name)
         self.assertEqual(span.attributes[DB_QUERY_TEXT], query_text)
 

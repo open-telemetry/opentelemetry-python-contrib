@@ -47,6 +47,8 @@ def _split_command(args: tuple[Any, ...]) -> tuple[Any, ...]:
     command = args[0]
     if isinstance(command, str):
         command = command.encode(errors="replace")
+    elif isinstance(command, memoryview):
+        command = command.tobytes()
     if not isinstance(command, bytes):
         return args
     # Keep an empty command in place so its operands are not mistaken for it.
@@ -55,6 +57,8 @@ def _split_command(args: tuple[Any, ...]) -> tuple[Any, ...]:
 
 def _match_word(pattern: re.Pattern[str], word: Any) -> str | None:
     """Return a protocol word as text if it fully matches the pattern."""
+    if isinstance(word, memoryview):
+        word = word.tobytes()
     if isinstance(word, bytes):
         word = word.decode(errors="replace")
     if isinstance(word, str) and pattern.fullmatch(word):

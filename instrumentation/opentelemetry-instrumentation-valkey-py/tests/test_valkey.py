@@ -28,7 +28,6 @@ from opentelemetry.semconv.attributes.db_attributes import (
 )
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.semconv.attributes.network_attributes import (
-    NETWORK_PEER_ADDRESS,
     NETWORK_TRANSPORT,
 )
 from opentelemetry.semconv.attributes.server_attributes import (
@@ -40,6 +39,15 @@ from opentelemetry.test.test_base import TestBase
 from opentelemetry.trace import SpanKind, StatusCode
 
 _LOGGER_NAME = "opentelemetry.instrumentation.valkey"
+
+# Reported for every operation of the cluster clients under test.
+_CLUSTER_ATTRIBUTES = {
+    DB_SYSTEM_NAME: "valkey",
+    DB_NAMESPACE: "0",
+    SERVER_ADDRESS: "seed",
+    SERVER_PORT: 7000,
+    NETWORK_TRANSPORT: "tcp",
+}
 
 
 def _assert_duration_metric(test_case, expected_attributes):
@@ -156,7 +164,6 @@ class TestValkeyAttributes(_ValkeyTestBase):
                     DB_NAMESPACE: "0",
                     DB_QUERY_TEXT: "SET ? ?",
                     SERVER_ADDRESS: "localhost",
-                    SERVER_PORT: 6379,
                     NETWORK_TRANSPORT: "tcp",
                 },
             ),
@@ -184,7 +191,6 @@ class TestValkeyAttributes(_ValkeyTestBase):
                     DB_NAMESPACE: "3",
                     DB_QUERY_TEXT: "GET ?",
                     SERVER_ADDRESS: "/path/to/socket.sock",
-                    NETWORK_PEER_ADDRESS: "/path/to/socket.sock",
                     NETWORK_TRANSPORT: "unix",
                 },
             ),
@@ -198,7 +204,6 @@ class TestValkeyAttributes(_ValkeyTestBase):
                     DB_NAMESPACE: "0",
                     DB_QUERY_TEXT: "GET ?",
                     SERVER_ADDRESS: "localhost",
-                    SERVER_PORT: 6379,
                     NETWORK_TRANSPORT: "tcp",
                 },
             ),
@@ -267,11 +272,12 @@ class TestValkeyAttributes(_ValkeyTestBase):
                     call(client)
 
                 span = self.memory_exporter.get_finished_spans()[-1]
-                self.assertEqual(span.name, expected_operation)
                 self.assertEqual(span.attributes[DB_OPERATION_NAME], expected_operation)
                 if expected_stored_procedure is None:
+                    self.assertEqual(span.name, expected_operation)
                     self.assertNotIn(DB_STORED_PROCEDURE_NAME, span.attributes)
                 else:
+                    self.assertEqual(span.name, f"{expected_operation} {expected_stored_procedure}")
                     self.assertEqual(span.attributes[DB_STORED_PROCEDURE_NAME], expected_stored_procedure)
 
     def test_query_text_is_sanitized(self):
@@ -466,7 +472,6 @@ class TestValkeyBehaviour(_ValkeyTestBase):
                     DB_NAMESPACE: "0",
                     DB_OPERATION_NAME: "GET",
                     SERVER_ADDRESS: "localhost",
-                    SERVER_PORT: 6379,
                     NETWORK_TRANSPORT: "tcp",
                 }
             ],
@@ -633,7 +638,6 @@ class TestValkeyAsyncAttributes(_ValkeyTestBase, IsolatedAsyncioTestCase):
                     DB_NAMESPACE: "0",
                     DB_QUERY_TEXT: "SET ? ?",
                     SERVER_ADDRESS: "localhost",
-                    SERVER_PORT: 6379,
                     NETWORK_TRANSPORT: "tcp",
                 },
             ),
@@ -661,7 +665,6 @@ class TestValkeyAsyncAttributes(_ValkeyTestBase, IsolatedAsyncioTestCase):
                     DB_NAMESPACE: "3",
                     DB_QUERY_TEXT: "GET ?",
                     SERVER_ADDRESS: "/path/to/socket.sock",
-                    NETWORK_PEER_ADDRESS: "/path/to/socket.sock",
                     NETWORK_TRANSPORT: "unix",
                 },
             ),
@@ -675,7 +678,6 @@ class TestValkeyAsyncAttributes(_ValkeyTestBase, IsolatedAsyncioTestCase):
                     DB_NAMESPACE: "0",
                     DB_QUERY_TEXT: "GET ?",
                     SERVER_ADDRESS: "localhost",
-                    SERVER_PORT: 6379,
                     NETWORK_TRANSPORT: "tcp",
                 },
             ),
@@ -744,11 +746,12 @@ class TestValkeyAsyncAttributes(_ValkeyTestBase, IsolatedAsyncioTestCase):
                     await call(client)
 
                 span = self.memory_exporter.get_finished_spans()[-1]
-                self.assertEqual(span.name, expected_operation)
                 self.assertEqual(span.attributes[DB_OPERATION_NAME], expected_operation)
                 if expected_stored_procedure is None:
+                    self.assertEqual(span.name, expected_operation)
                     self.assertNotIn(DB_STORED_PROCEDURE_NAME, span.attributes)
                 else:
+                    self.assertEqual(span.name, f"{expected_operation} {expected_stored_procedure}")
                     self.assertEqual(span.attributes[DB_STORED_PROCEDURE_NAME], expected_stored_procedure)
 
     async def test_query_text_is_sanitized(self):
@@ -948,7 +951,6 @@ class TestValkeyAsyncBehaviour(_ValkeyTestBase, IsolatedAsyncioTestCase):
                     DB_NAMESPACE: "0",
                     DB_OPERATION_NAME: "GET",
                     SERVER_ADDRESS: "localhost",
-                    SERVER_PORT: 6379,
                     NETWORK_TRANSPORT: "tcp",
                 }
             ],
@@ -1204,7 +1206,7 @@ class TestValkeyCluster(_ValkeyTestBase):
             "_determine_nodes",
             return_value=[mock.Mock(name="node")],
         )
-        self.client = valkey.cluster.ValkeyCluster(host="localhost", port=7000)
+        self.client = valkey.cluster.ValkeyCluster(host="seed", port=7000)
 
     def test_command(self):
         _patch(self, valkey.cluster.ValkeyCluster, "_execute_command", return_value=b"value")
@@ -1214,9 +1216,9 @@ class TestValkeyCluster(_ValkeyTestBase):
         self.assertEqual(span.name, "GET")
         self.assertEqual(
             dict(span.attributes),
-            {DB_SYSTEM_NAME: "valkey", DB_OPERATION_NAME: "GET", DB_QUERY_TEXT: "GET ?"},
+            {**_CLUSTER_ATTRIBUTES, DB_OPERATION_NAME: "GET", DB_QUERY_TEXT: "GET ?"},
         )
-        _assert_duration_metric(self, [{DB_SYSTEM_NAME: "valkey", DB_OPERATION_NAME: "GET"}])
+        _assert_duration_metric(self, [{**_CLUSTER_ATTRIBUTES, DB_OPERATION_NAME: "GET"}])
 
     def test_pipeline(self):
         _patch(
@@ -1235,7 +1237,7 @@ class TestValkeyCluster(_ValkeyTestBase):
         self.assertEqual(
             dict(span.attributes),
             {
-                DB_SYSTEM_NAME: "valkey",
+                **_CLUSTER_ATTRIBUTES,
                 DB_OPERATION_NAME: "PIPELINE",
                 DB_QUERY_TEXT: "SET ? ?\nGET ?",
                 DB_OPERATION_BATCH_SIZE: 2,
@@ -1243,7 +1245,7 @@ class TestValkeyCluster(_ValkeyTestBase):
         )
         _assert_duration_metric(
             self,
-            [{DB_SYSTEM_NAME: "valkey", DB_OPERATION_NAME: "PIPELINE", DB_OPERATION_BATCH_SIZE: 2}],
+            [{**_CLUSTER_ATTRIBUTES, DB_OPERATION_NAME: "PIPELINE", DB_OPERATION_BATCH_SIZE: 2}],
         )
 
     def test_response_error(self):
@@ -1264,7 +1266,7 @@ class TestValkeyAsyncCluster(_ValkeyTestBase, IsolatedAsyncioTestCase):
 
     def setUp(self):
         super().setUp()
-        self.client = valkey.asyncio.cluster.ValkeyCluster(host="localhost", port=7000)
+        self.client = valkey.asyncio.cluster.ValkeyCluster(host="seed", port=7000)
         _patch(
             self,
             valkey.asyncio.cluster.ValkeyCluster,
@@ -1294,9 +1296,9 @@ class TestValkeyAsyncCluster(_ValkeyTestBase, IsolatedAsyncioTestCase):
         self.assertEqual(span.name, "GET")
         self.assertEqual(
             dict(span.attributes),
-            {DB_SYSTEM_NAME: "valkey", DB_OPERATION_NAME: "GET", DB_QUERY_TEXT: "GET ?"},
+            {**_CLUSTER_ATTRIBUTES, DB_OPERATION_NAME: "GET", DB_QUERY_TEXT: "GET ?"},
         )
-        _assert_duration_metric(self, [{DB_SYSTEM_NAME: "valkey", DB_OPERATION_NAME: "GET"}])
+        _assert_duration_metric(self, [{**_CLUSTER_ATTRIBUTES, DB_OPERATION_NAME: "GET"}])
 
     async def test_pipeline(self):
         _patch(
@@ -1316,7 +1318,7 @@ class TestValkeyAsyncCluster(_ValkeyTestBase, IsolatedAsyncioTestCase):
         self.assertEqual(
             dict(span.attributes),
             {
-                DB_SYSTEM_NAME: "valkey",
+                **_CLUSTER_ATTRIBUTES,
                 DB_OPERATION_NAME: "PIPELINE",
                 DB_QUERY_TEXT: "SET ? ?\nGET ?",
                 DB_OPERATION_BATCH_SIZE: 2,
@@ -1324,7 +1326,7 @@ class TestValkeyAsyncCluster(_ValkeyTestBase, IsolatedAsyncioTestCase):
         )
         _assert_duration_metric(
             self,
-            [{DB_SYSTEM_NAME: "valkey", DB_OPERATION_NAME: "PIPELINE", DB_OPERATION_BATCH_SIZE: 2}],
+            [{**_CLUSTER_ATTRIBUTES, DB_OPERATION_NAME: "PIPELINE", DB_OPERATION_BATCH_SIZE: 2}],
         )
 
     async def test_response_error(self):

@@ -11,7 +11,6 @@ import logging
 import sys
 import time
 from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -22,12 +21,12 @@ from opentelemetry.instrumentation.valkey._commands import (
 )
 from opentelemetry.instrumentation.valkey._connection import (
     _get_connection_attributes,
-    _get_network_peer_attributes,
 )
 from opentelemetry.instrumentation.valkey._errors import (
     _get_error_attributes,
     _get_failure,
 )
+from opentelemetry.instrumentation.valkey._peer import _capture_peer, _PeerCapture
 from opentelemetry.instrumentation.valkey._pipelines import (
     _get_batch_operation_name,
     _get_batch_query_text,
@@ -96,14 +95,13 @@ def _get_common_attributes(
     return attributes
 
 
-def _get_span_name(operation_name: str) -> str:
-    """Build the span name from ``db.operation.name``.
+def _get_span_name(operation_name: str, stored_procedure_name: str | None) -> str:
+    """Build the span name from the operation and the procedure it calls.
 
     The Redis conventions exclude ``db.namespace`` from the span name because a
-    numeric database index reads confusingly, which leaves the operation name as
-    the whole name.
+    numeric database index reads confusingly.
     """
-    return operation_name or DB_SYSTEM_NAME_VALKEY
+    return " ".join(filter(None, (operation_name, stored_procedure_name))) or DB_SYSTEM_NAME_VALKEY
 
 
 def _create_duration_histogram(meter: Meter) -> Histogram:
@@ -119,7 +117,9 @@ def _create_duration_histogram(meter: Meter) -> Histogram:
 def _execute_hook(hook: Callable[..., None], *args: Any) -> None:
     """Call a user supplied hook, logging and swallowing any exception."""
     try:
-        hook(*args)
+        # A hook may use another client, whose node is not the operation's.
+        with _capture_peer(None):
+            hook(*args)
     # pylint: disable-next=broad-except
     except Exception:
         _logger.warning("Exception raised by hook %r", hook, exc_info=True)
@@ -135,12 +135,7 @@ class _CallContext:
     returned_error: Exception | None = None
     # What the caller was already handling, which is unrelated to this call.
     handled_exception: BaseException | None = None
-    deferred_attributes: dict[str, AttributeValue] = field(default_factory=dict)  # pyright: ignore[reportUnknownVariableType]
-
-
-# The traced operation currently in progress, so that the connection wrappers
-# can report the node they wrote to.
-_ACTIVE_CALL: ContextVar[_CallContext | None] = ContextVar("opentelemetry_valkey_active_call", default=None)
+    peer_attributes: dict[str, AttributeValue] = field(default_factory=dict)  # pyright: ignore[reportUnknownVariableType]
 
 
 def _report_failure(span: Span, exception: BaseException) -> dict[str, AttributeValue]:
@@ -240,7 +235,7 @@ class _ValkeyTelemetry:
             span_attributes[DB_QUERY_TEXT] = query_text
             if self._metric_query_text:
                 attributes[DB_QUERY_TEXT] = query_text
-        span_name = _get_span_name(operation_name)
+        span_name = _get_span_name(operation_name, stored_procedure_name)
 
         start_time = time.perf_counter()
         # Failures are reported by hand so that exception messages stay out of the
@@ -254,11 +249,11 @@ class _ValkeyTelemetry:
             set_status_on_exception=False,
         ) as span:
             ctx = _CallContext(span=span, handled_exception=sys.exc_info()[1])
-            token = _ACTIVE_CALL.set(ctx)
             if self._request_hook is not None:
                 _execute_hook(self._request_hook, span, instance, args, kwargs)
             try:
-                yield ctx
+                with _capture_peer(_PeerCapture(ctx.peer_attributes)):
+                    yield ctx
             except BaseException as exc:  # pylint: disable=broad-except
                 failure = _get_failure(exc, ctx.handled_exception)
                 if failure is not None:
@@ -270,23 +265,10 @@ class _ValkeyTelemetry:
                 if self._response_hook is not None:
                     _execute_hook(self._response_hook, span, instance, ctx.result)
             finally:
-                _ACTIVE_CALL.reset(token)
-                attributes.update(ctx.deferred_attributes)
-                if ctx.deferred_attributes and span.is_recording():
-                    span.set_attributes(ctx.deferred_attributes)
+                attributes.update(ctx.peer_attributes)
+                if ctx.peer_attributes and span.is_recording():
+                    span.set_attributes(ctx.peer_attributes)
                 self._duration_histogram.record(
                     time.perf_counter() - start_time,
                     attributes=attributes,
                 )
-
-
-def _record_network_peer(connection: Any) -> None:
-    """Report the node a connection wrote to on the active traced operation."""
-    ctx = _ACTIVE_CALL.get()
-    if ctx is None:
-        return
-    try:
-        ctx.deferred_attributes = _get_network_peer_attributes(connection)
-    # pylint: disable-next=broad-except
-    except Exception as exc:
-        _logger.debug("Failed to read the Valkey peer address: %s", exc, exc_info=True)
