@@ -28,6 +28,9 @@ jobs:
   test_1:
     name: tests
     uses: ./.github/workflows/test_1.yml # zizmor: ignore[self-repository] run the candidate's generated workflow
+  test_2:
+    name: tests
+    uses: ./.github/workflows/test_2.yml # zizmor: ignore[self-repository] run the candidate's generated workflow
 
   check:
     if: always()
@@ -36,6 +39,7 @@ jobs:
       - lint
       - test_0
       - test_1
+      - test_2
     runs-on: ubuntu-latest
     steps:
       - name: Decide whether the needed jobs succeeded or failed
