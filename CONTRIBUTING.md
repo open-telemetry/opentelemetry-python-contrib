@@ -98,6 +98,8 @@ You can run `tox` with the following arguments:
   Python version
 * `tox -e spellcheck` to run a spellcheck on all the code
 * `tox -e lint-some-package` to run lint checks on `some-package`
+* `tox -e generate` to regenerate the instrumentation bootstrap, README and metapackage
+* `tox -e generate-opamp-proto` to regenerate the OpAMP protobuf files using Python 3.12
 * `tox -e generate-workflows` to run creation of new CI workflows if tox environments have been updated
 * `tox -e ruff` to run ruff linter and formatter checks against the entire codebase
 * `tox -e precommit` to run all `pre-commit` actions

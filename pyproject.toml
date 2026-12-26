@@ -81,6 +81,7 @@ required-version = ">=0.12.1"
 
 # https://docs.astral.sh/uv/reference/settings/#sources
 [tool.uv.sources]
+generate-workflows-lib = { path = ".github/workflows/generate_workflows_lib", editable = true }
 opentelemetry-api = { git = "https://github.com/open-telemetry/opentelemetry-python", branch = "main", subdirectory = "opentelemetry-api" }
 opentelemetry-sdk = { git = "https://github.com/open-telemetry/opentelemetry-python", branch = "main", subdirectory = "opentelemetry-sdk" }
 opentelemetry-semantic-conventions = { git = "https://github.com/open-telemetry/opentelemetry-python", branch = "main", subdirectory = "opentelemetry-semantic-conventions" }
@@ -295,6 +296,16 @@ dev = [
 build = [
     "hatchling",
     "packaging",
+]
+generate = [
+    "astor==0.8.1",
+    "hatch",
+    "ruff==0.16.1",
+    "tomli",
+    "tomli-w",
+]
+generate-workflows = [
+    "generate-workflows-lib",
 ]
 license-header-check = []
 precommit = [
