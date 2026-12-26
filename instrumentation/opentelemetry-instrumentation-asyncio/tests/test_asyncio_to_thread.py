@@ -183,3 +183,36 @@ class TestAsyncioToThread(TestBase):
             point = metric.data.data_points[0]
             self.assertEqual(point.attributes["type"], "to_thread")
             self.assertEqual(point.attributes["name"], "multiply")
+
+    def test_to_thread_nested_partial_func(self) -> None:
+        def multiply(x: int, y: int) -> int:
+            return x * y
+
+        double = functools.partial(multiply, 2)
+        # Setting an attribute keeps the outer partial from flattening the inner one.
+        double.__doc__ = "Double a number."
+        nested = functools.partial(double, 3)
+
+        self.assertEqual(asyncio.run(asyncio.to_thread(nested)), 6)
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual([span.name for span in spans], ["asyncio to_thread-multiply"])
+
+    def test_to_thread_partial_callable_instance(self) -> None:
+        class Work:
+            def __call__(self, value: int, *, increment: int) -> int:
+                return value + increment
+
+        work = functools.partial(Work(), 40)
+
+        result = asyncio.run(asyncio.to_thread(work, increment=2))
+
+        self.assertEqual(result, 42)
+        self.assertEqual(len(self.memory_exporter.get_finished_spans()), 0)
+
+        created, duration = self.get_created_and_duration_metrics()
+        for metric in (created, duration):
+            self.assertEqual(len(metric.data.data_points), 1)
+            point = metric.data.data_points[0]
+            self.assertEqual(point.attributes["type"], "to_thread")
+            self.assertEqual(point.attributes["state"], "finished")
+            self.assertIsNone(point.attributes.get("name"))

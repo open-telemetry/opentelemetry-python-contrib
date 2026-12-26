@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-aiohttp-server`: omit `http.route` when no handler is found

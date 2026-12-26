@@ -14,7 +14,7 @@ from asyncclick.testing import CliRunner
 
 from opentelemetry.instrumentation.asyncclick import AsyncClickInstrumentor
 from opentelemetry.test.test_base import TestBase
-from opentelemetry.trace import SpanKind
+from opentelemetry.trace import NoOpTracerProvider, SpanKind
 from opentelemetry.trace.status import StatusCode
 
 
@@ -38,6 +38,14 @@ def run_asyncclick_command_test(
         return await runner.invoke(command, args, **kwargs)
 
     return asyncio.run(_run())
+
+
+def _sys_exit_command(code: object) -> asyncclick.Command:
+    @asyncclick.command()
+    async def command() -> None:
+        raise SystemExit(code)
+
+    return command
 
 
 class ClickTestCase(TestBase, IsolatedAsyncioTestCase):
@@ -316,6 +324,22 @@ class ClickTestCase(TestBase, IsolatedAsyncioTestCase):
         self.assertEqual(span.attributes["error.type"], "SystemExit")
 
     @mock.patch("sys.argv", ["command.py"])
+    def test_sys_exit_bool_records_int_exit_code(self) -> None:
+        for code, expected, status in (
+            (True, 1, StatusCode.ERROR),
+            (False, 0, StatusCode.UNSET),
+        ):
+            with self.subTest(code=code):
+                self.memory_exporter.clear()
+                run_asyncclick_command_test(_sys_exit_command(code))
+
+                (span,) = self.memory_exporter.get_finished_spans()
+                self.assertEqual(span.status.status_code, status)
+                exit_code = span.attributes["process.exit.code"]
+                self.assertIs(type(exit_code), int)
+                self.assertEqual(exit_code, expected)
+
+    @mock.patch("sys.argv", ["command.py"])
     def test_context_object_passing(self):
         """Test that instrumentation preserves context object passing."""
 
@@ -380,3 +404,31 @@ class ClickTestCase(TestBase, IsolatedAsyncioTestCase):
         span_names = [span.name for span in spans]
         self.assertIn("command1", span_names)
         self.assertIn("command2", span_names)
+
+    @mock.patch("sys.argv", ["command.py"])
+    def test_noop_tracer_provider(self):
+        """Test instrumentation with NoOpTracerProvider does not emit spans."""
+        AsyncClickInstrumentor().uninstrument()
+        AsyncClickInstrumentor().instrument(tracer_provider=NoOpTracerProvider())
+
+        @asyncclick.command()
+        async def command() -> None:
+            pass
+
+        result = run_asyncclick_command_test(command)
+        self.assertEqual(result.exit_code, 0)
+        self.assertFalse(self.memory_exporter.get_finished_spans())
+
+    @mock.patch("sys.argv", ["command-raises.py"])
+    def test_noop_tracer_provider_with_error(self):
+        """Test instrumentation with NoOpTracerProvider handles errors without emitting spans."""
+        AsyncClickInstrumentor().uninstrument()
+        AsyncClickInstrumentor().instrument(tracer_provider=NoOpTracerProvider())
+
+        @asyncclick.command()
+        async def command_raises() -> None:
+            raise ValueError()
+
+        result = run_asyncclick_command_test(command_raises)
+        self.assertEqual(result.exit_code, 1)
+        self.assertFalse(self.memory_exporter.get_finished_spans())
