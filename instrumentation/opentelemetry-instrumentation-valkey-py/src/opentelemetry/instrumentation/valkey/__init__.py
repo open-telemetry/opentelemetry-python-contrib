@@ -97,16 +97,33 @@ specific conventions are themselves still in development. There is no
 registered ``db.system.name`` value for Valkey. Thus, the attributes reported
 here may therefore still change.
 
-Two behaviors the conventions ask instrumentations to document explicitly:
+Behaviors the conventions ask instrumentations to document explicitly:
 
 * ``db.namespace`` reports the database index supplied when the connection was
   established. A connection's index can change later through ``SELECT``, but
   reading the current one would cost an extra round trip on every command, so
   the conventions sanction this fallback.
 * ``error.type`` is the canonical name of the exception class raised by the
-  client. When the server replied with an error, ``db.response.status_code``
-  additionally carries the Valkey error prefix, such as ``WRONGTYPE`` or
-  ``CLUSTERDOWN``.
+  client. When the server replied with a known Valkey error prefix, such as
+  ``WRONGTYPE``, ``db.response.status_code`` additionally carries it. Error codes
+  made up by a script are not reported.
+
+Sensitive Data
+--------------
+
+Command arguments are masked. The one exception is ``db.stored_procedure.name``,
+which holds the function name or script digest passed to ``FCALL`` or ``EVALSHA``:
+
+* ``db.operation.name`` and ``db.query.text`` only hold the command and a known
+  subcommand, such as ``CONFIG SET ? ?``. A first word that does not look like a
+  command is masked as well, but one that does is reported even if the server
+  has no such command.
+* Failed operations have no exception event and no status description, because
+  error messages can repeat command arguments. The exception itself still reaches
+  the caller unchanged.
+* ``server.address`` and ``server.port`` are omitted when the configured host is
+  not a valid host name or IP address, because a URL passed as the host by mistake
+  can carry credentials.
 
 API
 ---
@@ -116,50 +133,32 @@ from __future__ import annotations
 
 import importlib
 import logging
-import time
-from contextlib import contextmanager
-from contextvars import ContextVar
-from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import valkey
 import valkey.asyncio
-from valkey.exceptions import WatchError
 
 from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
 from opentelemetry.instrumentation.utils import is_instrumentation_enabled, unwrap
-from opentelemetry.instrumentation.valkey.package import _instruments
-from opentelemetry.instrumentation.valkey.utils import (
-    _create_duration_histogram,
-    _format_command_args,
-    _get_batch_operation_name,
-    _get_batch_query_text,
-    _get_batch_stored_procedure_name,
-    _get_command_stack,
-    _get_common_attributes,
-    _get_error_attributes,
-    _get_error_status_code,
-    _get_network_peer_attributes,
-    _get_operation_name,
-    _get_span_name,
-    _get_stored_procedure_name,
+from opentelemetry.instrumentation.valkey._telemetry import (
+    _record_network_peer,
+    _ValkeyTelemetry,
 )
+from opentelemetry.instrumentation.valkey.package import _instruments
 from opentelemetry.instrumentation.valkey.version import __version__
 from opentelemetry.metrics import get_meter
-from opentelemetry.semconv.attributes.db_attributes import DB_QUERY_TEXT
 from opentelemetry.semconv.schemas import Schemas
-from opentelemetry.trace import SpanKind, Status, StatusCode, get_tracer
+from opentelemetry.trace import get_tracer
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Collection, Iterator
+    from collections.abc import Awaitable, Callable, Collection
 
     from opentelemetry.instrumentation.valkey.types import (
         RequestHook,
         ResponseHook,
     )
-    from opentelemetry.metrics import Histogram, MeterProvider
-    from opentelemetry.trace import Span, Tracer, TracerProvider
-    from opentelemetry.util.types import AttributeValue
+    from opentelemetry.metrics import MeterProvider
+    from opentelemetry.trace import TracerProvider
 
     # wrapt hands a wrapper the wrapped callable, the bound instance and the
     # call's positional and keyword arguments.
@@ -207,168 +206,6 @@ _ASYNC_PIPELINE_TARGETS = (
 # is where the node an operation was actually sent to becomes known.
 _CONNECTION_TARGETS = (("valkey.connection", "AbstractConnection", "send_packed_command"),)
 _ASYNC_CONNECTION_TARGETS = (("valkey.asyncio.connection", "AbstractConnection", "send_packed_command"),)
-
-
-def _execute_hook(hook: Callable[..., None], *args: Any) -> None:
-    """Call a user supplied hook, logging and swallowing any exception."""
-    try:
-        hook(*args)
-    # pylint: disable-next=broad-except
-    except Exception:
-        _logger.warning("Exception raised by hook %r", hook, exc_info=True)
-
-
-@dataclass
-class _CallContext:
-    """Carries the wrapped call's result back into the tracing helper."""
-
-    span: Span
-    result: Any = None
-    deferred_attributes: dict[str, AttributeValue] = field(default_factory=dict)  # pyright: ignore[reportUnknownVariableType]
-
-
-# The traced operation currently in progress, so that the connection wrappers
-# can report the node they wrote to.
-_ACTIVE_CALL: ContextVar[_CallContext | None] = ContextVar("opentelemetry_valkey_active_call", default=None)
-
-
-class _ValkeyTelemetry:
-    """Span and metric handling shared by the sync and async wrappers."""
-
-    def __init__(
-        self,
-        tracer: Tracer,
-        duration_histogram: Histogram,
-        request_hook: RequestHook | None = None,
-        response_hook: ResponseHook | None = None,
-        metric_query_text: bool = False,
-    ) -> None:
-        self._tracer = tracer
-        self._duration_histogram = duration_histogram
-        self._request_hook = request_hook
-        self._response_hook = response_hook
-        self._metric_query_text = metric_query_text
-
-    @contextmanager
-    def trace_command(
-        self,
-        instance: Any,
-        args: tuple[Any, ...],
-        kwargs: dict[str, Any],
-    ) -> Iterator[_CallContext]:
-        """Trace a single Valkey command."""
-        with self._trace(
-            instance,
-            _get_operation_name(args),
-            args,
-            kwargs,
-            query_text=_format_command_args(args),
-            stored_procedure_name=_get_stored_procedure_name(args),
-        ) as ctx:
-            yield ctx
-
-    @contextmanager
-    def trace_pipeline(
-        self,
-        instance: Any,
-        args: tuple[Any, ...],
-        kwargs: dict[str, Any],
-    ) -> Iterator[_CallContext]:
-        """Trace the execution of a Valkey pipeline.
-
-        A pipeline holding exactly one command is traced identically to that
-        command executed directly, rather than as a one-item batch.
-        """
-        command_stack = _get_command_stack(instance)
-        operation_name = (
-            _get_operation_name(command_stack[0])
-            if len(command_stack) == 1
-            else _get_batch_operation_name(instance, command_stack)
-        )
-        # A request holding a single operation is not a batch, while an empty
-        # one still is and reports a size of zero.
-        batch_size = len(command_stack) if len(command_stack) != 1 else None
-        with self._trace(
-            instance,
-            operation_name,
-            args,
-            kwargs,
-            query_text=_get_batch_query_text(command_stack),
-            stored_procedure_name=_get_batch_stored_procedure_name(command_stack),
-            operation_batch_size=batch_size,
-        ) as ctx:
-            yield ctx
-
-    @contextmanager
-    def _trace(
-        self,
-        instance: Any,
-        operation_name: str,
-        args: tuple[Any, ...],
-        kwargs: dict[str, Any],
-        *,
-        query_text: str | None = None,
-        stored_procedure_name: str | None = None,
-        operation_batch_size: int | None = None,
-    ) -> Iterator[_CallContext]:
-        attributes = _get_common_attributes(instance, operation_name, stored_procedure_name, operation_batch_size)
-        span_attributes = dict(attributes)
-        if query_text is not None:
-            span_attributes[DB_QUERY_TEXT] = query_text
-            if self._metric_query_text:
-                attributes[DB_QUERY_TEXT] = query_text
-        span_name = _get_span_name(operation_name)
-
-        start_time = time.perf_counter()
-        # Exceptions are recorded by hand so that a WatchError, which is control
-        # flow rather than a failure, leaves the span status untouched.
-        with self._tracer.start_as_current_span(
-            span_name,
-            kind=SpanKind.CLIENT,
-            attributes=span_attributes,
-            record_exception=False,
-            set_status_on_exception=False,
-        ) as span:
-            ctx = _CallContext(span=span)
-            token = _ACTIVE_CALL.set(ctx)
-            if self._request_hook is not None:
-                _execute_hook(self._request_hook, span, instance, args, kwargs)
-            try:
-                yield ctx
-            except WatchError:
-                raise
-            except BaseException as exc:  # pylint: disable=broad-except
-                error_attributes = _get_error_attributes(type(exc).__qualname__, _get_error_status_code(exc))
-                attributes.update(error_attributes)
-                if span.is_recording():
-                    span.set_attributes(error_attributes)
-                    span.record_exception(exc)
-                    span.set_status(Status(StatusCode.ERROR, str(exc)))
-                raise
-            else:
-                if self._response_hook is not None:
-                    _execute_hook(self._response_hook, span, instance, ctx.result)
-            finally:
-                _ACTIVE_CALL.reset(token)
-                attributes.update(ctx.deferred_attributes)
-                if ctx.deferred_attributes and span.is_recording():
-                    span.set_attributes(ctx.deferred_attributes)
-                self._duration_histogram.record(
-                    time.perf_counter() - start_time,
-                    attributes=attributes,
-                )
-
-
-def _record_network_peer(connection: Any) -> None:
-    """Report the node a connection wrote to on the active traced operation."""
-    ctx = _ACTIVE_CALL.get()
-    if ctx is None:
-        return
-    try:
-        ctx.deferred_attributes = _get_network_peer_attributes(connection)
-    # pylint: disable-next=broad-except
-    except Exception as exc:
-        _logger.debug("Failed to read the Valkey peer address: %s", exc, exc_info=True)
 
 
 def _traced_send_packed_command(
@@ -653,10 +490,9 @@ def _build_telemetry(**kwargs: Any) -> _ValkeyTelemetry:
         meter_provider=kwargs.get("meter_provider"),
         schema_url=Schemas.V1_25_0.value,
     )
-    duration_histogram = _create_duration_histogram(meter)
     return _ValkeyTelemetry(
         tracer,
-        duration_histogram,
+        meter,
         request_hook=kwargs.get("request_hook"),
         response_hook=kwargs.get("response_hook"),
         metric_query_text=bool(kwargs.get("metric_query_text", False)),

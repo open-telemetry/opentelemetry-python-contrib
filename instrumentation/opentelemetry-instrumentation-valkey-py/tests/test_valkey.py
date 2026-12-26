@@ -437,8 +437,8 @@ class TestValkeyBehaviour(_ValkeyTestBase):
         self.assertIs(span.status.status_code, StatusCode.ERROR)
         self.assertEqual(span.attributes[ERROR_TYPE], "ResponseError")
         self.assertEqual(span.attributes[DB_RESPONSE_STATUS_CODE], "WRONGTYPE")
-        self.assertEqual(len(span.events), 1)
-        self.assertEqual(span.events[0].name, "exception")
+        self.assertIsNone(span.status.description)
+        self.assertEqual(len(span.events), 0)
 
     def test_connection_error(self):
         server = FakeServer()

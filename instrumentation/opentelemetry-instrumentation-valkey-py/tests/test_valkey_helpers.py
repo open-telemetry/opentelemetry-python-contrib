@@ -9,19 +9,30 @@ from unittest import mock
 import fakeredis
 import valkey
 
-from opentelemetry.instrumentation.valkey.utils import (
-    _create_duration_histogram,
+from opentelemetry.instrumentation.valkey._commands import (
+    _format_command_args,
+    _get_operation_name,
+    _get_stored_procedure_name,
+)
+from opentelemetry.instrumentation.valkey._connection import (
+    _get_connection_attributes,
+    _get_network_peer_attributes,
+    _is_valid_host,
+)
+from opentelemetry.instrumentation.valkey._errors import (
+    _get_error_attributes,
+    _get_error_status_code,
+)
+from opentelemetry.instrumentation.valkey._pipelines import (
     _get_batch_operation_name,
     _get_batch_query_text,
     _get_batch_stored_procedure_name,
     _get_command_stack,
+)
+from opentelemetry.instrumentation.valkey._telemetry import (
+    _create_duration_histogram,
     _get_common_attributes,
-    _get_connection_attributes,
-    _get_error_attributes,
-    _get_error_status_code,
-    _get_network_peer_attributes,
     _get_span_name,
-    _get_stored_procedure_name,
 )
 from opentelemetry.semconv.attributes.db_attributes import (
     DB_NAMESPACE,
@@ -102,11 +113,66 @@ class TestValkeyUtil(TestBase):
                 valkey.ResponseError("unknown command 'FOO'"),
                 None,
             ),
+            (
+                "a word made up by a script",
+                valkey.ResponseError("CUSTOM failure"),
+                None,
+            ),
             ("a non-response error", valkey.ConnectionError("connection refused"), None),
         ]
         for name, exception, expected in cases:
             with self.subTest(name):
                 self.assertEqual(_get_error_status_code(exception), expected)
+
+    def test_get_operation_name_and_query_text(self):
+        cases = [
+            ("no arguments", (), "", ""),
+            ("command", ("GET", "key"), "GET", "GET ?"),
+            ("command without operands", ("PING",), "PING", "PING"),
+            ("case is preserved", ("config set", "key", "value"), "config set", "config set ? ?"),
+            ("repeated whitespace", ("CLIENT \t ID",), "CLIENT ID", "CLIENT ID"),
+            ("subcommand as its own argument", ("OBJECT", "ENCODING", "key"), "OBJECT ENCODING", "OBJECT ENCODING ?"),
+            ("bytes subcommand", (b"XINFO", b"STREAM", b"key"), "XINFO STREAM", "XINFO STREAM ?"),
+            ("mixed string types", ("XINFO", b"STREAM", "key"), "XINFO STREAM", "XINFO STREAM ?"),
+            ("container without a subcommand", ("COMMAND",), "COMMAND", "COMMAND"),
+            ("unknown subcommand", ("CONFIG", "other"), "CONFIG", "CONFIG ?"),
+            ("non-string subcommand", ("CONFIG", 1), "CONFIG", "CONFIG ?"),
+            ("subcommand of a regular command", ("GET", "SET"), "GET", "GET ?"),
+            ("module command", ("JSON.SET", "key", "$", "1"), "JSON.SET", "JSON.SET ? ? ?"),
+            ("empty command", ("", "key"), "", "? ?"),
+            ("too long for a command", ("x" * 33, "key"), "", "? ?"),
+            ("not a command", ("key=value",), "", "?"),
+            ("undecodable bytes", (b"\xff\xfe", "key"), "", "? ?"),
+            ("lone surrogate", ("\ud800", "key"), "", "? ?"),
+            ("not a string", (1, "key"), "", "? ?"),
+        ]
+        for name, args, operation_name, query_text in cases:
+            with self.subTest(name):
+                self.assertEqual(_get_operation_name(args), operation_name)
+                self.assertEqual(_format_command_args(args), query_text)
+
+    def test_is_valid_host(self):
+        cases = [
+            ("localhost", True),
+            ("valkey-1.example.com", True),
+            ("my_service", True),
+            ("10.0.0.1", True),
+            ("::1", True),
+            ("fe80::1%eth0", True),
+            ("valkey://address", False),
+            ("valkey://user:password@address:7000/0", False),
+            ("user:password@address", False),
+            ("user:password", False),
+            ("user%3Apassword%40address", False),
+            ("address:7000", False),
+            ("address/0", False),
+            ("some password", False),
+            ("", False),
+            (None, False),
+        ]
+        for host, expected in cases:
+            with self.subTest(host):
+                self.assertIs(_is_valid_host(host), expected)
 
     def test_get_span_name(self):
         cases = [
@@ -221,6 +287,9 @@ class TestValkeyUtil(TestBase):
             ("eval is not a stored procedure", ("EVAL", "return 1", 0), None),
             ("a plain command is not a stored procedure", ("GET", "key"), None),
             ("evalsha without a name", ("EVALSHA",), None),
+            ("bytes", (b"FCALL", b"myfunc", 0), "myfunc"),
+            ("inline", ("fcall myfunc 0",), "myfunc"),
+            ("not a valid function name", ("FCALL", "key=value", 0), None),
         ]
         for name, args, expected in cases:
             with self.subTest(name):
