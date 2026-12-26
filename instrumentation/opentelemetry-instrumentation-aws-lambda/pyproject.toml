@@ -42,6 +42,13 @@ aws-lambda = "opentelemetry.instrumentation.aws_lambda:AwsLambdaInstrumentor"
 Homepage = "https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-aws-lambda"
 Repository = "https://github.com/open-telemetry/opentelemetry-python-contrib"
 
+[dependency-groups]
+lint = [
+  "pylint",
+  "pytest",
+  "opentelemetry-test-utils",
+]
+
 [tool.hatch.version]
 path = "src/opentelemetry/instrumentation/aws_lambda/version.py"
 

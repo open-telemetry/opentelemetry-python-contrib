@@ -44,6 +44,14 @@ tortoiseorm = "opentelemetry.instrumentation.tortoiseorm:TortoiseORMInstrumentor
 Homepage = "https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-tortoiseorm"
 Repository = "https://github.com/open-telemetry/opentelemetry-python-contrib"
 
+[dependency-groups]
+lint = [
+  "pylint",
+  "pytest",
+  "opentelemetry-test-utils",
+  "tortoise-orm<1",
+]
+
 [tool.hatch.version]
 path = "src/opentelemetry/instrumentation/tortoiseorm/version.py"
 

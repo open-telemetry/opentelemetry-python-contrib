@@ -43,6 +43,13 @@ jinja2 = "opentelemetry.instrumentation.jinja2:Jinja2Instrumentor"
 Homepage = "https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-jinja2"
 Repository = "https://github.com/open-telemetry/opentelemetry-python-contrib"
 
+[dependency-groups]
+lint = [
+  "pylint",
+  "pytest",
+  "opentelemetry-test-utils",
+]
+
 [tool.hatch.version]
 path = "src/opentelemetry/instrumentation/jinja2/version.py"
 

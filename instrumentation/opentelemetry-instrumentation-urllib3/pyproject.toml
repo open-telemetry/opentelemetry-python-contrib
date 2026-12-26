@@ -45,6 +45,20 @@ urllib3 = "opentelemetry.instrumentation.urllib3:URLLib3Instrumentor"
 Homepage = "https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-urllib3"
 Repository = "https://github.com/open-telemetry/opentelemetry-python-contrib"
 
+[dependency-groups]
+benchmark = [
+  "pytest",
+  "pytest-benchmark",
+  "opentelemetry-sdk",
+  "mocket",
+]
+lint = [
+  "pylint",
+  "pytest",
+  "opentelemetry-test-utils",
+  "mocket",
+]
+
 [tool.hatch.version]
 path = "src/opentelemetry/instrumentation/urllib3/version.py"
 

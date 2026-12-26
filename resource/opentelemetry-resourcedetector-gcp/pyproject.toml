@@ -40,6 +40,14 @@ gcp_resource_detector = "opentelemetry.resourcedetector.gcp_resource_detector:Go
 Homepage = "https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/resource/opentelemetry-resourcedetector-gcp"
 Repository = "https://github.com/open-telemetry/opentelemetry-python-contrib"
 
+[dependency-groups]
+lint = [
+  "pylint",
+  "pytest",
+  "opentelemetry-test-utils",
+  "syrupy",
+]
+
 [tool.hatch.version]
 path = "src/opentelemetry/resourcedetector/gcp_resource_detector/version.py"
 

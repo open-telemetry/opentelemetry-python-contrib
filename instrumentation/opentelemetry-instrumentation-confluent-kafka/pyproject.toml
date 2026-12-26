@@ -42,6 +42,13 @@ confluent_kafka = "opentelemetry.instrumentation.confluent_kafka:ConfluentKafkaI
 Homepage = "https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-confluent-kafka"
 Repository = "https://github.com/open-telemetry/opentelemetry-python-contrib"
 
+[dependency-groups]
+lint = [
+  "pylint",
+  "pytest",
+  "opentelemetry-test-utils",
+]
+
 [tool.hatch.version]
 path = "src/opentelemetry/instrumentation/confluent_kafka/version.py"
 

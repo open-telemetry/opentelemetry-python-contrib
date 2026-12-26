@@ -190,25 +190,10 @@ def parse_args(args=None):
 
     instparser = subparsers.add_parser("install", help="Install all distributions.")
 
-    def setup_instparser(instparser):
-        instparser.set_defaults(func=install_args)
-        instparser.add_argument("pipargs", nargs=argparse.REMAINDER, help=extraargs_help("pip"))
-
-    setup_instparser(instparser)
+    instparser.set_defaults(func=install_args)
+    instparser.add_argument("pipargs", nargs=argparse.REMAINDER, help=extraargs_help("pip"))
     instparser.add_argument("--editable", "-e", action="store_true")
-    instparser.add_argument("--with-dev-deps", action="store_true")
     instparser.add_argument("--eager-upgrades", action="store_true")
-
-    devparser = subparsers.add_parser(
-        "develop",
-        help="Install all distributions editable + dev dependencies.",
-    )
-    setup_instparser(devparser)
-    devparser.set_defaults(
-        editable=True,
-        with_dev_deps=True,
-        eager_upgrades=True,
-    )
 
     lintparser = subparsers.add_parser("lint", help="Lint everything, autofixing if possible.")
     lintparser.add_argument("--check-only", action="store_true")
@@ -449,23 +434,6 @@ def install_args(args):
     if args.eager_upgrades:
         args.pipargs += ["--upgrade-strategy=eager"]
 
-    if args.with_dev_deps:
-        runsubprocess(
-            args.dry_run,
-            [
-                "python",
-                "-m",
-                "pip",
-                "install",
-                "--upgrade",
-                "pip",
-                "setuptools",
-                "wheel",
-            ]
-            + args.pipargs,
-            check=True,
-        )
-
     allfmt = "-e 'file://{}'" if args.editable else "'file://{}'"
 
     execute_args(
@@ -479,23 +447,6 @@ def install_args(args):
             ),
         )
     )
-
-    if args.with_dev_deps:
-        rootpath = find_projectroot()
-        runsubprocess(
-            args.dry_run,
-            [
-                "python",
-                "-m",
-                "pip",
-                "install",
-                "--upgrade",
-                "-r",
-                str(rootpath / "dev-requirements.txt"),
-            ]
-            + args.pipargs,
-            check=True,
-        )
 
 
 def parse_subargs(parentargs, args):

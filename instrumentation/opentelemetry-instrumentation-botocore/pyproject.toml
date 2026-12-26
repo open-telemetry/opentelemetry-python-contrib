@@ -48,6 +48,16 @@ aiobotocore = "opentelemetry.instrumentation.botocore:AiobotocoreInstrumentor"
 Homepage = "https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-botocore"
 Repository = "https://github.com/open-telemetry/opentelemetry-python-contrib"
 
+[dependency-groups]
+lint = [
+  "pylint",
+  "pytest",
+  "opentelemetry-test-utils",
+  "boto3",
+  "moto",
+  "PyYAML",
+]
+
 [tool.hatch.version]
 path = "src/opentelemetry/instrumentation/botocore/version.py"
 

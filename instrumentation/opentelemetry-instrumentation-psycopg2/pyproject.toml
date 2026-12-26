@@ -45,6 +45,14 @@ psycopg2 = "opentelemetry.instrumentation.psycopg2:Psycopg2Instrumentor"
 Homepage = "https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-psycopg2"
 Repository = "https://github.com/open-telemetry/opentelemetry-python-contrib"
 
+[dependency-groups]
+lint = [
+  "pylint",
+  "pytest",
+  "opentelemetry-test-utils",
+  "psycopg2-binary",
+]
+
 [tool.hatch.version]
 path = "src/opentelemetry/instrumentation/psycopg2/version.py"
 
