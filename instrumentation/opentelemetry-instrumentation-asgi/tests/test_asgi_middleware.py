@@ -39,6 +39,7 @@ from opentelemetry.semconv._incubating.attributes.http_attributes import (
     HTTP_FLAVOR,
     HTTP_HOST,
     HTTP_METHOD,
+    HTTP_REQUEST_BODY_CONTENT,
     HTTP_SCHEME,
     HTTP_SERVER_NAME,
     HTTP_STATUS_CODE,
@@ -2678,6 +2679,222 @@ class TestAsgiApplicationRaisingError(AsyncAsgiTestBase):
             self.get_sorted_metrics(SCOPE), HTTP_SERVER_REQUEST_DURATION
         )
         self.assertEqual(duration_attributes.get(ERROR_TYPE), "ClientDisconnect")
+
+
+async def read_body_asgi(scope, receive, send):
+    """Reads the whole request body and echoes it in the response."""
+    body = b""
+    while True:
+        message = await receive()
+        body += message.get("body", b"")
+        if not message.get("more_body", False):
+            break
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 200,
+            "headers": [[b"content-type", b"text/plain"]],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
+
+
+async def ignore_body_asgi(scope, receive, send):
+    await send({"type": "http.response.start", "status": 200, "headers": []})
+    await send({"type": "http.response.body", "body": b"*"})
+
+
+async def read_body_then_raise_asgi(scope, receive, send):
+    await receive()
+    raise ValueError
+
+
+class TestAsgiRequestBodyCapture(AsyncAsgiTestBase):
+    def setUp(self):
+        super().setUp()
+        self.set_sem_conv_mode("default")
+        self.addCleanup(
+            setattr,
+            _OpenTelemetrySemanticConventionStability,
+            "_initialized",
+            False,
+        )
+        self.scope["method"] = "POST"
+        self.set_content_type("application/json")
+
+    def tearDown(self):
+        # Each test waits for the application itself.
+        pass
+
+    def set_sem_conv_mode(self, mode):
+        env_patch = mock.patch.dict("os.environ", {OTEL_SEMCONV_STABILITY_OPT_IN: mode})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        _OpenTelemetrySemanticConventionStability._initialized = False
+
+    def set_content_type(self, content_type):
+        self.scope["headers"] = [(b"content-type", content_type.encode())]
+
+    async def send_body(self, *chunks):
+        for index, chunk in enumerate(chunks):
+            await self.send_input(
+                {
+                    "type": "http.request",
+                    "body": chunk,
+                    "more_body": index < len(chunks) - 1,
+                }
+            )
+
+    async def run_app(self, app, *chunks, **kwargs):
+        """Runs the application and returns the response body."""
+        self.seed_app(otel_asgi.OpenTelemetryMiddleware(app, **kwargs))
+        await self.send_body(*chunks)
+        outputs = await self.get_all_output()
+        await self.communicator.wait()
+        self.assertEqual(len(outputs), 2)
+        return outputs[1]["body"]
+
+    def get_server_span(self):
+        server_spans = [span for span in self.get_finished_spans() if span.kind == SpanKind.SERVER]
+        self.assertEqual(len(server_spans), 1)
+        return server_spans[0]
+
+    async def test_not_captured_by_default(self):
+        await self.run_app(read_body_asgi, b'{"hello": "world"}')
+        self.assertNotIn(HTTP_REQUEST_BODY_CONTENT, self.get_server_span().attributes)
+
+    async def test_size_alone_does_not_enable_capture(self):
+        await self.run_app(read_body_asgi, b'{"hello": "world"}', captured_request_body_size=4)
+        self.assertNotIn(HTTP_REQUEST_BODY_CONTENT, self.get_server_span().attributes)
+
+    def test_non_positive_size_is_rejected(self):
+        for capture_request_body in (True, False):
+            for size in (0, -1):
+                with self.subTest(capture_request_body=capture_request_body, size=size):
+                    with self.assertRaises(ValueError):
+                        otel_asgi.OpenTelemetryMiddleware(
+                            read_body_asgi,
+                            capture_request_body=capture_request_body,
+                            captured_request_body_size=size,
+                        )
+
+    async def test_default_size(self):
+        self.set_content_type("text/plain")
+        await self.run_app(read_body_asgi, b"a" * 2000, capture_request_body=True)
+        self.assertEqual(self.get_server_span().attributes[HTTP_REQUEST_BODY_CONTENT], "a" * 1024)
+
+    async def test_text_body_captured_as_string(self):
+        await self.run_app(read_body_asgi, b'{"hello": "world"}', capture_request_body=True)
+        body = self.get_server_span().attributes[HTTP_REQUEST_BODY_CONTENT]
+        self.assertEqual(body, '{"hello": "world"}')
+        self.assertIsInstance(body, str)
+
+    async def test_binary_body_captured_as_bytes(self):
+        self.set_content_type("application/octet-stream")
+        await self.run_app(read_body_asgi, b"\x00\x01\xff", capture_request_body=True)
+        body = self.get_server_span().attributes[HTTP_REQUEST_BODY_CONTENT]
+        self.assertEqual(body, b"\x00\x01\xff")
+        self.assertIsInstance(body, bytes)
+
+    async def test_body_without_content_type_captured_as_bytes(self):
+        self.scope["headers"] = []
+        await self.run_app(read_body_asgi, b"hello", capture_request_body=True)
+        self.assertEqual(self.get_server_span().attributes[HTTP_REQUEST_BODY_CONTENT], b"hello")
+
+    async def test_chunked_body_captured(self):
+        await self.run_app(read_body_asgi, b'{"hello"', b": ", b'"world"}', capture_request_body=True)
+        self.assertEqual(self.get_server_span().attributes[HTTP_REQUEST_BODY_CONTENT], '{"hello": "world"}')
+
+    async def test_body_truncated_to_captured_request_body_size(self):
+        await self.run_app(
+            read_body_asgi, b'{"hello"', b": ", b'"world"}', capture_request_body=True, captured_request_body_size=10
+        )
+        self.assertEqual(self.get_server_span().attributes[HTTP_REQUEST_BODY_CONTENT], '{"hello": ')
+
+    async def test_application_reads_full_body_past_limit(self):
+        response_body = await self.run_app(
+            read_body_asgi, b'{"hello"', b": ", b'"world"}', capture_request_body=True, captured_request_body_size=6
+        )
+        self.assertEqual(response_body, b'{"hello": "world"}')
+        self.assertEqual(self.get_server_span().attributes[HTTP_REQUEST_BODY_CONTENT], '{"hell')
+
+    async def test_unread_body_not_captured(self):
+        await self.run_app(ignore_body_asgi, b'{"hello": "world"}', capture_request_body=True)
+        self.assertNotIn(HTTP_REQUEST_BODY_CONTENT, self.get_server_span().attributes)
+
+    async def test_captured_with_receive_span_excluded(self):
+        await self.run_app(
+            read_body_asgi, b'{"hello": "world"}', capture_request_body=True, exclude_spans=["receive", "send"]
+        )
+        self.assertEqual(len(self.get_finished_spans()), 1)
+        self.assertEqual(self.get_server_span().attributes[HTTP_REQUEST_BODY_CONTENT], '{"hello": "world"}')
+
+    async def test_body_captured_when_application_raises(self):
+        self.seed_app(otel_asgi.OpenTelemetryMiddleware(read_body_then_raise_asgi, capture_request_body=True))
+        await self.send_body(b'{"hello": "world"}')
+        with self.assertRaises(ValueError):
+            await self.communicator.wait()
+        self.assertEqual(self.get_server_span().attributes[HTTP_REQUEST_BODY_CONTENT], '{"hello": "world"}')
+
+    async def test_content_encoded_body_not_captured(self):
+        self.scope["headers"].append((b"content-encoding", b"gzip"))
+        await self.run_app(read_body_asgi, b'{"hello": "world"}', capture_request_body=True)
+        self.assertNotIn(HTTP_REQUEST_BODY_CONTENT, self.get_server_span().attributes)
+
+    async def test_identity_content_encoding_captured(self):
+        self.scope["headers"].append((b"content-encoding", b"identity"))
+        await self.run_app(read_body_asgi, b'{"hello": "world"}', capture_request_body=True)
+        self.assertEqual(self.get_server_span().attributes[HTTP_REQUEST_BODY_CONTENT], '{"hello": "world"}')
+
+    async def test_not_captured_on_internal_span(self):
+        tracer = self.tracer_provider.get_tracer(__name__)
+        app = otel_asgi.OpenTelemetryMiddleware(read_body_asgi, capture_request_body=True)
+
+        async def wrapped_app(scope, receive, send):
+            with tracer.start_as_current_span("test", kind=SpanKind.SERVER):
+                await app(scope, receive, send)
+
+        self.seed_app(wrapped_app)
+        await self.send_body(b'{"hello": "world"}')
+        outputs = await self.get_all_output()
+        await self.communicator.wait()
+        self.assertEqual(outputs[1]["body"], b'{"hello": "world"}')
+        middleware_spans = [span for span in self.get_finished_spans() if span.name == "POST /"]
+        self.assertEqual(len(middleware_spans), 1)
+        self.assertEqual(middleware_spans[0].kind, SpanKind.INTERNAL)
+        for span in self.get_finished_spans():
+            self.assertNotIn(HTTP_REQUEST_BODY_CONTENT, span.attributes)
+
+    async def test_not_captured_when_not_recording(self):
+        response_body = await self.run_app(
+            read_body_asgi,
+            b'{"hello": "world"}',
+            tracer_provider=trace_api.NoOpTracerProvider(),
+            capture_request_body=True,
+        )
+        self.assertEqual(response_body, b'{"hello": "world"}')
+        self.assertEqual(len(self.get_finished_spans()), 0)
+
+    async def test_websocket_not_captured(self):
+        self.scope["type"] = "websocket"
+        self.seed_app(otel_asgi.OpenTelemetryMiddleware(websocket_app, capture_request_body=True))
+        await self.send_input({"type": "websocket.connect"})
+        await self.send_input({"type": "websocket.receive", "text": "ping"})
+        await self.send_input({"type": "websocket.disconnect"})
+        outputs = await self.get_all_output()
+        await self.communicator.wait()
+        self.assertEqual(outputs[-1], {"type": "websocket.send", "text": "pong"})
+        for span in self.get_finished_spans():
+            self.assertNotIn(HTTP_REQUEST_BODY_CONTENT, span.attributes)
+
+    async def test_sem_conv_modes(self):
+        for mode in ("http", "http/dup"):
+            with self.subTest(mode=mode):
+                self.memory_exporter.clear()
+                self.set_sem_conv_mode(mode)
+                self.set_content_type("text/plain")
+                await self.run_app(read_body_asgi, b"hello", capture_request_body=True)
+                self.assertEqual(self.get_server_span().attributes[HTTP_REQUEST_BODY_CONTENT], "hello")
 
 
 if __name__ == "__main__":
