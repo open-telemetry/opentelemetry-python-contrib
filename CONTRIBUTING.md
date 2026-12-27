@@ -141,7 +141,10 @@ To skip the workspace dependencies, use `uv sync --only-group dev` for all three
 
 Some packages may require additional system-wide dependencies to be installed. For example, you may need to install `libpq-dev` to run the postgresql client libraries instrumentation tests or `libsnappy-dev` to run the prometheus exporter tests. If you encounter a build error, please check the installation instructions for the package you are trying to run tests for.
 
-For `docs` building, you may need to install `mysql-client` and other required dependencies as necessary. Ensure the Python version used in your local setup matches the version used in the [CI](./.github/workflows/) to maintain compatibility when building the documentation.
+Use Python 3.11 to match CI and Read the Docs when running `tox -e docs`. You may need to install `mysql-client`.
+Both builds use the root `docs` group. Read the Docs uses the locked core packages, while tox installs core
+from `main` or the revision selected by `CORE_REPO_SHA` after syncing the group.
+Install `docs` and `docker-tests` separately because they require different versions of MySQL Connector/Python.
 
 If you are using `tox-uv` for tests and have issues with resolving OpenTelemetry dependencies try:
 

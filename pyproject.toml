@@ -78,6 +78,11 @@ dependencies = [
 [tool.uv]
 package = false # https://docs.astral.sh/uv/reference/settings/#package
 required-version = ">=0.12.1"
+# TODO: Fix SQLAlchemy database name extraction with MySQL Connector 9.1+
+# and use the same connector for docs and Docker tests (see #5271).
+conflicts = [
+    [{ group = "docker-tests" }, { group = "docs" }],
+]
 
 # https://docs.astral.sh/uv/reference/settings/#sources
 [tool.uv.sources]
@@ -347,6 +352,65 @@ docker-tests = [
     "opentelemetry-instrumentation-pymysql[instruments]",
     "opentelemetry-instrumentation-redis[instruments]",
     "opentelemetry-instrumentation-sqlalchemy[instruments]",
+]
+docs = [
+    "sphinx==7.1.2",
+    "sphinx-rtd-theme==2.0.0rc4",
+    "sphinx-autodoc-typehints==1.25.2",
+    # Pyramid and Cassandra still use pkg_resources.
+    "setuptools<82",
+    # Autodoc imports these packages and their instrumented libraries.
+    "opentelemetry-api",
+    "opentelemetry-sdk",
+    "opentelemetry-semantic-conventions",
+    "opentelemetry-exporter-credential-provider-gcp",
+    "opentelemetry-instrumentation",
+    "opentelemetry-instrumentation-aio-pika[instruments]",
+    "opentelemetry-instrumentation-aiohttp-client[instruments]",
+    "opentelemetry-instrumentation-aiokafka[instruments]",
+    "opentelemetry-instrumentation-aiopg[instruments]",
+    "opentelemetry-instrumentation-asyncclick[instruments]",
+    "opentelemetry-instrumentation-asyncpg[instruments]",
+    "opentelemetry-instrumentation-boto3sqs[instruments]",
+    "opentelemetry-instrumentation-botocore[instruments-any]",
+    "opentelemetry-instrumentation-celery[instruments]",
+    "opentelemetry-instrumentation-confluent-kafka[instruments]",
+    "opentelemetry-instrumentation-django[instruments]",
+    "opentelemetry-instrumentation-falcon[instruments]",
+    "opentelemetry-instrumentation-fastapi[instruments]",
+    "opentelemetry-instrumentation-flask[instruments]",
+    "opentelemetry-instrumentation-grpc[instruments]",
+    "opentelemetry-instrumentation-httpx[instruments-any]",
+    "opentelemetry-instrumentation-kafka-python[instruments]",
+    "opentelemetry-instrumentation-mysql[instruments]",
+    "opentelemetry-instrumentation-mysqlclient[instruments]",
+    "opentelemetry-instrumentation-openai-v2[instruments]",
+    "opentelemetry-instrumentation-pika[instruments]",
+    "opentelemetry-instrumentation-psycopg[instruments]",
+    "opentelemetry-instrumentation-pymemcache[instruments]",
+    "opentelemetry-instrumentation-pymongo[instruments]",
+    "opentelemetry-instrumentation-pymssql[instruments]",
+    "opentelemetry-instrumentation-pymysql[instruments]",
+    "opentelemetry-instrumentation-pyramid[instruments]",
+    "opentelemetry-instrumentation-redis[instruments]",
+    "opentelemetry-instrumentation-remoulade[instruments]",
+    "opentelemetry-instrumentation-sqlalchemy[instruments]",
+    "opentelemetry-instrumentation-starlette[instruments]",
+    "opentelemetry-instrumentation-structlog[instruments]",
+    "opentelemetry-instrumentation-system-metrics[instruments]",
+    "opentelemetry-instrumentation-tornado[instruments]",
+    "opentelemetry-instrumentation-tortoiseorm[instruments]",
+    "opentelemetry-opamp-client",
+    "opentelemetry-util-http",
+    "opentelemetry-util-genai[upload]",
+    # Select one Cassandra driver. The instruments-any extra includes Scylla too.
+    "cassandra-driver~=3.25",
+    "remoulade[limits]>=5.0.0 ; python_version >= '3.12'",
+    # Keep the docs security fixes from #5271 and #5250.
+    "flask>=3.1.3",
+    "mysql-connector-python~=9.1",
+    "pymongo>=4.18.2",
+    "starlette>=1.3.1",
 ]
 generate = [
     "astor==0.8.1",
