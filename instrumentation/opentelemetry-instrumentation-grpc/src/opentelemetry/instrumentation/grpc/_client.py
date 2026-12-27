@@ -8,6 +8,8 @@
 
 """Implementation of the invocation-side open-telemetry interceptor."""
 
+from __future__ import annotations
+
 import logging
 from collections import OrderedDict
 from collections.abc import Callable, MutableMapping
@@ -27,6 +29,12 @@ from opentelemetry.semconv._incubating.attributes.rpc_attributes import (
     RPC_SYSTEM,
 )
 from opentelemetry.trace.status import Status, StatusCode
+
+try:
+    # wrapt 2.0.0+
+    from wrapt import BaseObjectProxy  # pylint: disable=no-name-in-module
+except ImportError:
+    from wrapt import ObjectProxy as BaseObjectProxy
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +77,60 @@ def _safe_invoke(function: Callable, *args):
         function(*args)
     except Exception as ex:  # pylint:disable=broad-except
         logger.error("Error when invoking function '%s'", function_name, exc_info=ex)
+
+
+def _end_span_with_error(span: trace.Span, err: Exception) -> None:
+    if isinstance(err, grpc.RpcError):
+        span.set_attribute(RPC_GRPC_STATUS_CODE, err.code().value[0])
+    span.set_status(Status(StatusCode.ERROR, f"{type(err).__name__}: {err}"))
+    span.record_exception(err)
+    span.end()
+
+
+class _ServerStreamCall(BaseObjectProxy):
+    """Ends the span of a server streaming RPC once its responses are consumed.
+
+    Everything else is passed through to the wrapped call, so callers can still
+    use the `grpc.Call` interface, e.g. to cancel the RPC.
+    """
+
+    def __init__(self, call: grpc.Call, span: trace.Span) -> None:
+        super().__init__(call)
+        self._self_span = span
+        self._self_ended = False
+
+    def __iter__(self) -> _ServerStreamCall:
+        return self
+
+    def __next__(self) -> object:
+        try:
+            return next(self.__wrapped__)
+        except StopIteration:
+            self._self_end()
+            raise
+        except Exception as err:
+            if not self._self_ended:
+                self._self_ended = True
+                _end_span_with_error(self._self_span, err)
+            raise
+
+    def cancel(self) -> bool:
+        cancelled = self.__wrapped__.cancel()
+        code = self.__wrapped__.code()
+        if not self._self_ended and code is not grpc.StatusCode.OK:
+            self._self_span.set_attribute(RPC_GRPC_STATUS_CODE, code.value[0])
+            self._self_span.set_status(Status(StatusCode.ERROR))
+        self._self_end()
+        return cancelled
+
+    def __del__(self) -> None:
+        # The caller may stop reading before the end of the stream.
+        self._self_end()
+
+    def _self_end(self) -> None:
+        if not self._self_ended:
+            self._self_ended = True
+            self._self_span.end()
 
 
 class OpenTelemetryClientInterceptor(grpcext.UnaryClientInterceptor, grpcext.StreamClientInterceptor):
@@ -176,33 +238,28 @@ class OpenTelemetryClientInterceptor(grpcext.UnaryClientInterceptor, grpcext.Str
             return invoker(request, metadata)
         return self._intercept(request, metadata, client_info, invoker)
 
-    # For RPCs that stream responses, the result can be a generator. To record
-    # the span across the generated responses and detect any errors, we wrap
-    # the result in a new generator that yields the response values.
+    # The responses are read after this returns, so the span is ended by the
+    # returned _ServerStreamCall.
     def _intercept_server_stream(self, request_or_iterator, metadata, client_info, invoker):
         if not metadata:
             mutable_metadata = OrderedDict()
         else:
             mutable_metadata = OrderedDict(metadata)
 
-        with self._start_span(client_info.full_method) as span:
+        with self._start_span(
+            client_info.full_method,
+            end_on_exit=False,
+            record_exception=False,
+            set_status_on_exception=False,
+        ) as span:
             inject(mutable_metadata, setter=_carrier_setter)
             metadata = tuple(mutable_metadata.items())
-            rpc_info = RpcInfo(
-                full_method=client_info.full_method,
-                metadata=metadata,
-                timeout=client_info.timeout,
-            )
-
-            if client_info.is_client_stream:
-                rpc_info.request = request_or_iterator
-
             try:
-                yield from invoker(request_or_iterator, metadata)
-            except grpc.RpcError as err:
-                span.set_status(Status(StatusCode.ERROR))
-                span.set_attribute(RPC_GRPC_STATUS_CODE, err.code().value[0])
-                raise err
+                call = invoker(request_or_iterator, metadata)
+            except Exception as err:
+                _end_span_with_error(span, err)
+                raise
+            return _ServerStreamCall(call, span)
 
     def intercept_stream(self, request_or_iterator, metadata, client_info, invoker):
         if not is_instrumentation_enabled():
