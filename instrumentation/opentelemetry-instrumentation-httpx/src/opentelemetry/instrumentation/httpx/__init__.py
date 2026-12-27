@@ -1239,6 +1239,11 @@ class _BaseHTTPXClientInstrumentor(BaseInstrumentor, typing.Generic[_ClientT]):
     def instrumentation_dependencies(self) -> typing.Collection[str]:
         return self._instrumentation_dependencies
 
+    def instrument(self, **kwargs: typing.Any) -> typing.Any:
+        if self._module is None and not kwargs.get("raise_exception_on_conflict", False):
+            raise ModuleNotFoundError(f"{self._module_name} must be installed")
+        return super().instrument(**kwargs)
+
     # pylint: disable=too-many-locals
     def _instrument(self, **kwargs: typing.Any) -> None:
         """Instrument the configured httpx API-compatible clients.
