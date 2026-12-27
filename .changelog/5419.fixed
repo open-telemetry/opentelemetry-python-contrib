@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-django`: Resolve the route used in the span name from `request.path_info` so apps mounted under a prefix get the right span name
