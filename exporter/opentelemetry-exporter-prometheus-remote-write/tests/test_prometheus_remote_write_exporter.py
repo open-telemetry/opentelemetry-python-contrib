@@ -172,6 +172,18 @@ def test_convert_to_timeseries(prom_rw):
     ]
 
 
+def test_convert_to_timeseries_sorts_sanitized_labels(prom_rw):
+    sample_sets = {(("http.route", "/"), ("http_method", "GET")): [(1, 1641946016139)]}
+    (timeseries,) = prom_rw._convert_to_timeseries(sample_sets, ())
+    assert [label.name for label in timeseries.labels] == ["http_method", "http_route"]
+
+
+def test_convert_to_timeseries_same_label_name_different_types(prom_rw):
+    sample_sets = {(("region", 1),): [(1, 1641946016139)]}
+    (timeseries,) = prom_rw._convert_to_timeseries(sample_sets, (("region", "eu"),))
+    assert [label.value for label in timeseries.labels] == ["eu", "1"]
+
+
 class TestValidation(unittest.TestCase):
     # Test cases to ensure exporter parameter validation works as intended
     def test_valid_standard_param(self):
