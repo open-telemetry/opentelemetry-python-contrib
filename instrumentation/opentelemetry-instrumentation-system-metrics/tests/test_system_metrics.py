@@ -983,6 +983,33 @@ class TestSystemMetrics(TestBase):
         expected = [_SystemMetricsResult({}, 42)]
         self._test_metrics(f"process.runtime.{self.implementation}.thread_count", expected)
 
+    @mock.patch("psutil.cpu_count", return_value=1)
+    def test_cpu_utilization_metrics_are_independent(self, _):
+        measured = set()
+
+        def cpu_percent(process, interval=None):
+            # Like psutil, there is nothing to measure right after another call
+            if id(process) in measured:
+                return 0.0
+            measured.add(id(process))
+            return 42.0
+
+        reader = InMemoryMetricReader()
+        system_metrics = SystemMetricsInstrumentor(
+            config={"process.cpu.utilization": None, "process.runtime.cpu.utilization": None}
+        )
+        with mock.patch("psutil.Process.cpu_percent", autospec=True, side_effect=cpu_percent):
+            system_metrics.instrument(meter_provider=MeterProvider(metric_readers=[reader]))
+            metrics = reader.get_metrics_data().resource_metrics[0].scope_metrics[0].metrics
+
+        self.assertEqual(
+            {metric.name: metric.data.data_points[0].value for metric in metrics},
+            {
+                "process.cpu.utilization": 0.42,
+                f"process.runtime.{self.implementation}.cpu.utilization": 0.42,
+            },
+        )
+
     @mock.patch("psutil.Process.cpu_percent")
     def test_runtime_cpu_utilization(self, mock_process_cpu_percent):
         mock_process_cpu_percent.configure_mock(return_value=42)
