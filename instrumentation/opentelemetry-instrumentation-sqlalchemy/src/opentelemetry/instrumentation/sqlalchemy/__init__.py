@@ -39,6 +39,29 @@ Usage
         engine=engine.sync_engine
     )
 
+``instrument()`` only takes effect the first time it is called, so calling it
+again for another engine does not instrument that engine. To instrument several
+existing engines, pass them all at once with ``engines``:
+
+.. code:: python
+
+    from sqlalchemy import create_engine
+
+    from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
+
+    engine_1 = create_engine("sqlite:///:memory:")
+    engine_2 = create_engine("sqlite:///:memory:")
+    SQLAlchemyInstrumentor().instrument(
+        engines=[engine_1, engine_2],
+    )
+
+Engines created after calling ``instrument()`` through
+``sqlalchemy.create_engine`` or ``sqlalchemy.ext.asyncio.create_async_engine``
+are instrumented too, even if ``engine`` and ``engines`` are not passed. Engines
+created before calling ``instrument()``, or with a ``create_engine`` function
+imported before calling it, are only instrumented if passed with ``engine`` or
+``engines``.
+
 Configuration
 -------------
 
