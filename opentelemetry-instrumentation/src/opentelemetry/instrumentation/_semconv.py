@@ -664,7 +664,9 @@ def _set_db_redis_database_index(
     if _report_old(sem_conv_opt_in_mode):
         if database_index is not None:
             result[DB_REDIS_DATABASE_INDEX] = int(database_index)
-    # No new attribute - db.redis.database_index was removed with no replacement in semconv 1.38.0
+    if _report_new(sem_conv_opt_in_mode):
+        if database_index is not None:
+            result[DB_NAMESPACE] = str(database_index)
 
 
 # Messaging
