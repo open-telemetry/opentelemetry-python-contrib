@@ -1,0 +1,2 @@
+`opentelemetry-instrumentation-logging`: Exception type must contain the fully-qualified exception class name
+`opentelemetry-instrumentation-structlog`: Exception type must contain the fully-qualified exception class name
