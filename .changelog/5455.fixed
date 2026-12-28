@@ -1,2 +1,2 @@
-`opentelemetry-instrumentation-logging`: Exception type must contain the fully-qualified exception class name
-`opentelemetry-instrumentation-structlog`: Exception type must contain the fully-qualified exception class name
+`opentelemetry-instrumentation-logging`: Exception type must contain the fully-qualified exception class name. This changes the exception.type value for every non-builtin exception, so dashboards or queries that match on the short class name will need updating.
+`opentelemetry-instrumentation-structlog`: Exception type must contain the fully-qualified exception class name. This changes the exception.type value for every non-builtin exception, so dashboards or queries that match on the short class name will need updating.
