@@ -294,6 +294,7 @@ _OTEL_PATCHED_KEY = "_otel_patched_key"
 
 _START_TIME = "start_time"
 _METRICS_RECORDED = "metrics_recorded"
+_ACTIVE_REQUEST_ADDED = "active_request_added"
 
 _excluded_urls = get_excluded_urls("TORNADO")
 _traced_request_attrs = get_traced_request_attrs("TORNADO")
@@ -613,6 +614,8 @@ def _prepare(
         return func(*args, **kwargs)
 
     _record_prepare_metrics(server_histograms, handler, sem_conv_opt_in_mode)
+    _add_active_requests(server_histograms, handler, 1, sem_conv_opt_in_mode)
+    otel_handler_state[_ACTIVE_REQUEST_ADDED] = True
 
     ctx = _start_span(tracer, handler, sem_conv_opt_in_mode)
     if request_hook:
@@ -854,6 +857,21 @@ def _finish_span(tracer, handler, error, sem_conv_opt_in_mode):
     delattr(handler, _HANDLER_CONTEXT_KEY)
 
 
+def _add_active_requests(
+    server_histograms: dict[str, Histogram],
+    handler: tornado.web.RequestHandler,
+    amount: int,
+    sem_conv_opt_in_mode: _StabilityMode,
+) -> None:
+    # in case of http/dup send both old and new attributes since we will add one entry
+    attributes = {}
+    if _report_old(sem_conv_opt_in_mode):
+        attributes.update(_create_active_requests_attributes_old(handler))
+    if _report_new(sem_conv_opt_in_mode):
+        attributes.update(_create_active_requests_attributes_new(handler.request))
+    server_histograms["active_requests"].add(amount, attributes=attributes)
+
+
 def _record_prepare_metrics(server_histograms, handler, sem_conv_opt_in_mode):
     request_size = int(handler.request.headers.get("Content-Length", 0))
 
@@ -861,29 +879,18 @@ def _record_prepare_metrics(server_histograms, handler, sem_conv_opt_in_mode):
     if _report_old(sem_conv_opt_in_mode):
         metric_attributes_old = _create_metric_attributes_old(handler)
         server_histograms["old_request_size"].record(request_size, attributes=metric_attributes_old)
-        active_requests_attributes_old = _create_active_requests_attributes_old(handler)
-        # in case of http/dup send both old and new attributes since we will add one entry
-        if _report_new(sem_conv_opt_in_mode):
-            active_requests_attributes_new = _create_active_requests_attributes_new(handler.request)
-            active_requests_attributes_old_or_dup = active_requests_attributes_old | active_requests_attributes_new
-        else:
-            active_requests_attributes_old_or_dup = active_requests_attributes_old
-        server_histograms["active_requests"].add(1, attributes=active_requests_attributes_old_or_dup)
 
     # Record new semconv metrics
     if _report_new(sem_conv_opt_in_mode):
         metric_attributes_new = _create_metric_attributes_new(handler)
         server_histograms["new_request_size"].record(request_size, attributes=metric_attributes_new)
-        # Don't add to active_requests again if already added in old mode
-        if not _report_old(sem_conv_opt_in_mode):
-            active_requests_attributes_new = _create_active_requests_attributes_new(handler.request)
-            server_histograms["active_requests"].add(1, attributes=active_requests_attributes_new)
 
 
 def _record_on_finish_metrics(server_histograms, handler, error, sem_conv_opt_in_mode):
     otel_handler_state = getattr(handler, _HANDLER_STATE_KEY, None)
     if otel_handler_state is None:
-        otel_handler_state = {}
+        # _prepare was skipped, so check the excluded URLs here as well
+        otel_handler_state = {"exclude_request": _excluded_urls.url_disabled(handler.request.uri)}
         setattr(handler, _HANDLER_STATE_KEY, otel_handler_state)
     # Tornado calls both log_exception and on_finish for a failed request,
     # record metrics only from whichever runs first.
@@ -910,16 +917,6 @@ def _record_on_finish_metrics(server_histograms, handler, error, sem_conv_opt_in
         server_histograms["old_response_size"].record(response_size, attributes=metric_attributes_old)
         server_histograms["old_duration"].record(elapsed_time_ms, attributes=metric_attributes_old)
 
-        active_requests_attributes_old = _create_active_requests_attributes_old(handler)
-        # in case of http/dup send both old and new attributes since we will add one entry
-        if _report_new(sem_conv_opt_in_mode):
-            active_requests_attributes_new = _create_active_requests_attributes_new(handler.request)
-            active_requests_attributes_old_or_dup = active_requests_attributes_old | active_requests_attributes_new
-        else:
-            active_requests_attributes_old_or_dup = active_requests_attributes_old
-
-        server_histograms["active_requests"].add(-1, attributes=active_requests_attributes_old_or_dup)
-
     # Record new semconv metrics
     if _report_new(sem_conv_opt_in_mode):
         metric_attributes_new = _create_metric_attributes_new(handler)
@@ -929,10 +926,11 @@ def _record_on_finish_metrics(server_histograms, handler, error, sem_conv_opt_in
         server_histograms["new_response_size"].record(response_size, attributes=metric_attributes_new)
         server_histograms["new_duration"].record(elapsed_time_s, attributes=metric_attributes_new)
 
-        # Don't subtract from active_requests again if already done in old mode
-        if not _report_old(sem_conv_opt_in_mode):
-            active_requests_attributes_new = _create_active_requests_attributes_new(handler.request)
-            server_histograms["active_requests"].add(-1, attributes=active_requests_attributes_new)
+    # Tornado rejects some requests before calling prepare, e.g. a failed XSRF
+    # check. Add them here, so that active_requests stays balanced.
+    if not otel_handler_state.get(_ACTIVE_REQUEST_ADDED):
+        _add_active_requests(server_histograms, handler, 1, sem_conv_opt_in_mode)
+    _add_active_requests(server_histograms, handler, -1, sem_conv_opt_in_mode)
 
 
 def _create_active_requests_attributes_old(handler):

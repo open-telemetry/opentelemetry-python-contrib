@@ -285,6 +285,15 @@ class TestTornadoMetricsInstrumentation(TornadoTest):
         test_excluded("/healthz")
         test_excluded("/ping")
 
+    def test_exclude_lists_when_rejected_before_prepare(self):
+        # Tornado rejects the unknown method before calling prepare
+        response = self.fetch("/healthz", method="UNKNOWN", allow_nonstandard_methods=True)
+        self.assertEqual(response.code, 405)
+
+        metrics = self.get_sorted_metrics(SCOPE)
+        for metric in metrics:
+            self.assertTrue("http.server" not in metric.name, metric)
+
 
 class TornadoSemconvTestBase(AsyncHTTPTestCase, TestBase):
     def get_app(self):
@@ -350,6 +359,17 @@ class TornadoSemconvTestBase(AsyncHTTPTestCase, TestBase):
         self.assertEqual(response.body, b"done")
         self._assert_server_metric_samples(200, histogram_names, status_attribute, len(response.body))
 
+    def _assert_active_requests_when_rejected_before_prepare(self) -> None:
+        # Tornado checks the method and the XSRF cookie before calling prepare
+        response = self.fetch("/", method="UNKNOWN", allow_nonstandard_methods=True)
+        self.assertEqual(response.code, 405)
+        with patch.dict(self._app.settings, {"xsrf_cookies": True}):
+            self.assertEqual(self.fetch("/", method="POST", body="").code, 403)
+
+        metrics = {metric.name: metric for metric in self.get_sorted_metrics(SCOPE)}
+        active_requests = metrics["http.server.active_requests"].data.data_points
+        self.assertEqual([data_point.value for data_point in active_requests], [0, 0])
+
     async def _assert_websocket_rejection_metrics(
         self,
         histogram_names: tuple[str, str],
@@ -388,6 +408,9 @@ class TestTornadoSemconvDefault(TornadoSemconvTestBase):
     @tornado.testing.gen_test()
     async def test_server_metrics_on_websocket_rejection(self) -> None:
         await self._assert_websocket_rejection_metrics(self.HISTOGRAMS, self.STATUS_ATTRIBUTE)
+
+    def test_active_requests_when_rejected_before_prepare(self) -> None:
+        self._assert_active_requests_when_rejected_before_prepare()
 
     def test_server_span_attributes_old_semconv(self):
         response = self.fetch("/")
@@ -531,6 +554,9 @@ class TestTornadoSemconvHttpNew(TornadoSemconvTestBase):
     async def test_server_metrics_on_websocket_rejection(self) -> None:
         await self._assert_websocket_rejection_metrics(self.HISTOGRAMS, self.STATUS_ATTRIBUTE)
 
+    def test_active_requests_when_rejected_before_prepare(self) -> None:
+        self._assert_active_requests_when_rejected_before_prepare()
+
     def test_server_span_attributes_new_semconv(self):
         response = self.fetch("/")
         self.assertEqual(response.code, 201)
@@ -641,6 +667,9 @@ class TestTornadoSemconvHttpDup(TornadoSemconvTestBase):
         _OpenTelemetrySemanticConventionStability._initialized = False
         with patch.dict("os.environ", {OTEL_SEMCONV_STABILITY_OPT_IN: "http/dup"}):
             TornadoInstrumentor().instrument()
+
+    def test_active_requests_when_rejected_before_prepare(self) -> None:
+        self._assert_active_requests_when_rejected_before_prepare()
 
     def test_server_span_attributes_both_semconv(self):
         response = self.fetch("/")
