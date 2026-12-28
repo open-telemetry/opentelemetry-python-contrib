@@ -1,5 +1,5 @@
 sphinx==7.1.2
-sphinx-rtd-theme==2.0.0rc4
+furo==2024.8.6
 sphinx-autodoc-typehints==1.25.2
 
 # Required to avoid breakages for pyramid and cassandra packages
