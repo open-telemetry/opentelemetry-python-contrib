@@ -720,7 +720,7 @@ class CursorTracer(Generic[CursorT]):
         """Lazy capture of mysql-connector client version using cursor, if applicable"""
         if (
             self._db_api_integration.database_system == "mysql"
-            and self._db_api_integration.connect_module.__name__ == "mysql.connector"
+            and getattr(self._db_api_integration.connect_module, "__name__", None) == "mysql.connector"
             and not self._db_api_integration.commenter_data["mysql_client_version"]
         ):
             try:

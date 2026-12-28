@@ -1612,6 +1612,13 @@ class TestDBApiIntegration(TestBase):
         connection2 = dbapi.instrument_connection("instrumenting_module_test_name", mocked_conn, "dbname")
         self.assertIs(connection2.__wrapped__, mocked_conn)  # pylint: disable=no-member
 
+    def test_instrument_connection_mysql_comment_without_connect_module(self):
+        mocked_conn = MockConnection("dbname", "999", "dbhost", "dbuser")
+        connection = dbapi.instrument_connection("testname", mocked_conn, "mysql", enable_commenter=True)
+        cursor = connection.cursor()
+        cursor.executemany("Select 1;")
+        self.assertRegex(cursor.query, r"Select 1 /\*.*traceparent='.*'\*/;")
+
     @mock.patch("opentelemetry.instrumentation.dbapi.DatabaseApiIntegration")
     def test_instrument_connection_kwargs_defaults(self, mock_dbapiint):
         mocked_conn = MockConnection("dbname", "999", "dbhost", "dbuser")
