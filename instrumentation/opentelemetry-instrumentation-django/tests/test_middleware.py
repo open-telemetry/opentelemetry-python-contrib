@@ -709,6 +709,19 @@ class TestMiddleware(WsgiTestBase):
             "GET ^span_name/([0-9]{4})/$" if DJANGO_2_2 else "GET",
         )
 
+    def test_span_name_with_script_name(self):
+        # the app is mounted under a prefix: Django resolves the route from
+        # path_info, not from the path that includes the script name
+        Client().get("/span_name/1234/", SCRIPT_NAME="/prefix")
+        span_list = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(span_list), 1)
+
+        span = span_list[0]
+        self.assertEqual(
+            span.name,
+            "GET ^span_name/([0-9]{4})/$" if DJANGO_2_2 else "GET",
+        )
+
     def test_span_name_404(self):
         Client().get("/span_name/1234567890/")
         span_list = self.memory_exporter.get_finished_spans()
