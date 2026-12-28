@@ -197,7 +197,13 @@ class OpenTelemetryServerInterceptor(grpc.ServerInterceptor):
         else:
             yield
 
-    def _start_span(self, handler_call_details, context, set_status_on_exception=False):
+    def _start_span(
+        self,
+        handler_call_details,
+        context,
+        set_status_on_exception=False,
+        record_exception=False,
+    ):
         # standard attributes
         attributes = {
             RPC_SYSTEM: "grpc",
@@ -248,6 +254,7 @@ class OpenTelemetryServerInterceptor(grpc.ServerInterceptor):
             kind=trace.SpanKind.SERVER,
             attributes=attributes,
             set_status_on_exception=set_status_on_exception,
+            record_exception=record_exception,
         )
 
     def intercept_service(self, continuation, handler_call_details):

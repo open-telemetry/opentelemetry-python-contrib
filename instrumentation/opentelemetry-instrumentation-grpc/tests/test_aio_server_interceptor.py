@@ -630,6 +630,70 @@ class TestOpenTelemetryAioServerInterceptor(TestBase, IsolatedAsyncioTestCase):
             },
         )
 
+    async def test_uncaught_exception_recorded_once(self):
+        """Check that an uncaught exception in an aio unary handler is recorded once."""
+        rpc_call = "/GRPCTestServer/SimpleMethod"
+
+        class FailingServicer(GRPCTestServerServicer):
+            # pylint:disable=C0103
+            async def SimpleMethod(self, request, context):
+                raise ValueError("aio unary boom")
+
+        testcase = self
+
+        async def request(channel):
+            req = Request(client_id=1, request_data="test")
+            msg = req.SerializeToString()
+            with testcase.assertRaises(grpc.RpcError):
+                await channel.unary_unary(rpc_call)(msg)
+
+        await run_with_test_server(
+            request,
+            servicer=FailingServicer(),
+            interceptors=[aio_server_interceptor()],
+        )
+
+        spans_list = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans_list), 1)
+        span = spans_list[0]
+        self.assertEqual(len(span.events), 1)
+        self.assertEqual(span.events[0].name, "exception")
+        self.assertEqual(span.events[0].attributes["exception.type"], "ValueError")
+        self.assertEqual(span.events[0].attributes["exception.message"], "aio unary boom")
+
+    async def test_uncaught_exception_streaming_recorded_once(self):
+        """Check that an uncaught exception in an aio streaming handler is recorded once."""
+        rpc_call = "/GRPCTestServer/ServerStreamingMethod"
+
+        class FailingStreamingServicer(GRPCTestServerServicer):
+            # pylint:disable=C0103
+            async def ServerStreamingMethod(self, request, context):
+                yield Response(server_id=request.client_id, response_data="one")
+                raise ValueError("aio stream boom")
+
+        testcase = self
+
+        async def request(channel):
+            req = Request(client_id=1, request_data="test")
+            msg = req.SerializeToString()
+            with testcase.assertRaises(grpc.RpcError):
+                async for _ in channel.unary_stream(rpc_call)(msg):
+                    pass
+
+        await run_with_test_server(
+            request,
+            servicer=FailingStreamingServicer(),
+            interceptors=[aio_server_interceptor()],
+        )
+
+        spans_list = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans_list), 1)
+        span = spans_list[0]
+        self.assertEqual(len(span.events), 1)
+        self.assertEqual(span.events[0].name, "exception")
+        self.assertEqual(span.events[0].attributes["exception.type"], "ValueError")
+        self.assertEqual(span.events[0].attributes["exception.message"], "aio stream boom")
+
     async def test_non_list_interceptors(self):
         """Check that we handle non-list interceptors correctly."""
 

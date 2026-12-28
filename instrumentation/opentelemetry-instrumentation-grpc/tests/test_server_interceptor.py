@@ -691,6 +691,66 @@ class TestOpenTelemetryServerInterceptor(TestBase):
             },
         )
 
+    def test_uncaught_exception_recorded_once(self):
+        """Check that an uncaught exception in a unary handler is recorded once."""
+        interceptor = server_interceptor()
+
+        def handler(request, context):
+            raise ValueError("unary boom")
+
+        with self.server(
+            max_workers=1,
+            interceptors=[interceptor],
+        ) as (server, channel):
+            server.add_generic_rpc_handlers((UnaryUnaryRpcHandler(handler),))
+            server.start()
+            try:
+                with self.assertRaises(grpc.RpcError):
+                    channel.unary_unary("TestServicer/handler")(b"")
+            finally:
+                server.stop(None)
+
+        spans_list = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans_list), 1)
+        span = spans_list[0]
+        self.assertEqual(len(span.events), 1)
+        self.assertEqual(span.events[0].name, "exception")
+        self.assertEqual(span.events[0].attributes["exception.type"], "ValueError")
+        self.assertEqual(span.events[0].attributes["exception.message"], "unary boom")
+
+    def test_uncaught_exception_streaming_recorded_once(self):
+        """Check that an uncaught exception in a streaming handler is recorded once."""
+        interceptor = server_interceptor()
+
+        class FailingStreamingServicer(GRPCTestServerServicer):
+            # pylint:disable=C0103
+            def ServerStreamingMethod(self, request, context):
+                yield Response(server_id=request.client_id, response_data="one")
+                raise ValueError("stream boom")
+
+        with self.server(
+            max_workers=1,
+            interceptors=[interceptor],
+        ) as (server, channel):
+            add_GRPCTestServerServicer_to_server(FailingStreamingServicer(), server)
+            rpc_call = "/GRPCTestServer/ServerStreamingMethod"
+            request = Request(client_id=1, request_data="test")
+            msg = request.SerializeToString()
+            server.start()
+            try:
+                with self.assertRaises(grpc.RpcError):
+                    list(channel.unary_stream(rpc_call)(msg))
+            finally:
+                server.stop(None)
+
+        spans_list = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans_list), 1)
+        span = spans_list[0]
+        self.assertEqual(len(span.events), 1)
+        self.assertEqual(span.events[0].name, "exception")
+        self.assertEqual(span.events[0].attributes["exception.type"], "ValueError")
+        self.assertEqual(span.events[0].attributes["exception.message"], "stream boom")
+
     def test_non_list_interceptors(self):
         """Check that we handle non-list interceptors correctly."""
         grpc_server_instrumentor = GrpcInstrumentorServer()
