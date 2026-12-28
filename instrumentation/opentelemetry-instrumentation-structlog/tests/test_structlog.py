@@ -180,6 +180,38 @@ class TestStructlogProcessor(TestBase):
         self.assertIn("ValueError", stacktrace)
         self.assertIn("test error", stacktrace)
 
+    def test_non_builtins_exception_from_exc_info_tuple(self):
+        """Test exception extraction from exc_info tuple."""
+
+        class CustomException(Exception):
+            def __str__(self):
+                return "CustomException stringified"
+
+        try:
+            raise CustomException("Custom message")
+        except CustomException:
+            exc_info = sys.exc_info()
+            self.logger.error("error occurred", exc_info=exc_info)
+
+        logs = self.exporter.get_finished_logs()
+        self.assertEqual(len(logs), 1)
+
+        log = logs[0]
+        attrs = log.log_record.attributes
+
+        self.assertIn(exception_attributes.EXCEPTION_TYPE, attrs)
+        self.assertEqual(
+            attrs[exception_attributes.EXCEPTION_TYPE], f"{CustomException.__module__}.{CustomException.__qualname__}"
+        )
+
+        self.assertIn(exception_attributes.EXCEPTION_MESSAGE, attrs)
+        self.assertEqual(attrs[exception_attributes.EXCEPTION_MESSAGE], "Custom message")
+
+        self.assertIn(exception_attributes.EXCEPTION_STACKTRACE, attrs)
+        stacktrace = attrs[exception_attributes.EXCEPTION_STACKTRACE]
+        self.assertIn("CustomException", stacktrace)
+        self.assertIn("CustomException stringified", stacktrace)
+
     def test_exception_from_exc_info_true(self):
         """Test exception extraction when exc_info=True."""
         try:
