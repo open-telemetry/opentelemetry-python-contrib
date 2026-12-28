@@ -630,6 +630,70 @@ class TestOpenTelemetryAioServerInterceptor(TestBase, IsolatedAsyncioTestCase):
             },
         )
 
+    async def test_abort_with_status(self):
+        """Check that async abort_with_status records gRPC code and span status."""
+
+        class _TestStatus(grpc.Status):
+            def __init__(self, code, details, trailing_metadata=()):
+                self.code = code
+                self.details = details
+                self.trailing_metadata = trailing_metadata
+
+        rpc_call = "/GRPCTestServer/SimpleMethod"
+        failure_message = "abort_with_status failure"
+        metadata = (("meta", "data"),)
+
+        class AbortServicer(GRPCTestServerServicer):
+            # pylint:disable=C0103
+            async def SimpleMethod(self, request, context):
+                await context.abort_with_status(
+                    _TestStatus(
+                        grpc.StatusCode.INTERNAL,
+                        failure_message,
+                        trailing_metadata=metadata,
+                    )
+                )
+
+        testcase = self
+
+        async def request(channel):
+            request = Request(client_id=1, request_data=failure_message)
+            msg = request.SerializeToString()
+
+            with testcase.assertRaises(grpc.RpcError) as cm:
+                await channel.unary_unary(rpc_call)(msg)
+
+            self.assertEqual(cm.exception.code(), grpc.StatusCode.INTERNAL)
+            self.assertEqual(cm.exception.details(), failure_message)
+            self.assertIn(metadata[0], tuple(cm.exception.trailing_metadata()))
+
+        await run_with_test_server(
+            request,
+            servicer=AbortServicer(),
+            interceptors=[aio_server_interceptor()],
+        )
+
+        spans_list = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans_list), 1)
+        span = spans_list[0]
+
+        self.assertEqual(span.status.status_code, StatusCode.ERROR)
+        self.assertEqual(
+            span.status.description,
+            f"{grpc.StatusCode.INTERNAL}:{failure_message}",
+        )
+        self.assertSpanHasAttributes(
+            span,
+            {
+                NET_PEER_IP: "[::1]",
+                NET_PEER_NAME: "localhost",
+                RPC_METHOD: "SimpleMethod",
+                RPC_SERVICE: "GRPCTestServer",
+                RPC_SYSTEM: "grpc",
+                RPC_GRPC_STATUS_CODE: grpc.StatusCode.INTERNAL.value[0],
+            },
+        )
+
     async def test_non_list_interceptors(self):
         """Check that we handle non-list interceptors correctly."""
 

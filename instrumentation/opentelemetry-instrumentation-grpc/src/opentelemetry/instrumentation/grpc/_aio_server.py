@@ -27,13 +27,20 @@ class _OpenTelemetryAioServicerContext(BaseObjectProxy):
         self._self_code = grpc.StatusCode.OK
         self._self_details = None
 
-    async def abort(self, code, details="", trailing_metadata=tuple()):
+    def _record_abort(self, code, details):
         self._self_code = code
         self._self_details = details
         self._self_active_span.set_attribute(RPC_GRPC_STATUS_CODE, code.value[0])
         status = _server_status(code, details)
         self._self_active_span.set_status(status)
+
+    async def abort(self, code, details="", trailing_metadata=tuple()):
+        self._record_abort(code, details)
         return await self.__wrapped__.abort(code, details, trailing_metadata)
+
+    async def abort_with_status(self, status):
+        self._record_abort(status.code, status.details)
+        return await self.__wrapped__.abort_with_status(status)
 
     def set_code(self, code):
         self._self_code = code

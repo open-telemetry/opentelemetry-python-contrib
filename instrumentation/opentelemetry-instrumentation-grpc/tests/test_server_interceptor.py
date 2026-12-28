@@ -691,6 +691,89 @@ class TestOpenTelemetryServerInterceptor(TestBase):
             },
         )
 
+    def test_abort_with_status(self):
+        """Check that abort_with_status records gRPC code and span status."""
+
+        class _TestStatus(grpc.Status):
+            def __init__(self, code, details, trailing_metadata=()):
+                self.code = code
+                self.details = details
+                self.trailing_metadata = trailing_metadata
+
+        interceptor = server_interceptor()
+        failure_message = "abort_with_status failure"
+
+        def error_status_handler(request, context):
+            context.abort_with_status(
+                _TestStatus(
+                    grpc.StatusCode.INTERNAL,
+                    failure_message,
+                    (("meta", "data"),),
+                )
+            )
+
+        def unset_status_handler(request, context):
+            context.abort_with_status(
+                _TestStatus(
+                    grpc.StatusCode.FAILED_PRECONDITION,
+                    failure_message,
+                )
+            )
+
+        rpc_call_error = "TestServicer/error_status_handler"
+        rpc_call_unset = "TestServicer/unset_status_handler"
+        rpc_calls = {
+            rpc_call_error: error_status_handler,
+            rpc_call_unset: unset_status_handler,
+        }
+
+        for rpc_call, handler in rpc_calls.items():
+            with self.server(
+                max_workers=1,
+                interceptors=[interceptor],
+            ) as (server, channel):
+                server.add_generic_rpc_handlers((UnaryUnaryRpcHandler(handler),))
+                server.start()
+
+                with self.assertRaises(grpc.RpcError):
+                    channel.unary_unary(rpc_call)(b"")
+
+                server.stop(None)
+
+        spans_list = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans_list), 2)
+
+        error_span = spans_list[0]
+        self.assertEqual(error_span.status.status_code, StatusCode.ERROR)
+        self.assertEqual(
+            error_span.status.description,
+            f"{grpc.StatusCode.INTERNAL}:{failure_message}",
+        )
+        self.assertSpanHasAttributes(
+            error_span,
+            {
+                **self.net_peer_span_attributes,
+                RPC_METHOD: "error_status_handler",
+                RPC_SERVICE: "TestServicer",
+                RPC_SYSTEM: "grpc",
+                RPC_GRPC_STATUS_CODE: grpc.StatusCode.INTERNAL.value[0],
+            },
+        )
+
+        unset_span = spans_list[1]
+        self.assertEqual(unset_span.status.status_code, StatusCode.UNSET)
+        self.assertIsNone(unset_span.status.description)
+        self.assertSpanHasAttributes(
+            unset_span,
+            {
+                **self.net_peer_span_attributes,
+                RPC_METHOD: "unset_status_handler",
+                RPC_SERVICE: "TestServicer",
+                RPC_SYSTEM: "grpc",
+                RPC_GRPC_STATUS_CODE: grpc.StatusCode.FAILED_PRECONDITION.value[0],
+            },
+        )
+
     def test_non_list_interceptors(self):
         """Check that we handle non-list interceptors correctly."""
         grpc_server_instrumentor = GrpcInstrumentorServer()
