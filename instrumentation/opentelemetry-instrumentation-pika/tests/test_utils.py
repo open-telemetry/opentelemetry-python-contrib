@@ -72,9 +72,7 @@ class TestUtils(TestCase):
         task_name = "test.test"
         span_kind = mock.MagicMock(spec=SpanKind)
         get_value.return_value = True
-        span = utils._get_span(
-            tracer, channel, properties, task_name, "myqueue", span_kind
-        )
+        span = utils._get_span(tracer, channel, properties, task_name, "myqueue", span_kind)
         self.assertEqual(span, None)
         generate_span_name.assert_not_called()
         get_attributes.assert_not_called()
@@ -149,9 +147,7 @@ class TestUtils(TestCase):
                     self.assertNotIn("messaging.destination", attributes)
                     self.assertNotIn("messaging.temp_destination", attributes)
                 if mode != _StabilityMode.DEFAULT:
-                    self.assertEqual(
-                        attributes["messaging.destination.name"], "events:orders"
-                    )
+                    self.assertEqual(attributes["messaging.destination.name"], "events:orders")
                     self.assertEqual(attributes["messaging.operation.name"], "publish")
                     self.assertEqual(attributes["messaging.operation.type"], "send")
                     self.assertNotIn("messaging.destination.temporary", attributes)
