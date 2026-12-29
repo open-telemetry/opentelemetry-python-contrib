@@ -177,6 +177,28 @@ class RejectWebSocketHandler(tornado.websocket.WebSocketHandler):
         raise tornado.web.HTTPError(403)
 
 
+class EchoBodyHandler(tornado.web.RequestHandler):
+    def post(self) -> None:
+        self.write(self.request.body)
+
+
+@tornado.web.stream_request_body
+class StreamBodyHandler(tornado.web.RequestHandler):
+    def prepare(self) -> None:
+        self.chunks: list[bytes] = []
+
+    def data_received(self, chunk: bytes) -> None:
+        self.chunks.append(chunk)
+
+    def post(self) -> None:
+        self.write(b"".join(self.chunks))
+
+
+class RaiseAfterBodyHandler(tornado.web.RequestHandler):
+    def post(self) -> None:
+        raise ValueError(self.request.body)
+
+
 def make_app(tracer):
     app = tornado.web.Application(
         [
@@ -197,6 +219,9 @@ def make_app(tracer):
             (r"/ws_reject", RejectWebSocketHandler),
             (r"/parametrized/(.*)/", ParametrizedHandler),
             (r"/nogroup/[0-9]/", NoGroupHandler),
+            (r"/echo_body", EchoBodyHandler),
+            (r"/stream_body", StreamBodyHandler),
+            (r"/raise_after_body", RaiseAfterBodyHandler),
         ]
     )
     app.tracer = tracer
