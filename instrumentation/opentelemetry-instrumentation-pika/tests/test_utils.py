@@ -433,6 +433,7 @@ class TestUtils(TestCase):
             spec=_QueueConsumerGeneratorInfo,
             pending_events=mock.MagicMock(spec=collections.deque),
             consumer_tag="mock_task_name",
+            params=("orders", False, False),
         )
         method = mock.MagicMock(spec=Basic.Deliver)
         method.exchange = "test_exchange"
@@ -459,7 +460,7 @@ class TestUtils(TestCase):
             task_name=generator_info.consumer_tag,
             operation=MessagingOperationValues.RECEIVE,
             sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
-            destination_name="test_exchange:test-routing-key",
+            destination_name="test_exchange:test-routing-key:orders",
             operation_type=messaging_attributes.MessagingOperationTypeValues.RECEIVE,
         )
         consume_hook.assert_called_once()
@@ -491,7 +492,7 @@ class TestUtils(TestCase):
             task_name=generator_info.consumer_tag,
             operation=MessagingOperationValues.RECEIVE,
             sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
-            destination_name="test_exchange:test-routing-key",
+            destination_name="test_exchange:test-routing-key:orders",
             operation_type=messaging_attributes.MessagingOperationTypeValues.RECEIVE,
         )
         consume_hook.assert_called_once()
