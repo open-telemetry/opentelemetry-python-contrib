@@ -217,6 +217,9 @@ duration_histogram_new = None
 active_requests_counter = None
 _excluded_urls = None
 _sem_conv_opt_in_mode = _StabilityMode.DEFAULT
+_legacy_fallback_state = None
+_legacy_fallback_providers = None
+_uninstrumented = False
 
 
 def _parse_active_request_count_attrs(req_attrs, sem_conv_opt_in_mode: _StabilityMode = _StabilityMode.DEFAULT):
@@ -415,28 +418,91 @@ class AiohttpGetter(Getter):
 getter = AiohttpGetter()
 
 
-def create_aiohttp_middleware(
-    tracer_provider: trace.TracerProvider | None = None,
-):
-    _tracer = tracer_provider.get_tracer(__name__, __version__) if tracer_provider else tracer
+def _get_sem_conv_opt_in_mode() -> _StabilityMode:
+    _OpenTelemetrySemanticConventionStability._initialize()
+    return _OpenTelemetrySemanticConventionStability._get_opentelemetry_stability_opt_in_mode(
+        _OpenTelemetryStabilitySignalType.HTTP,
+    )
 
+
+def _create_metrics(sem_conv_opt_in_mode: _StabilityMode):
+    _meter_old = None
+    _meter_new = None
+    _duration_histogram_old = None
+    _duration_histogram_new = None
+
+    if _report_old(sem_conv_opt_in_mode):
+        _meter_old = metrics.get_meter(
+            __name__,
+            __version__,
+            schema_url=_get_schema_url(_StabilityMode.DEFAULT),
+        )
+        _duration_histogram_old = _meter_old.create_histogram(
+            name=MetricInstruments.HTTP_SERVER_DURATION,
+            unit="ms",
+            description="Measures the duration of inbound HTTP requests.",
+        )
+
+    if _report_new(sem_conv_opt_in_mode):
+        _meter_new = metrics.get_meter(
+            __name__,
+            __version__,
+            schema_url=_get_schema_url(_StabilityMode.HTTP),
+        )
+        _duration_histogram_new = _meter_new.create_histogram(
+            name=HTTP_SERVER_REQUEST_DURATION,
+            unit="s",
+            description="Duration of HTTP server requests.",
+            explicit_bucket_boundaries_advisory=HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
+        )
+
+    meter_for_counter = _meter_new or _meter_old
+    _active_requests_counter = meter_for_counter.create_up_down_counter(
+        name=MetricInstruments.HTTP_SERVER_ACTIVE_REQUESTS,
+        unit="{request}",
+        description="Number of active HTTP server requests.",
+    )
+    return (
+        _meter_old,
+        _meter_new,
+        _duration_histogram_old,
+        _duration_histogram_new,
+        _active_requests_counter,
+    )
+
+
+def _build_aiohttp_middleware(get_state):
     @web.middleware
     async def _middleware(request, handler):
         """Middleware for aiohttp implementing tracing logic"""
-        if not is_http_instrumentation_enabled() or _excluded_urls.url_disabled(request.url.path):
+        if not is_http_instrumentation_enabled():
+            return await handler(request)
+
+        state = get_state()
+        if state is None:
+            return await handler(request)
+
+        (
+            request_tracer,
+            excluded_urls,
+            sem_conv_opt_in_mode,
+            hist_old,
+            hist_new,
+            active_counter,
+        ) = state
+
+        if excluded_urls.url_disabled(request.url.path):
             return await handler(request)
 
         span_name = get_default_span_name(request)
 
-        request_attrs = collect_request_attributes(request, _sem_conv_opt_in_mode)
+        request_attrs = collect_request_attributes(request, sem_conv_opt_in_mode)
         request_attrs.update(collect_request_headers_attributes(request))
         active_requests_count_attrs = _parse_active_request_count_attrs(
             request_attrs,
-            _sem_conv_opt_in_mode,
+            sem_conv_opt_in_mode,
         )
 
-        # The backwards-compatible middleware is created before instrumentation.
-        request_tracer = _tracer if _tracer is not None else tracer
         with request_tracer.start_as_current_span(
             span_name,
             context=extract(request, getter=getter),
@@ -446,14 +512,14 @@ def create_aiohttp_middleware(
             record_exception=False,
         ) as span:
             start = default_timer()
-            active_requests_counter.add(1, active_requests_count_attrs)
+            active_counter.add(1, active_requests_count_attrs)
             try:
                 resp = await handler(request)
                 set_status_code(
                     span,
                     resp.status,
                     request_attrs,
-                    _sem_conv_opt_in_mode,
+                    sem_conv_opt_in_mode,
                 )
                 if span.is_recording():
                     response_headers_attributes = collect_response_headers_attributes(resp)
@@ -463,7 +529,7 @@ def create_aiohttp_middleware(
                     span,
                     ex.status_code,
                     request_attrs,
-                    _sem_conv_opt_in_mode,
+                    sem_conv_opt_in_mode,
                 )
                 span.record_exception(ex)
                 raise
@@ -472,7 +538,7 @@ def create_aiohttp_middleware(
                     span,
                     ex.status_code,
                     request_attrs,
-                    _sem_conv_opt_in_mode,
+                    sem_conv_opt_in_mode,
                 )
                 raise
             except Exception as ex:
@@ -480,25 +546,99 @@ def create_aiohttp_middleware(
                     span,
                     type(ex).__qualname__,
                     request_attrs,
-                    _sem_conv_opt_in_mode,
+                    sem_conv_opt_in_mode,
                 )
                 span.record_exception(ex)
                 raise
             finally:
                 duration_s = default_timer() - start
-                if duration_histogram_old:
+                if hist_old:
                     duration_attrs_old = _parse_duration_attrs(request_attrs, _StabilityMode.DEFAULT)
-                    duration_histogram_old.record(max(round(duration_s * 1000), 0), duration_attrs_old)
-                if duration_histogram_new:
+                    hist_old.record(max(round(duration_s * 1000), 0), duration_attrs_old)
+                if hist_new:
                     duration_attrs_new = _parse_duration_attrs(request_attrs, _StabilityMode.HTTP)
-                    duration_histogram_new.record(max(duration_s, 0), duration_attrs_new)
-                active_requests_counter.add(-1, active_requests_count_attrs)
+                    hist_new.record(max(duration_s, 0), duration_attrs_new)
+                active_counter.add(-1, active_requests_count_attrs)
             return resp
 
     return _middleware
 
 
-middleware = create_aiohttp_middleware()  # for backwards compatibility
+def create_aiohttp_middleware(
+    tracer_provider: trace.TracerProvider | None = None,
+):
+    sem_conv_opt_in_mode = _get_sem_conv_opt_in_mode()
+    excluded_urls = get_excluded_urls("AIOHTTP_SERVER")
+    schema_url = _get_schema_url(sem_conv_opt_in_mode)
+    _tracer = (
+        tracer_provider.get_tracer(__name__, __version__, schema_url=schema_url)
+        if tracer_provider
+        else trace.get_tracer(__name__, __version__, schema_url=schema_url)
+    )
+    (
+        _,
+        _,
+        _duration_histogram_old,
+        _duration_histogram_new,
+        _active_requests_counter,
+    ) = _create_metrics(sem_conv_opt_in_mode)
+
+    state = (
+        _tracer,
+        excluded_urls,
+        sem_conv_opt_in_mode,
+        _duration_histogram_old,
+        _duration_histogram_new,
+        _active_requests_counter,
+    )
+    return _build_aiohttp_middleware(lambda: state)
+
+
+def _get_legacy_middleware_state():
+    if _uninstrumented:
+        return None
+
+    if tracer is not None and _excluded_urls is not None and active_requests_counter is not None:
+        return (
+            tracer,
+            _excluded_urls,
+            _sem_conv_opt_in_mode,
+            duration_histogram_old,
+            duration_histogram_new,
+            active_requests_counter,
+        )
+
+    global _legacy_fallback_state  # pylint: disable=global-statement
+    global _legacy_fallback_providers  # pylint: disable=global-statement
+
+    current_providers = (trace.get_tracer_provider(), metrics.get_meter_provider())
+    if _legacy_fallback_state is not None and _legacy_fallback_providers == current_providers:
+        return _legacy_fallback_state
+
+    sem_conv_opt_in_mode = _get_sem_conv_opt_in_mode()
+    excluded_urls = get_excluded_urls("AIOHTTP_SERVER")
+    schema_url = _get_schema_url(sem_conv_opt_in_mode)
+    fallback_tracer = trace.get_tracer(__name__, __version__, schema_url=schema_url)
+    (
+        _,
+        _,
+        hist_old,
+        hist_new,
+        active_counter,
+    ) = _create_metrics(sem_conv_opt_in_mode)
+    _legacy_fallback_state = (
+        fallback_tracer,
+        excluded_urls,
+        sem_conv_opt_in_mode,
+        hist_old,
+        hist_new,
+        active_counter,
+    )
+    _legacy_fallback_providers = current_providers
+    return _legacy_fallback_state
+
+
+middleware = _build_aiohttp_middleware(_get_legacy_middleware_state)  # for backwards compatibility
 
 
 def create_instrumented_application(
@@ -526,10 +666,15 @@ class AioHttpServerInstrumentor(BaseInstrumentor):
     """
 
     def _instrument(self, **kwargs):
-        _OpenTelemetrySemanticConventionStability._initialize()
-        sem_conv_opt_in_mode = _OpenTelemetrySemanticConventionStability._get_opentelemetry_stability_opt_in_mode(
-            _OpenTelemetryStabilitySignalType.HTTP,
-        )
+        global _legacy_fallback_state  # pylint: disable=global-statement
+        global _legacy_fallback_providers  # pylint: disable=global-statement
+        global _uninstrumented  # pylint: disable=global-statement
+
+        _legacy_fallback_state = None
+        _legacy_fallback_providers = None
+        _uninstrumented = False
+
+        sem_conv_opt_in_mode = _get_sem_conv_opt_in_mode()
 
         tracer_provider = kwargs.get("tracer_provider", None)
         # update global values at instrument time so we can test them
@@ -552,37 +697,13 @@ class AioHttpServerInstrumentor(BaseInstrumentor):
         global duration_histogram_new  # pylint: disable=global-statement
         global active_requests_counter  # pylint: disable=global-statement
 
-        if _report_old(sem_conv_opt_in_mode):
-            meter_old = metrics.get_meter(
-                __name__,
-                __version__,
-                schema_url=_get_schema_url(_StabilityMode.DEFAULT),
-            )
-            duration_histogram_old = meter_old.create_histogram(
-                name=MetricInstruments.HTTP_SERVER_DURATION,
-                unit="ms",
-                description="Measures the duration of inbound HTTP requests.",
-            )
-
-        if _report_new(sem_conv_opt_in_mode):
-            meter_new = metrics.get_meter(
-                __name__,
-                __version__,
-                schema_url=_get_schema_url(_StabilityMode.HTTP),
-            )
-            duration_histogram_new = meter_new.create_histogram(
-                name=HTTP_SERVER_REQUEST_DURATION,
-                unit="s",
-                description="Duration of HTTP server requests.",
-                explicit_bucket_boundaries_advisory=HTTP_DURATION_HISTOGRAM_BUCKETS_NEW,
-            )
-
-        meter_for_counter = meter_new or meter_old
-        active_requests_counter = meter_for_counter.create_up_down_counter(
-            name=MetricInstruments.HTTP_SERVER_ACTIVE_REQUESTS,
-            unit="{request}",
-            description="Number of active HTTP server requests.",
-        )
+        (
+            meter_old,
+            meter_new,
+            duration_histogram_old,
+            duration_histogram_new,
+            active_requests_counter,
+        ) = _create_metrics(sem_conv_opt_in_mode)
 
         self._original_app = web.Application
 
@@ -591,6 +712,29 @@ class AioHttpServerInstrumentor(BaseInstrumentor):
 
     def _uninstrument(self, **kwargs):
         web.Application = self._original_app
+        global _excluded_urls  # pylint: disable=global-statement
+        global _sem_conv_opt_in_mode  # pylint: disable=global-statement
+        global _legacy_fallback_state  # pylint: disable=global-statement
+        global _legacy_fallback_providers  # pylint: disable=global-statement
+        global _uninstrumented  # pylint: disable=global-statement
+        global tracer  # pylint: disable=global-statement
+        global meter_old  # pylint: disable=global-statement
+        global meter_new  # pylint: disable=global-statement
+        global duration_histogram_old  # pylint: disable=global-statement
+        global duration_histogram_new  # pylint: disable=global-statement
+        global active_requests_counter  # pylint: disable=global-statement
+
+        _excluded_urls = None
+        _sem_conv_opt_in_mode = _StabilityMode.DEFAULT
+        _legacy_fallback_state = None
+        _legacy_fallback_providers = None
+        _uninstrumented = True
+        tracer = None
+        meter_old = None
+        meter_new = None
+        duration_histogram_old = None
+        duration_histogram_new = None
+        active_requests_counter = None
 
     def instrumentation_dependencies(self):
         return _instruments
