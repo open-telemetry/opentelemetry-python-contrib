@@ -177,9 +177,7 @@ def _get_span(
     )
     return tracer.start_span(
         name=_generate_span_name(
-            destination_name
-            if _report_new(sem_conv_opt_in_mode) and destination_name is not None
-            else destination,
+            destination_name if _report_new(sem_conv_opt_in_mode) and destination_name is not None else destination,
             operation,
             sem_conv_opt_in_mode,
             operation_type,
