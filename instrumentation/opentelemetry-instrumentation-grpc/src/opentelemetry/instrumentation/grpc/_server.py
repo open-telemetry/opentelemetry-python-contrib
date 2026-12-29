@@ -117,15 +117,22 @@ class _OpenTelemetryServicerContext(grpc.ServicerContext):
     def trailing_metadata(self):
         return self._servicer_context.trailing_metadata()
 
-    def abort(self, code, details):
+    def _record_abort(self, code, details):
+        if code == grpc.StatusCode.OK:
+            code = grpc.StatusCode.UNKNOWN
+            details = ""
         self._code = code
         self._details = details
         self._active_span.set_attribute(RPC_GRPC_STATUS_CODE, code.value[0])
         status = _server_status(code, details)
         self._active_span.set_status(status)
+
+    def abort(self, code, details):
+        self._record_abort(code, details)
         return self._servicer_context.abort(code, details)
 
     def abort_with_status(self, status):
+        self._record_abort(status.code, status.details)
         return self._servicer_context.abort_with_status(status)
 
     def code(self):
