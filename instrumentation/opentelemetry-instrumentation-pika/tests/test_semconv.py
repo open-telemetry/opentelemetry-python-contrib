@@ -73,11 +73,12 @@ def assert_span(
     if mode != _StabilityMode.DEFAULT:
         expected.update(
             {
-                "messaging.destination.name": destination,
                 "messaging.operation.name": operation,
                 "messaging.operation.type": "send" if operation == "publish" else operation,
             }
         )
+        if destination:
+            expected["messaging.destination.name"] = destination
         if include_ids:
             expected["messaging.message.conversation_id"] = "conversation-1"
         if has_connection:
@@ -89,7 +90,9 @@ def assert_span(
         assert type(span.attributes[key]) is type(value)  # pylint: disable=unidiomatic-typecheck
     legacy_operation = "send" if operation == "publish" else "receive"
     expected_name = (
-        f"{legacy_destination} {legacy_operation}" if mode == _StabilityMode.DEFAULT else f"{operation} {destination}"
+        f"{legacy_destination} {legacy_operation}"
+        if mode == _StabilityMode.DEFAULT
+        else f"{operation} {destination}" if destination else operation
     )
     assert span.name == expected_name
     assert span.instrumentation_scope.schema_url == (
@@ -153,11 +156,25 @@ def test_publish_semconv(
 
 @pytest.mark.parametrize("channel_type", [BlockingChannel, Channel])
 @pytest.mark.parametrize("register_after_setup", [True, False])
+@pytest.mark.parametrize(
+    ("exchange", "routing_key", "registered_destination", "unknown_destination"),
+    [
+        ("events", "orders", "events:orders", "events:orders"),
+        ("events", "priority", "events:priority:orders", "events:priority"),
+        ("events", "", "events:orders", "events"),
+        ("", "orders", "orders", "orders"),
+        ("", "", "orders", ""),
+    ],
+)
 def test_callback_semconv(
     mode: _StabilityMode,
     telemetry: tuple[TracerProvider, InMemorySpanExporter],
     channel_type: type[BlockingChannel | Channel],
     register_after_setup: bool,
+    exchange: str,
+    routing_key: str,
+    registered_destination: str,
+    unknown_destination: str,
 ) -> None:
     # Arrange
     provider, exporter = telemetry
@@ -165,20 +182,22 @@ def test_callback_semconv(
     channel.connection = SimpleNamespace(params=SimpleNamespace(host="localhost", port=5672))
     callback = mock.Mock(spec=[])
     callback_attr = PikaInstrumentor.CONSUMER_CALLBACK_ATTR
-    consumer_info = SimpleNamespace(**{callback_attr: callback})
+    consumer_info = SimpleNamespace(**{callback_attr: callback}) if channel_type is BlockingChannel else callback
     consumers = {} if register_after_setup else {"tag": consumer_info}
     channel._consumer_infos = consumers
     channel._consumers = consumers
+    channel.basic_consume.return_value = "tag"
     PikaInstrumentor.instrument_channel(channel, tracer_provider=provider)
-    method = Basic.Deliver(exchange="events", routing_key="orders")
+    method = Basic.Deliver(exchange=exchange, routing_key=routing_key)
     properties = BasicProperties(message_id="message-1", correlation_id="conversation-1")
 
     # Act
     with mock.patch.object(_OpenTelemetrySemanticConventionStability, "_initialize", side_effect=AssertionError):
         if register_after_setup:
             consumers["tag"] = consumer_info
-            channel.basic_consume("orders", callback)
-        result = getattr(consumer_info, callback_attr)(channel, method, properties, b"hello")
+            channel.basic_consume(queue="orders", **{callback_attr: callback})
+        wrapped = getattr(consumer_info, callback_attr) if channel_type is BlockingChannel else consumers["tag"]
+        result = wrapped(channel, method, properties, b"hello")
 
     # Assert
     assert result is callback.return_value
@@ -186,16 +205,19 @@ def test_callback_semconv(
     spans = exporter.get_finished_spans()
     assert len(spans) == 1
     assert spans[0].kind == SpanKind.CONSUMER
-    assert_span(spans[0], mode, "events", "events:orders", "process")
+    destination = registered_destination if register_after_setup else unknown_destination
+    assert_span(spans[0], mode, exchange or routing_key, destination, "process")
 
 
 @pytest.mark.parametrize(
     ("exchange", "routing_key", "destination"),
     [
         ("events", "orders", "events:orders"),
-        ("events", "", "events"),
+        ("events", "priority", "events:priority:orders"),
+        ("events", "", "events:orders"),
         ("", "orders", "orders"),
-        ("", "", "amq.default"),
+        ("", "priority", "priority:orders"),
+        ("", "", "orders"),
     ],
 )
 def test_generator_semconv(
