@@ -458,3 +458,28 @@ def test_version_specific_methods_follow_stream():
     stream = CapturingStreamReader(SimpleNamespace(read=None), BodyBuffer(1024, None))
     assert not hasattr(stream, "readuntil")
     assert not hasattr(stream, "unread_data")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read_body", [read_chunked, read_any, read_chunks, read_lines])
+async def test_stream_reads_captured_in_subapp(test_base, aiohttp_client, read_body):
+    body = b"first\nsecond\n"
+
+    async def handler(request):
+        return web.Response(body=await read_body(request))
+
+    AioHttpServerInstrumentor().instrument(capture_request_body=True)
+    app = web.Application()
+    subapp = web.Application()
+    subapp.router.add_post("/", handler)
+    app.add_subapp("/sub", subapp)
+
+    client = await aiohttp_client(app)
+    response = await client.post("/sub/", data=body, headers={"Content-Type": "text/plain"})
+    assert response.status == 200
+    assert await response.read() == body
+
+    spans = [span for span in test_base.get_finished_spans() if span.kind == SpanKind.SERVER]
+    assert len(spans) == 2
+    for span in spans:
+        assert span.attributes[HTTP_REQUEST_BODY_CONTENT] == body.decode()
