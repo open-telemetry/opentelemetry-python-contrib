@@ -92,7 +92,9 @@ def assert_span(
     expected_name = (
         f"{legacy_destination} {legacy_operation}"
         if mode == _StabilityMode.DEFAULT
-        else f"{operation} {destination}" if destination else operation
+        else f"{operation} {destination}"
+        if destination
+        else operation
     )
     assert span.name == expected_name
     assert span.instrumentation_scope.schema_url == (
@@ -154,6 +156,37 @@ def test_publish_semconv(
     assert_span(spans[0], mode, exchange or routing_key, destination, "publish", include_ids=include_ids)
 
 
+def _invoke_consumer_callback(
+    provider: TracerProvider,
+    channel_type: type[BlockingChannel | Channel],
+    register_after_setup: bool,
+    method: Basic.Deliver,
+    properties: BasicProperties,
+) -> None:
+    channel = mock.MagicMock(spec=channel_type)
+    channel.connection = SimpleNamespace(params=SimpleNamespace(host="localhost", port=5672))
+    callback = mock.Mock(spec=[])
+    callback_attr = PikaInstrumentor.CONSUMER_CALLBACK_ATTR
+    consumer_info = SimpleNamespace(**{callback_attr: callback}) if channel_type is BlockingChannel else callback
+    consumers = {} if register_after_setup else {"tag": consumer_info}
+    channel._consumer_infos = consumers
+    channel._consumers = consumers
+    channel.basic_consume.return_value = "tag"
+    PikaInstrumentor.instrument_channel(channel, tracer_provider=provider)
+
+    # Act
+    with mock.patch.object(_OpenTelemetrySemanticConventionStability, "_initialize", side_effect=AssertionError):
+        if register_after_setup:
+            consumers["tag"] = consumer_info
+            channel.basic_consume(queue="orders", **{callback_attr: callback})
+        wrapped = getattr(consumer_info, callback_attr) if channel_type is BlockingChannel else consumers["tag"]
+        result = wrapped(channel, method, properties, b"hello")
+
+    # Assert
+    assert result is callback.return_value
+    callback.assert_called_once_with(channel, method, properties, b"hello")
+
+
 @pytest.mark.parametrize("channel_type", [BlockingChannel, Channel])
 @pytest.mark.parametrize("register_after_setup", [True, False])
 @pytest.mark.parametrize(
@@ -176,32 +209,11 @@ def test_callback_semconv(
     registered_destination: str,
     unknown_destination: str,
 ) -> None:
-    # Arrange
     provider, exporter = telemetry
-    channel = mock.MagicMock(spec=channel_type)
-    channel.connection = SimpleNamespace(params=SimpleNamespace(host="localhost", port=5672))
-    callback = mock.Mock(spec=[])
-    callback_attr = PikaInstrumentor.CONSUMER_CALLBACK_ATTR
-    consumer_info = SimpleNamespace(**{callback_attr: callback}) if channel_type is BlockingChannel else callback
-    consumers = {} if register_after_setup else {"tag": consumer_info}
-    channel._consumer_infos = consumers
-    channel._consumers = consumers
-    channel.basic_consume.return_value = "tag"
-    PikaInstrumentor.instrument_channel(channel, tracer_provider=provider)
     method = Basic.Deliver(exchange=exchange, routing_key=routing_key)
     properties = BasicProperties(message_id="message-1", correlation_id="conversation-1")
+    _invoke_consumer_callback(provider, channel_type, register_after_setup, method, properties)
 
-    # Act
-    with mock.patch.object(_OpenTelemetrySemanticConventionStability, "_initialize", side_effect=AssertionError):
-        if register_after_setup:
-            consumers["tag"] = consumer_info
-            channel.basic_consume(queue="orders", **{callback_attr: callback})
-        wrapped = getattr(consumer_info, callback_attr) if channel_type is BlockingChannel else consumers["tag"]
-        result = wrapped(channel, method, properties, b"hello")
-
-    # Assert
-    assert result is callback.return_value
-    callback.assert_called_once_with(channel, method, properties, b"hello")
     spans = exporter.get_finished_spans()
     assert len(spans) == 1
     assert spans[0].kind == SpanKind.CONSUMER
