@@ -128,9 +128,8 @@ class CapturingStreamReader(_StreamReaderProxy):
         if self._self_position is None:
             return
         data = args[0] if args else kwargs.get("data")
-        if data is None:
-            # Without the data, the new position is unknown, so stop capturing
-            # instead of corrupting the buffer.
+        if data is None or len(data) > self._self_position:
+            # Stop if the new position is unknown or precedes the start of capture.
             self._self_position = None
             return
         # Bytes read again after this are placed at their original position,

@@ -386,6 +386,17 @@ async def test_unread_data_not_captured_twice():
 
 
 @pytest.mark.asyncio
+async def test_unread_before_capture_start_stops_capture() -> None:
+    stream, buffer = make_stream(b"hello" + b"x" * 1024)
+    # Simulate an earlier middleware reading from the original stream.
+    prefix = await stream.__wrapped__.read(5)
+    with pytest.warns(DeprecationWarning):
+        stream.unread_data(prefix)
+    assert await stream.read() == b"hello" + b"x" * 1024
+    assert buffer.to_attribute_value() is None
+
+
+@pytest.mark.asyncio
 async def test_read_nowait_captured():
     stream, buffer = make_stream(b"hello")
     assert stream.read_nowait() == b"hello"
