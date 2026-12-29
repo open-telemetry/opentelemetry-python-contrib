@@ -51,6 +51,8 @@ class PikaInstrumentor(BaseInstrumentor):  # type: ignore
         tracer: Tracer,
         consume_hook: utils.HookT = utils.dummy_callback,
         sem_conv_opt_in_mode: _StabilityMode = _StabilityMode.DEFAULT,
+        registered_tag: str | None = None,
+        queue: str | None = None,
     ) -> Any:
         consumer_infos = None
         if isinstance(channel, BlockingChannel):
@@ -60,20 +62,29 @@ class PikaInstrumentor(BaseInstrumentor):  # type: ignore
         for consumer_tag, consumer_info in consumer_infos.items():
             callback_attr = PikaInstrumentor.CONSUMER_CALLBACK_ATTR
             consumer_callback = getattr(consumer_info, callback_attr, None)
+            # Non-blocking Pika channels store the callback directly.
+            direct_callback = consumer_callback is None and isinstance(channel, Channel) and callable(consumer_info)
+            if direct_callback:
+                consumer_callback = consumer_info
             if consumer_callback is None:
                 continue
             if hasattr(consumer_callback, "_original_callback"):
                 continue
+            callback_kwargs = {"queue": queue} if consumer_tag == registered_tag and queue is not None else {}
             decorated_callback = utils._decorate_callback(
                 consumer_callback,
                 tracer,
                 consumer_tag,
                 consume_hook,
                 sem_conv_opt_in_mode,
+                **callback_kwargs,
             )
 
             decorated_callback._original_callback = consumer_callback
-            setattr(consumer_info, callback_attr, decorated_callback)
+            if direct_callback:
+                consumer_infos[consumer_tag] = decorated_callback
+            else:
+                setattr(consumer_info, callback_attr, decorated_callback)
 
     @staticmethod
     def _instrument_basic_publish(
@@ -178,7 +189,12 @@ class PikaInstrumentor(BaseInstrumentor):  # type: ignore
     ) -> None:
         def wrapper(wrapped, instance, args, kwargs):
             return_value = wrapped(*args, **kwargs)
-            PikaInstrumentor._instrument_channel_consumers(channel, tracer, consume_hook, sem_conv_opt_in_mode)
+            # Pika < 1 takes the callback before the queue; newer versions take the queue first.
+            queue_index = 0 if PikaInstrumentor.CONSUMER_CALLBACK_ATTR == "on_message_callback" else 1
+            queue = kwargs.get("queue", args[queue_index] if len(args) > queue_index else None)
+            PikaInstrumentor._instrument_channel_consumers(
+                channel, tracer, consume_hook, sem_conv_opt_in_mode, return_value, queue
+            )
             return return_value
 
         wrapt.wrap_function_wrapper(channel, "basic_consume", wrapper)
