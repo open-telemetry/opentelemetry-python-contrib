@@ -43,11 +43,11 @@ from wrapt import (
     wrap_function_wrapper,  # type: ignore[reportUnknownVariableType]
 )
 
-from opentelemetry._logs import Logger, SeverityNumber, get_logger_provider
 from opentelemetry.instrumentation.exceptions.package import _instruments
 from opentelemetry.instrumentation.exceptions.version import __version__
 from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
 from opentelemetry.instrumentation.utils import unwrap
+from opentelemetry.logs import Logger, SeverityNumber, get_logger_provider
 from opentelemetry.semconv.schemas import Schemas
 
 # https://opentelemetry.io/docs/specs/semconv/exceptions/exceptions-logs/

@@ -28,17 +28,17 @@ from typing import Any, Optional
 
 import structlog
 
-from opentelemetry._logs import (
+from opentelemetry.context import get_current
+from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
+from opentelemetry.instrumentation.log_utils import std_to_otel
+from opentelemetry.instrumentation.structlog.package import _instruments
+from opentelemetry.logs import (
     LogRecord,
     NoOpLogger,
     SeverityNumber,
     get_logger,
     get_logger_provider,
 )
-from opentelemetry.context import get_current
-from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
-from opentelemetry.instrumentation.log_utils import std_to_otel
-from opentelemetry.instrumentation.structlog.package import _instruments
 from opentelemetry.semconv.attributes import (
     exception_attributes,
 )
