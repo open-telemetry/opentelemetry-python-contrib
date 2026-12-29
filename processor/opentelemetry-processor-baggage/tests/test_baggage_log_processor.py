@@ -10,8 +10,8 @@ from opentelemetry.processor.baggage import (
     ALLOW_ALL_BAGGAGE_KEYS,
     BaggageLogProcessor,
 )
-from opentelemetry.sdk._logs import LoggerProvider, LogRecordProcessor
-from opentelemetry.sdk._logs.export import (
+from opentelemetry.sdk.logs import LoggerProvider, LogRecordProcessor
+from opentelemetry.sdk.logs.export import (
     BatchLogRecordProcessor,
     InMemoryLogRecordExporter,
 )
@@ -33,6 +33,9 @@ class BaggageLogProcessorTest(unittest.TestCase):
 
     def test_check_the_baggage(self):
         self.assertIsInstance(BaggageLogProcessor(ALLOW_ALL_BAGGAGE_KEYS), LogRecordProcessor)
+
+    def test_logger_provider_shutdown(self) -> None:
+        self.logger_provider.shutdown()
 
     def test_baggage_added_to_log_record(self):
         token = attach(set_baggage("queen", "bee"))

@@ -11,15 +11,15 @@ from collections.abc import Callable
 from contextvars import ContextVar
 from time import time_ns
 
-from opentelemetry._logs import (
+from opentelemetry.context import get_current
+from opentelemetry.instrumentation.log_utils import std_to_otel
+from opentelemetry.logs import (
     LoggerProvider,
     LogRecord,
     NoOpLogger,
     get_logger,
     get_logger_provider,
 )
-from opentelemetry.context import get_current
-from opentelemetry.instrumentation.log_utils import std_to_otel
 from opentelemetry.semconv._incubating.attributes import (
     event_attributes,
 )
@@ -178,7 +178,7 @@ class LoggingHandler(logging.Handler):
             if exctype is not None:
                 attributes[exception_attributes.EXCEPTION_TYPE] = exctype.__name__
             if value is not None and value.args:
-                attributes[exception_attributes.EXCEPTION_MESSAGE] = str(value.args[0])
+                attributes[exception_attributes.EXCEPTION_MESSAGE] = str(value)
             if tb is not None:
                 # https://opentelemetry.io/docs/specs/semconv/exceptions/exceptions-spans/#stacktrace-representation
                 attributes[exception_attributes.EXCEPTION_STACKTRACE] = "".join(

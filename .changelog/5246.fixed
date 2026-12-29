@@ -1,1 +1,0 @@
-`opentelemetry-instrumentation-sqlalchemy`: fix pool connection count drift under `suppress_instrumentation()`

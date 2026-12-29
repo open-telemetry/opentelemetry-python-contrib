@@ -185,6 +185,27 @@ will replace the value of headers such as ``session-id`` and ``set-cookie`` with
 Note:
     Environment variable names to capture http headers are still experimental, and thus are subject to change.
 
+Capture HTTP request body
+*************************
+To capture the HTTP request body in the ``http.request.body.content`` span attribute, pass
+``capture_request_body=True`` to ``instrument()``. ``captured_request_body_size`` sets the maximum number of bytes
+of the body to capture and must be positive. Default is ``1024``.
+
+.. code-block:: python
+
+    from opentelemetry.instrumentation.tornado import TornadoInstrumentor
+
+    TornadoInstrumentor().instrument(capture_request_body=True, captured_request_body_size=4096)
+
+The body is only captured on SERVER spans. Tornado reads the whole body before calling the handler, except for
+handlers decorated with ``tornado.web.stream_request_body``, for which only the chunks passed to ``data_received``
+are captured. The body is recorded as a string for textual content types, else as bytes. Bodies with a
+``Content-Encoding`` are not captured, though a body that Tornado decompressed because of ``decompress_request`` is.
+
+Note:
+    The request body may contain sensitive data. This feature and the attribute are experimental, and thus are
+    subject to change.
+
 .. include:: /_includes/http-semconv.rst
 
 API
@@ -192,8 +213,8 @@ API
 """
 
 from collections import namedtuple
-from collections.abc import Collection, Mapping
-from functools import partial
+from collections.abc import Awaitable, Callable, Collection, Mapping
+from functools import partial, wraps
 from logging import getLogger
 from time import time_ns
 from timeit import default_timer
@@ -245,6 +266,7 @@ from opentelemetry.semconv._incubating.attributes.http_attributes import (
     HTTP_FLAVOR,
     HTTP_HOST,
     HTTP_METHOD,
+    HTTP_REQUEST_BODY_CONTENT,
     HTTP_ROUTE,
     HTTP_SCHEME,
     HTTP_STATUS_CODE,
@@ -283,6 +305,10 @@ from opentelemetry.util.http import (
     redact_url,
     sanitize_method,
 )
+from opentelemetry.util.http._body_capture import (
+    BodyBuffer,
+    create_body_buffer,
+)
 
 from .client import fetch_async  # pylint: disable=E0401
 
@@ -293,6 +319,8 @@ _HANDLER_CONTEXT_KEY = "_otel_trace_context_key"
 _OTEL_PATCHED_KEY = "_otel_patched_key"
 
 _START_TIME = "start_time"
+_METRICS_RECORDED = "metrics_recorded"
+_REQUEST_BODY_BUFFER = "request_body_buffer"
 
 _excluded_urls = get_excluded_urls("TORNADO")
 _traced_request_attrs = get_traced_request_attrs("TORNADO")
@@ -330,6 +358,12 @@ class TornadoInstrumentor(BaseInstrumentor):
         Note that the patch does not apply on every single __init__ call, only the first one for the entire
         process lifetime.
         """
+        captured_request_body_size = kwargs.get("captured_request_body_size", 1024)
+        if captured_request_body_size <= 0:
+            raise ValueError(f"captured_request_body_size must be positive, got {captured_request_body_size}")
+        if not kwargs.get("capture_request_body", False):
+            captured_request_body_size = None
+
         # Initialize semantic conventions opt-in mode
         _OpenTelemetrySemanticConventionStability._initialize()
         sem_conv_opt_in_mode = _OpenTelemetrySemanticConventionStability._get_opentelemetry_stability_opt_in_mode(
@@ -382,6 +416,7 @@ class TornadoInstrumentor(BaseInstrumentor):
                 cls,
                 server_request_hook,
                 sem_conv_opt_in_mode,
+                captured_request_body_size,
             ):
                 self.patched_handlers.append(cls)
             return init(*args, **kwargs)
@@ -526,6 +561,7 @@ def patch_handler_class(
     cls,
     request_hook=None,
     sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
+    captured_request_body_size: int | None = None,
 ):
     if getattr(cls, _OTEL_PATCHED_KEY, False):
         return False
@@ -540,6 +576,7 @@ def patch_handler_class(
             server_histograms,
             request_hook,
             sem_conv_opt_in_mode,
+            captured_request_body_size,
         ),
     )
     _wrap(
@@ -596,6 +633,7 @@ def _prepare(
     server_histograms,
     request_hook,
     sem_conv_opt_in_mode,
+    captured_request_body_size,
     func,
     handler,
     args,
@@ -614,9 +652,53 @@ def _prepare(
     _record_prepare_metrics(server_histograms, handler, sem_conv_opt_in_mode)
 
     ctx = _start_span(tracer, handler, sem_conv_opt_in_mode)
+    if captured_request_body_size is not None:
+        _start_request_body_capture(handler, ctx.span, otel_handler_state, captured_request_body_size)
     if request_hook:
         request_hook(ctx.span, handler)
     return func(*args, **kwargs)
+
+
+def _start_request_body_capture(
+    handler: tornado.web.RequestHandler,
+    span: trace.Span,
+    otel_handler_state: dict,
+    captured_request_body_size: int,
+) -> None:
+    if not (span.is_recording() and span.kind == trace.SpanKind.SERVER):
+        return
+    headers = handler.request.headers
+    body_buffer = create_body_buffer(
+        captured_request_body_size,
+        headers.get("Content-Type"),
+        headers.get("Content-Encoding"),
+    )
+    if body_buffer is None:
+        return
+    # Tornado reads the whole body before prepare, except for handlers that
+    # stream it to data_received, in which case the body is empty here.
+    body_buffer.write(0, handler.request.body or b"")
+    otel_handler_state[_REQUEST_BODY_BUFFER] = body_buffer
+    # Wrap the method on the handler instead of its class so that chunks are
+    # captured exactly once when a subclass overrides it, whether or not the
+    # override calls super().
+    handler.data_received = _get_capturing_data_received(handler.data_received, body_buffer)
+
+
+def _get_capturing_data_received(
+    data_received: Callable[[bytes], Awaitable[None] | None],
+    body_buffer: BodyBuffer,
+) -> Callable[[bytes], Awaitable[None] | None]:
+    position = 0
+
+    @wraps(data_received)
+    def capturing_data_received(chunk: bytes) -> Awaitable[None] | None:
+        nonlocal position
+        body_buffer.write(position, chunk)
+        position += len(chunk)
+        return data_received(chunk)
+
+    return capturing_data_received
 
 
 def _on_finish(
@@ -664,7 +746,8 @@ def _log_exception(
     if len(args) == 3:
         error = args[1]
 
-    _record_on_finish_metrics(server_histograms, handler, error, sem_conv_opt_in_mode)
+    if handler._headers_written or isinstance(handler, tornado.websocket.WebSocketHandler):
+        _record_on_finish_metrics(server_histograms, handler, error, sem_conv_opt_in_mode)
 
     _finish_span(tracer, handler, error, sem_conv_opt_in_mode)
     return func(*args, **kwargs)
@@ -845,11 +928,26 @@ def _finish_span(tracer, handler, error, sem_conv_opt_in_mode):
             custom_attributes = _collect_custom_response_headers_attributes(handler._headers)
             if len(custom_attributes) > 0:
                 ctx.span.set_attributes(custom_attributes)
+        _set_request_body_attribute(ctx.span, handler)
 
     ctx.activation.__exit__(*finish_args)  # pylint: disable=unnecessary-dunder-call
     if ctx.token:
         context.detach(ctx.token)
     delattr(handler, _HANDLER_CONTEXT_KEY)
+
+
+def _set_request_body_attribute(span: trace.Span, handler: tornado.web.RequestHandler) -> None:
+    otel_handler_state = getattr(handler, _HANDLER_STATE_KEY, None)
+    if otel_handler_state is None:
+        return
+    body_buffer: BodyBuffer | None = otel_handler_state.get(_REQUEST_BODY_BUFFER)
+    if body_buffer is None:
+        return
+    # The wrapper references the handler, so remove it to not leave a cycle.
+    handler.__dict__.pop("data_received", None)
+    body = body_buffer.to_attribute_value()
+    if body is not None:
+        span.set_attribute(HTTP_REQUEST_BODY_CONTENT, body)
 
 
 def _record_prepare_metrics(server_histograms, handler, sem_conv_opt_in_mode):
@@ -879,9 +977,15 @@ def _record_prepare_metrics(server_histograms, handler, sem_conv_opt_in_mode):
 
 
 def _record_on_finish_metrics(server_histograms, handler, error, sem_conv_opt_in_mode):
-    otel_handler_state = getattr(handler, _HANDLER_STATE_KEY, None) or {}
-    if otel_handler_state.get("exclude_request"):
+    otel_handler_state = getattr(handler, _HANDLER_STATE_KEY, None)
+    if otel_handler_state is None:
+        otel_handler_state = {}
+        setattr(handler, _HANDLER_STATE_KEY, otel_handler_state)
+    # Tornado calls both log_exception and on_finish for a failed request,
+    # record metrics only from whichever runs first.
+    if otel_handler_state.get("exclude_request") or otel_handler_state.get(_METRICS_RECORDED):
         return
+    otel_handler_state[_METRICS_RECORDED] = True
     start_time = otel_handler_state.get(_START_TIME, None) or default_timer()
     elapsed_time_s = default_timer() - start_time
     elapsed_time_ms = round(elapsed_time_s * 1000)
@@ -889,13 +993,14 @@ def _record_on_finish_metrics(server_histograms, handler, error, sem_conv_opt_in
     response_size = int(handler._headers.get("Content-Length", 0))
     status_code = handler.get_status()
 
-    if isinstance(error, tornado.web.HTTPError):
-        status_code = error.status_code
+    if error is not None and not handler._headers_written:
+        # send_error runs after log_exception returns
+        status_code = error.status_code if isinstance(error, tornado.web.HTTPError) else 500
 
     # Record old semconv metrics
     if _report_old(sem_conv_opt_in_mode):
         metric_attributes_old = _create_metric_attributes_old(handler)
-        if isinstance(error, tornado.web.HTTPError):
+        if error is not None:
             metric_attributes_old[HTTP_STATUS_CODE] = status_code
 
         server_histograms["old_response_size"].record(response_size, attributes=metric_attributes_old)
@@ -914,7 +1019,7 @@ def _record_on_finish_metrics(server_histograms, handler, error, sem_conv_opt_in
     # Record new semconv metrics
     if _report_new(sem_conv_opt_in_mode):
         metric_attributes_new = _create_metric_attributes_new(handler)
-        if isinstance(error, tornado.web.HTTPError):
+        if error is not None:
             metric_attributes_new[HTTP_RESPONSE_STATUS_CODE] = status_code
 
         server_histograms["new_response_size"].record(response_size, attributes=metric_attributes_new)
