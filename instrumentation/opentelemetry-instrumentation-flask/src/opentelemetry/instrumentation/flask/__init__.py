@@ -371,13 +371,11 @@ def _rewrapped_app(
         # update_name later but that API is "highly discouraged" so
         # we better avoid it.
         wrapped_app_environ[_ENVIRON_STARTTIME_KEY] = time_ns()
-        body_buffer = None
         if capture_request_body:
-            body_buffer = otel_wsgi._wrap_request_body(
+            wrapped_app_environ[_ENVIRON_REQUEST_BODY_KEY] = otel_wsgi._wrap_request_body(
                 wrapped_app_environ,
                 captured_request_body_size,
             )
-        wrapped_app_environ[_ENVIRON_REQUEST_BODY_KEY] = body_buffer
         start = default_timer()
         attributes = otel_wsgi.collect_request_attributes(wrapped_app_environ, sem_conv_opt_in_mode)
         active_requests_count_attrs = otel_wsgi._parse_active_request_count_attrs(
@@ -567,9 +565,10 @@ def _wrapped_teardown_request(
 
         try:
             body_buffer = flask.request.environ.get(_ENVIRON_REQUEST_BODY_KEY)
-            span = flask.request.environ.get(_ENVIRON_SPAN_KEY)
-            if span is not None and span.is_recording() and span.kind == trace.SpanKind.SERVER:
-                otel_wsgi._set_request_body_attribute(span, body_buffer)
+            if body_buffer is not None:
+                span = flask.request.environ.get(_ENVIRON_SPAN_KEY)
+                if span is not None and span.is_recording() and span.kind == trace.SpanKind.SERVER:
+                    otel_wsgi._set_request_body_attribute(span, body_buffer)
 
             # For Flask 3.1+, check if this is a streaming response that might
             # have already been cleaned up to prevent double cleanup
