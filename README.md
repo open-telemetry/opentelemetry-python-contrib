@@ -47,7 +47,7 @@ The Python auto-instrumentation libraries for [OpenTelemetry](https://openteleme
   * [Releasing a package as `1.0` stable](#releasing-a-package-as-10-stable)
 * [Semantic Convention status of instrumentations](#semantic-convention-status-of-instrumentations)
 * [Contributing](#contributing)
-* [Thanks to all the people who already contributed](#thanks-to-all-the-people-who-already-contributed)
+* [Thanks to all of our contributors](#thanks-to-all-of-our-contributors)
 
 ## Installation
 
