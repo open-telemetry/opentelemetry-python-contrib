@@ -564,6 +564,139 @@ class TestUrllibMetricsInstrumentation(TestBase):
                 ),
             )
 
+    def test_bytesio_seeked_request_body_size_metrics(self):
+        body = io.BytesIO(b"foobar")
+        body.seek(3)
+        req = request.Request(
+            self.URL_POST,
+            data=body,
+            headers={"Content-Length": "3"},
+        )
+        with request.urlopen(req) as result:
+            metrics = self.get_sorted_metrics(SCOPE)
+            self.assertEqual(len(metrics), 3)
+            (_, client_request_size, _) = metrics
+
+            self.assertEqual(
+                client_request_size.name,
+                MetricInstruments.HTTP_CLIENT_REQUEST_SIZE,
+            )
+            self.assert_metric_expected(
+                client_request_size,
+                self.create_histogram_data_points(
+                    3,
+                    attributes={
+                        "http.status_code": int(result.code),
+                        "http.method": "POST",
+                        "http.url": str(result.url),
+                        "http.flavor": "1.1",
+                        "http.scheme": "http",
+                        "http.host": "mock",
+                        "net.peer.name": "mock",
+                        "net.peer.port": 80,
+                    },
+                ),
+            )
+
+    def test_bytesio_seeked_request_body_size_metrics_new_semconv(self):
+        body = io.BytesIO(b"foobar")
+        body.seek(3)
+        req = request.Request(
+            self.URL_POST,
+            data=body,
+            headers={"Content-Length": "3"},
+        )
+        with request.urlopen(req) as result:
+            metrics = self.get_sorted_metrics(SCOPE)
+            self.assertEqual(len(metrics), 3)
+            (client_request_body_size, _, _) = metrics
+
+            self.assertEqual(
+                client_request_body_size.name,
+                HTTP_CLIENT_REQUEST_BODY_SIZE,
+            )
+            self.assert_metric_expected(
+                client_request_body_size,
+                self.create_histogram_data_points(
+                    3,
+                    attributes={
+                        "http.response.status_code": int(result.code),
+                        "http.request.method": "POST",
+                        "network.protocol.version": "1.1",
+                        "server.address": "mock",
+                        "server.port": 80,
+                    },
+                ),
+            )
+
+    def test_bytesio_at_eof_request_body_size_metrics(self):
+        body = io.BytesIO(b"foobar")
+        body.seek(6)
+        req = request.Request(
+            self.URL_POST,
+            data=body,
+            headers={"Content-Length": "0"},
+        )
+        with request.urlopen(req) as result:
+            metrics = self.get_sorted_metrics(SCOPE)
+            self.assertEqual(len(metrics), 3)
+            (_, client_request_size, _) = metrics
+
+            self.assertEqual(
+                client_request_size.name,
+                MetricInstruments.HTTP_CLIENT_REQUEST_SIZE,
+            )
+            self.assert_metric_expected(
+                client_request_size,
+                self.create_histogram_data_points(
+                    0,
+                    attributes={
+                        "http.status_code": int(result.code),
+                        "http.method": "POST",
+                        "http.url": str(result.url),
+                        "http.flavor": "1.1",
+                        "http.scheme": "http",
+                        "http.host": "mock",
+                        "net.peer.name": "mock",
+                        "net.peer.port": 80,
+                    },
+                ),
+            )
+
+    def test_bytesio_past_eof_request_body_size_metrics(self):
+        body = io.BytesIO(b"foobar")
+        body.seek(9)
+        req = request.Request(
+            self.URL_POST,
+            data=body,
+            headers={"Content-Length": "0"},
+        )
+        with request.urlopen(req) as result:
+            metrics = self.get_sorted_metrics(SCOPE)
+            self.assertEqual(len(metrics), 3)
+            (_, client_request_size, _) = metrics
+
+            self.assertEqual(
+                client_request_size.name,
+                MetricInstruments.HTTP_CLIENT_REQUEST_SIZE,
+            )
+            self.assert_metric_expected(
+                client_request_size,
+                self.create_histogram_data_points(
+                    0,
+                    attributes={
+                        "http.status_code": int(result.code),
+                        "http.method": "POST",
+                        "http.url": str(result.url),
+                        "http.flavor": "1.1",
+                        "http.scheme": "http",
+                        "http.host": "mock",
+                        "net.peer.name": "mock",
+                        "net.peer.port": 80,
+                    },
+                ),
+            )
+
     def test_spooled_temporary_file_request_body_size_metrics(self):
         with tempfile.SpooledTemporaryFile() as body:
             body.write(b"foobar")

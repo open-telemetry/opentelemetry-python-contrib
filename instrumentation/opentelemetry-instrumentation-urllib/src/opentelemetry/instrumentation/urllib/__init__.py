@@ -510,7 +510,7 @@ def _get_body_size(data: object) -> int | None:
     if isinstance(data, Sized):
         return len(data)
     if isinstance(data, io.BytesIO) and not data.closed:
-        return data.getbuffer().nbytes
+        return max(0, data.getbuffer().nbytes - data.tell())
     return None
 
 
