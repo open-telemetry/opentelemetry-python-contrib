@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-pyramid`: include the HTTP method in matched route span names

@@ -8,8 +8,6 @@ from unittest.mock import Mock, patch
 
 from typing_extensions import Never
 
-from opentelemetry._logs import NoOpLoggerProvider, SeverityNumber
-from opentelemetry._logs import get_logger as APIGetLogger
 from opentelemetry.attributes import BoundedAttributes
 from opentelemetry.instrumentation.logging import LoggingInstrumentor, _get_log_level
 from opentelemetry.instrumentation.logging.handler import (
@@ -17,13 +15,15 @@ from opentelemetry.instrumentation.logging.handler import (
     LoggingHandler,
     _setup_logging_handler,
 )
+from opentelemetry.logs import NoOpLoggerProvider, SeverityNumber
+from opentelemetry.logs import get_logger as APIGetLogger
 from opentelemetry.sdk import trace
-from opentelemetry.sdk._logs import (
+from opentelemetry.sdk.environment_variables import OTEL_ATTRIBUTE_COUNT_LIMIT
+from opentelemetry.sdk.logs import (
     LoggerProvider,
     LogRecordProcessor,
     ReadableLogRecord,
 )
-from opentelemetry.sdk.environment_variables import OTEL_ATTRIBUTE_COUNT_LIMIT
 from opentelemetry.semconv.attributes import (
     code_attributes,
     exception_attributes,

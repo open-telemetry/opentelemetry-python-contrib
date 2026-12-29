@@ -3,8 +3,7 @@
 
 from unittest import TestCase
 
-from opentelemetry._logs import SeverityNumber
-from opentelemetry.instrumentation.log_utils import std_to_otel
+from opentelemetry.instrumentation.log_utils import SeverityNumber, std_to_otel
 
 
 class TestLogUtils(TestCase):
