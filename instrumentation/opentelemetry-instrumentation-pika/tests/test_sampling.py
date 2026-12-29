@@ -6,7 +6,10 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
-from pika.adapters.blocking_connection import _ConsumerDeliveryEvt
+from pika.adapters.blocking_connection import (
+    _ConsumerDeliveryEvt,
+    _QueueConsumerGeneratorInfo,
+)
 from pika.spec import Basic, BasicProperties
 
 from opentelemetry import context
@@ -38,7 +41,7 @@ class TestPikaSampling(TestBase):
             decorated = utils._decorate_callback(callback, self.tracer, "task")
             return decorated(self.channel, method, properties, b"body")
         event = _ConsumerDeliveryEvt(method, properties, b"body")
-        generator_info = SimpleNamespace(consumer_tag="consumer")
+        generator_info = _QueueConsumerGeneratorInfo(params=("queue", False, False), consumer_tag="consumer")
         proxy = utils.ReadyMessagesDequeProxy(deque([event]), generator_info, self.tracer, callback)
         try:
             return proxy.popleft()
