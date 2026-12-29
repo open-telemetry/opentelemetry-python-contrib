@@ -109,16 +109,16 @@ class CapturingStreamReader(_StreamReaderProxy):
     # The iterators read through methods of the stream they are created from,
     # so create them from the proxy to see those reads.
     def __aiter__(self) -> Any:
-        return type(self.__wrapped__).__aiter__(self)
+        return StreamReader.__aiter__(self)
 
     def iter_chunked(self, *args: Any, **kwargs: Any) -> Any:
-        return type(self.__wrapped__).iter_chunked(self, *args, **kwargs)
+        return StreamReader.iter_chunked(self, *args, **kwargs)
 
     def iter_any(self, *args: Any, **kwargs: Any) -> Any:
-        return type(self.__wrapped__).iter_any(self, *args, **kwargs)
+        return StreamReader.iter_any(self, *args, **kwargs)
 
     def iter_chunks(self, *args: Any, **kwargs: Any) -> Any:
-        return type(self.__wrapped__).iter_chunks(self, *args, **kwargs)
+        return StreamReader.iter_chunks(self, *args, **kwargs)
 
     async def _self_readuntil(self, *args: Any, **kwargs: Any) -> bytes:
         return await self._self_capture_read(self.__wrapped__.readuntil(*args, **kwargs))
