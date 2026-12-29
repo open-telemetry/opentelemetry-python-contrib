@@ -64,6 +64,7 @@ def _decorate_callback(
     task_name: str,
     consume_hook: HookT = dummy_callback,
     sem_conv_opt_in_mode: _StabilityMode = _StabilityMode.DEFAULT,
+    queue: str | None = None,
 ) -> Callable[[Channel, Basic.Deliver, BasicProperties, bytes], Any]:
     def decorated_callback(
         channel: Channel,
@@ -88,7 +89,7 @@ def _decorate_callback(
             task_name=task_name,
             operation=MessagingOperationValues.RECEIVE,
             sem_conv_opt_in_mode=sem_conv_opt_in_mode,
-            destination_name=_get_destination_name(method.exchange, method.routing_key),
+            destination_name=_get_consumer_destination_name(method.exchange, method.routing_key, queue),
             operation_type=messaging_attributes.MessagingOperationTypeValues.PROCESS,
         )
         try:
@@ -200,7 +201,8 @@ def _generate_span_name(
     operation_type: messaging_attributes.MessagingOperationTypeValues | None = None,
 ) -> str:
     if _report_new(sem_conv_opt_in_mode):
-        return f"{_get_operation_name(operation, operation_type)} {task_name}"
+        operation_name = _get_operation_name(operation, operation_type)
+        return f"{operation_name} {task_name}" if task_name else operation_name
     if not operation:
         return f"{task_name} send"
     return f"{task_name} {operation.value}"
@@ -210,6 +212,13 @@ def _get_destination_name(exchange: str, routing_key: str) -> str:
     if exchange and routing_key:
         return f"{exchange}:{routing_key}"
     return exchange or routing_key or "amq.default"
+
+
+def _get_consumer_destination_name(exchange: str, routing_key: str, queue: str | None) -> str:
+    # Receive/process destinations include the queue, when known.
+    if queue == routing_key:
+        queue = None
+    return ":".join(part for part in (exchange, routing_key, queue) if part)
 
 
 def _get_operation_name(
@@ -324,7 +333,9 @@ class ReadyMessagesDequeProxy(ObjectProxy):
                     task_name=self._self_queue_consumer_generator.consumer_tag,
                     operation=MessagingOperationValues.RECEIVE,
                     sem_conv_opt_in_mode=self._self_sem_conv_opt_in_mode,
-                    destination_name=_get_destination_name(method.exchange, method.routing_key),
+                    destination_name=_get_consumer_destination_name(
+                        method.exchange, method.routing_key, self._self_queue_consumer_generator.params[0]
+                    ),
                     operation_type=messaging_attributes.MessagingOperationTypeValues.RECEIVE,
                 )
                 try:
