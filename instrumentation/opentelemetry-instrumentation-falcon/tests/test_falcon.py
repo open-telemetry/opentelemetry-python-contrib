@@ -1,9 +1,12 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 #
+import http
+import unittest
 from timeit import default_timer
 from unittest.mock import Mock, patch
 
+import falcon
 import pytest
 from falcon import __version__ as _falcon_version
 from falcon import testing
@@ -168,6 +171,27 @@ class TestFalconBase(TestBase):
 class TestFalconInstrumentation(TestFalconBase, WsgiTestBase):
     def test_get(self):
         self._test_method("GET")
+
+    @unittest.skipIf(
+        _parsed_falcon_version < package_version.parse("3.0.0"),
+        "Falcon 3+ allows int and HTTPStatus values for resp.status",
+    )
+    def test_numeric_and_enum_status(self):
+        for status in (200, http.HTTPStatus.ACCEPTED):
+
+            class StatusResource:
+                def on_get(self, req, resp):
+                    resp.status = status
+                    resp.text = "hi"
+
+            app = falcon.App()
+            app.add_route("/", StatusResource())
+            result = testing.TestClient(app).simulate_get("/")
+            self.assertEqual(result.status_code, int(status))
+            spans = self.memory_exporter.get_finished_spans()
+            self.assertEqual(len(spans), 1)
+            self.assertEqual(spans[0].attributes[HTTP_STATUS_CODE], int(status))
+            self.memory_exporter.clear()
 
     def test_get_new_semconv(self):
         self._test_method("GET", old_semconv=False, new_semconv=True)

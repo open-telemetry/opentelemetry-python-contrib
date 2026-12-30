@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-falcon`: Convert numeric and `http.HTTPStatus` values of `resp.status` to a WSGI status string on Falcon 3+ instead of failing with `AttributeError`

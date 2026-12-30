@@ -458,6 +458,10 @@ class _TraceMiddleware:
             return
 
         status = resp.status
+        # Falcon 3+ allows resp.status to be an int or an http.HTTPStatus.
+        # otel_wsgi.add_response_attributes expects a PEP 3333 status string.
+        if not isinstance(status, str) and _falcon_version > 2:
+            status = falcon.code_to_http_status(status)
         if resource is None:
             status = falcon.HTTP_404
         else:
