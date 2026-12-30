@@ -125,7 +125,12 @@ class Boto3SQSInstrumentor(BaseInstrumentor):
                 Boto3SQSInstrumentor.current_context_token = None
                 Boto3SQSInstrumentor.current_span_related_to_token = None
             started_span = Boto3SQSInstrumentor.received_messages_spans.get(receipt_handle)
-            if started_span is None and self._instrumentor is not None and self._queue_name is not None and self._queue_url is not None:
+            if (
+                started_span is None
+                and self._instrumentor is not None
+                and self._queue_name is not None
+                and self._queue_url is not None
+            ):
                 started_span = self._instrumentor._create_processing_span(
                     self._queue_name, self._queue_url, receipt_handle, retval
                 )
