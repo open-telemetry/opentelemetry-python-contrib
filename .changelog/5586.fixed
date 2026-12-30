@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-falcon`: Normalize non-string and code-only `resp.status` values (`int`, `http.HTTPStatus`, `"200"`) with `falcon.code_to_http_status` on Falcon 3+ to prevent `AttributeError` / `ValueError`.

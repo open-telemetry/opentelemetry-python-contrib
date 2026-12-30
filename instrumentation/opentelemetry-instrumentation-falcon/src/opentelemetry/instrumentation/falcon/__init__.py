@@ -470,15 +470,15 @@ class _TraceMiddleware:
                 if "HTTPNotFound" in exc_type.__name__:
                     status = falcon.HTTP_404
                 elif isinstance(exc, (falcon.HTTPError, falcon.HTTPStatus)):
-                    try:
-                        if _falcon_version > 2:
-                            status = falcon.code_to_http_status(exc.status)
-                        else:
-                            status = exc.status
-                    except ValueError:
-                        status = falcon.HTTP_500
+                    status = exc.status
                 else:
                     status = falcon.HTTP_500
+
+        if _falcon_version > 2 and (not isinstance(status, str) or " " not in status):
+            try:
+                status = falcon.code_to_http_status(status)
+            except ValueError:
+                status = falcon.HTTP_500
 
         # Falcon 1 does not support response headers. So
         # send an empty dict.
