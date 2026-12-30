@@ -10,8 +10,8 @@ from opentelemetry.processor.baggage import (
     ALLOW_ALL_BAGGAGE_KEYS,
     BaggageLogProcessor,
 )
-from opentelemetry.sdk._logs import LoggerProvider, LogRecordProcessor
-from opentelemetry.sdk._logs.export import (
+from opentelemetry.sdk.logs import LoggerProvider, LogRecordProcessor
+from opentelemetry.sdk.logs.export import (
     BatchLogRecordProcessor,
     InMemoryLogRecordExporter,
 )

@@ -19,6 +19,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- changelog start -->
 
+## Version 1.46.2/0.67b2 (2026-12-17)
+
+### Fixed
+
+- `opentelemetry-instrumentation`: add type annotations to
+  `BaseInstrumentor.__new__`
+  ([#5441](https://github.com/open-telemetry/opentelemetry-python-contrib/pull/5441))
+- `opentelemetry-instrumentation-logging`: Use `opentelemetry.logs` to avoid
+  import deprecation warnings and require `opentelemetry-api >= 1.46`.
+  ([#5445](https://github.com/open-telemetry/opentelemetry-python-contrib/pull/5445))
+- `opentelemetry-instrumentation-botocore`: Use `opentelemetry.logs` to avoid
+  import deprecation warnings and require `opentelemetry-api >= 1.46`.
+  ([#5448](https://github.com/open-telemetry/opentelemetry-python-contrib/pull/5448))
+- `opentelemetry-instrumentation-structlog`: use stable logs API, requiring
+  1.46.0 as `opentelemetry-api` baseline
+  ([#5475](https://github.com/open-telemetry/opentelemetry-python-contrib/pull/5475))
+- `opentelemetry-instrumentation-exceptions`: use stable logs API, requires
+  bumping opentelemetry-api baseline to 1.46.0
+  ([#5476](https://github.com/open-telemetry/opentelemetry-python-contrib/pull/5476))
+- `opentelemetry-processor-baggage`: use stable logs API, requiring 1.46.0 as
+  `opentelemetry-sdk` baseline
+  ([#5479](https://github.com/open-telemetry/opentelemetry-python-contrib/pull/5479))
+
 ## Version 1.46.1/0.67b1 (2026-12-04)
 
 ## Version 1.46.0/0.67b0 (2026-12-04)
