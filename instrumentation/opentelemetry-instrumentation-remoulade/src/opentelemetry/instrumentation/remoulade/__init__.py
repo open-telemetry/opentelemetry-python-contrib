@@ -102,6 +102,14 @@ class _InstrumentationMiddleware(Middleware):
         activation.__exit__(None, None, None)
         utils.detach_span(self._span_registry, message.message_id)
 
+    # remoulade emits these instead of after_process_message when a middleware
+    # stops the message from being processed
+    def after_skip_message(self, _broker, message):
+        self.after_process_message(_broker, message)
+
+    def after_message_canceled(self, _broker, message):
+        self.after_process_message(_broker, message)
+
     def before_enqueue(self, _broker, message, delay):
         retry_count = message.options.get("retries", 0)
         operation_name = utils.get_operation_name("before_enqueue", retry_count)
