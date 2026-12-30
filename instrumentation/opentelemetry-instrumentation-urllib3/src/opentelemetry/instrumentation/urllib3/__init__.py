@@ -183,6 +183,7 @@ import typing
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from inspect import BoundArguments
+from logging import getLogger
 from timeit import default_timer
 
 import urllib3.connectionpool
@@ -242,6 +243,7 @@ from opentelemetry.util.http import (
 )
 from opentelemetry.util.http.httplib import set_ip_on_next_http_connection
 
+_logger = getLogger(__name__)
 _excluded_urls_from_env = get_excluded_urls("URLLIB3")
 
 
@@ -281,6 +283,16 @@ _ResponseHookT = (
     ]
     | None
 )
+
+
+def _execute_hook(hook: Callable[..., None], *args: typing.Any) -> None:
+    try:
+        hook(*args)
+    # pylint: disable-next=broad-exception-caught
+    except Exception:
+        # A logging handler may itself use urllib3 and trigger the hook again
+        with suppress_http_instrumentation():
+            _logger.warning("Exception raised by hook %r", hook, exc_info=True)
 
 
 class URLLib3Instrumentor(BaseInstrumentor):
@@ -470,7 +482,8 @@ def _instrument(
             set_ip_on_next_http_connection(span),
         ):
             if callable(request_hook):
-                request_hook(
+                _execute_hook(
+                    request_hook,
                     span,
                     instance,
                     RequestInfo(
@@ -493,7 +506,7 @@ def _instrument(
             _set_status_code_attribute(span, response.status, metric_attributes, sem_conv_opt_in_mode)
 
             if callable(response_hook):
-                response_hook(span, instance, response)
+                _execute_hook(response_hook, span, instance, response)
 
             request_size = _get_body_size(body)
             response_size = int(response.headers.get("Content-Length", 0))

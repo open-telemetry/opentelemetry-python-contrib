@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import logging
 import typing
 from unittest import mock
 
@@ -21,6 +22,7 @@ from opentelemetry.instrumentation.urllib3 import (
     URLLib3Instrumentor,
 )
 from opentelemetry.instrumentation.utils import (
+    is_http_instrumentation_enabled,
     suppress_http_instrumentation,
     suppress_instrumentation,
 )
@@ -502,6 +504,61 @@ class TestURLLib3Instrumentor(TestBase):
         self.assertEqual(span.name, "name set from hook")
         self.assertIn("response_hook_attr", span.attributes)
         self.assertEqual(span.attributes["response_hook_attr"], "value")
+
+    def test_request_hook_exception(self):
+        def request_hook(span, pool, request_info):
+            raise ValueError("request hook failed")
+
+        URLLib3Instrumentor().uninstrument()
+        URLLib3Instrumentor().instrument(request_hook=request_hook)
+        with self.assertLogs("opentelemetry.instrumentation.urllib3", level="WARNING") as logs:
+            response = self.perform_request(self.HTTP_URL)
+        self.assertEqual(b"Hello!", response.data)
+
+        span = self.assert_span()
+
+        self.assertEqual(span.status.status_code, trace.status.StatusCode.UNSET)
+        self.assertEqual(len(span.events), 0)
+        self.assertIn("request_hook", logs.output[0])
+
+    def test_response_hook_exception(self):
+        def response_hook(span, pool, response):
+            raise ValueError("response hook failed")
+
+        URLLib3Instrumentor().uninstrument()
+        URLLib3Instrumentor().instrument(response_hook=response_hook)
+        with self.assertLogs("opentelemetry.instrumentation.urllib3", level="WARNING") as logs:
+            response = self.perform_request(self.HTTP_URL)
+        self.assertEqual(b"Hello!", response.data)
+
+        span = self.assert_span()
+
+        self.assertEqual(span.status.status_code, trace.status.StatusCode.UNSET)
+        self.assertEqual(len(span.events), 0)
+        self.assertIs(type(span.attributes["http.status_code"]), int)
+        self.assertEqual(span.attributes["http.status_code"], 200)
+        self.assertIn("response_hook", logs.output[0])
+
+    def test_hook_exception_logged_with_instrumentation_suppressed(self):
+        enabled_in_emit = []
+
+        class RecordingHandler(logging.Handler):
+            def emit(self, record):
+                enabled_in_emit.append(is_http_instrumentation_enabled())
+
+        def request_hook(span, pool, request_info):
+            raise ValueError("request hook failed")
+
+        logger = logging.getLogger("opentelemetry.instrumentation.urllib3")
+        handler = RecordingHandler()
+        logger.addHandler(handler)
+        self.addCleanup(logger.removeHandler, handler)
+
+        URLLib3Instrumentor().uninstrument()
+        URLLib3Instrumentor().instrument(request_hook=request_hook)
+        self.perform_request(self.HTTP_URL)
+
+        self.assertEqual(enabled_in_emit, [False])
 
     def test_request_hook_params(self):
         def request_hook(
