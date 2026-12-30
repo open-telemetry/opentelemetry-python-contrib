@@ -68,8 +68,10 @@ def _get_db_name_from_cursor_or_conn(vendor, conn, cursor):
 
 def _get_mysql_db_name(cursor):
     """Extract database name from MySQL cursor."""
-    # mysql-connector with c-extension uses _cnx
-    connection = getattr(cursor, "connection", None) or getattr(cursor, "_cnx", None)
+    # MySQL Connector/Python uses _cnx or _connection depending on the version.
+    connection = (
+        getattr(cursor, "connection", None) or getattr(cursor, "_cnx", None) or getattr(cursor, "_connection", None)
+    )
     if not connection:
         return None
     if hasattr(connection, "database"):

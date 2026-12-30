@@ -1040,6 +1040,12 @@ class TestSqlalchemyInstrumentation(TestBase):
         result = _get_db_name_from_cursor_or_conn("mysql", mock_connection, mock_cursor)
         self.assertEqual(result, "mysql_cnx_db")
 
+    def test_get_db_name_from_cursor_or_conn_mysql_with_private_connection(self) -> None:
+        cursor = mock.Mock(spec=["_connection"])
+        cursor._connection.database = "mysql_test_db"
+        result = _get_db_name_from_cursor_or_conn("mysql", mock.Mock(), cursor)
+        self.assertEqual(result, "mysql_test_db")
+
     def test_get_db_name_from_cursor_or_conn_mssql_with_database_attr(self):
         mock_cursor = mock.Mock()
         mock_connection = mock.Mock()
