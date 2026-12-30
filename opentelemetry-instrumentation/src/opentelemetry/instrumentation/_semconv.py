@@ -737,6 +737,16 @@ def _set_net_transport(
 # General
 
 
+def _set_span_status(span: Span, status: Status) -> None:
+    """Set span status unless it is already defined or the new status is UNSET."""
+    if status.status_code is StatusCode.UNSET:
+        return
+    # trace.Span does not define .status (only SDK ReadableSpan does), so fall back to set_status when absent.
+    current_status = getattr(span, "status", None)
+    if not isinstance(current_status, Status) or current_status.status_code is StatusCode.UNSET:
+        span.set_status(status)
+
+
 def _set_status(
     span: Span,
     metrics_attributes: MutableMapping[str, AttributeValue],
@@ -751,11 +761,12 @@ def _set_status(
         if span.is_recording():
             if _report_new(sem_conv_opt_in_mode):
                 span.set_attribute(ERROR_TYPE, status_code_str)
-            span.set_status(
+            _set_span_status(
+                span,
                 Status(
                     StatusCode.ERROR,
                     "Non-integer HTTP status: " + status_code_str,
-                )
+                ),
             )
     else:
         status = http_status_to_status_code(status_code, server_span=server_span)
@@ -773,7 +784,7 @@ def _set_status(
                     span.set_attribute(ERROR_TYPE, status_code_str)
                 metrics_attributes[ERROR_TYPE] = status_code_str
         if span.is_recording():
-            span.set_status(Status(status))
+            _set_span_status(span, Status(status))
 
 
 def _get_schema_url(mode: _StabilityMode) -> str:

@@ -3,7 +3,7 @@
 
 import os
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, create_autospec, patch
 
 from opentelemetry.instrumentation._semconv import (
     _DB_STATEMENT_PARAMETERS,
@@ -29,6 +29,7 @@ from opentelemetry.instrumentation._semconv import (
     _set_status,
     _StabilityMode,
 )
+from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.semconv._incubating.attributes import messaging_attributes
 from opentelemetry.semconv._incubating.attributes.db_attributes import (
     DB_NAME,
@@ -50,7 +51,8 @@ from opentelemetry.semconv.attributes.network_attributes import (
     NETWORK_TRANSPORT,
 )
 from opentelemetry.semconv.trace import MessagingOperationValues, SpanAttributes
-from opentelemetry.trace.status import StatusCode
+from opentelemetry.trace import Span
+from opentelemetry.trace.status import Status, StatusCode
 
 
 def stability_mode(mode):
@@ -569,6 +571,98 @@ class TestOpenTelemetrySemConvStabilityHTTP(TestCase):
         # Verify status code set for metrics independent of tracing decision
         self.assertIn("http.status_code", metrics_attributes)
         self.assertIn("http.response.status_code", metrics_attributes)
+
+    @staticmethod
+    def _recording_span():
+        return TracerProvider().get_tracer(__name__).start_span("test")
+
+    def test_set_status_sets_error_when_status_unset(self):
+        span = self._recording_span()
+        _set_status(
+            span=span,
+            metrics_attributes={},
+            status_code=500,
+            status_code_str="500",
+            server_span=True,
+            sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
+        )
+        self.assertEqual(span.status.status_code, StatusCode.ERROR)
+        self.assertIsNone(span.status.description)
+
+    def test_set_status_success_leaves_status_unset(self):
+        span = self._recording_span()
+        with patch.object(span, "set_status", wraps=span.set_status) as mock_set_status:
+            _set_status(
+                span=span,
+                metrics_attributes={},
+                status_code=200,
+                status_code_str="200",
+                server_span=True,
+                sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
+            )
+        mock_set_status.assert_not_called()
+        self.assertEqual(span.status.status_code, StatusCode.UNSET)
+
+    def test_set_status_preserves_existing_ok_status(self):
+        span = self._recording_span()
+        span.set_status(Status(StatusCode.OK))
+        with patch.object(span, "set_status", wraps=span.set_status) as mock_set_status:
+            _set_status(
+                span=span,
+                metrics_attributes={},
+                status_code=500,
+                status_code_str="500",
+                server_span=True,
+                sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
+            )
+        mock_set_status.assert_not_called()
+        self.assertEqual(span.status.status_code, StatusCode.OK)
+
+    def test_set_status_preserves_existing_error_status_and_description(self):
+        span = self._recording_span()
+        span.set_status(Status(StatusCode.ERROR, "original error description"))
+        with patch.object(span, "set_status", wraps=span.set_status) as mock_set_status:
+            _set_status(
+                span=span,
+                metrics_attributes={},
+                status_code=500,
+                status_code_str="500",
+                server_span=True,
+                sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
+            )
+        mock_set_status.assert_not_called()
+        self.assertEqual(span.status.status_code, StatusCode.ERROR)
+        self.assertEqual(span.status.description, "original error description")
+
+    def test_set_status_non_http_code_preserves_existing_error_status(self):
+        span = self._recording_span()
+        span.set_status(Status(StatusCode.ERROR, "original error description"))
+        with patch.object(span, "set_status", wraps=span.set_status) as mock_set_status:
+            _set_status(
+                span=span,
+                metrics_attributes={},
+                status_code=-1,
+                status_code_str="Exception",
+                server_span=True,
+                sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
+            )
+        mock_set_status.assert_not_called()
+        self.assertEqual(span.status.status_code, StatusCode.ERROR)
+        self.assertEqual(span.status.description, "original error description")
+
+    def test_set_status_non_sdk_span_without_status_attribute(self):
+        span = create_autospec(Span, spec_set=True)
+        span.is_recording.return_value = True
+        _set_status(
+            span=span,
+            metrics_attributes={},
+            status_code=500,
+            status_code_str="500",
+            server_span=True,
+            sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
+        )
+        span.set_status.assert_called_once()
+        self.assertEqual(span.set_status.call_args[0][0].status_code, StatusCode.ERROR)
 
 
 # pylint: disable=too-many-public-methods
