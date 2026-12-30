@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-urllib3`: log exceptions raised by hooks instead of propagating them
