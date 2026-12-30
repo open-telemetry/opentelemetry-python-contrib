@@ -248,6 +248,17 @@ else:
     _falcon_version = 1
 
 
+def _status_line(status: str | int) -> str | int:
+    # Falcon 3+ lets resp.status be an int or http.HTTPStatus, but the WSGI
+    # helpers expect a "200 OK" style string.
+    if _falcon_version > 2:
+        try:
+            return falcon.code_to_http_status(status)
+        except (ValueError, TypeError):
+            return falcon.HTTP_500
+    return status
+
+
 class _InstrumentedFalconAPI(getattr(falcon, _instrument_app)):
     _instrumented_falcon_apps = set()
 
@@ -457,7 +468,7 @@ class _TraceMiddleware:
         if not span:
             return
 
-        status = resp.status
+        status = _status_line(resp.status)
         if resource is None:
             status = falcon.HTTP_404
         else:

@@ -1,6 +1,8 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 
+import http
+
 import falcon
 from packaging import version as package_version
 
@@ -76,6 +78,21 @@ class UserResource:
             resp.text = f"Hello user {user_id}"
 
 
+class NumericStatusResource:
+    # Falcon 3+ accepts an int or http.HTTPStatus as resp.status
+    statuses = {
+        "int": 201,
+        "enum": http.HTTPStatus.CREATED,
+        "int_error": 500,
+        "enum_error": http.HTTPStatus.INTERNAL_SERVER_ERROR,
+        "invalid": 99,
+    }
+
+    def on_get(self, req, resp, kind):
+        resp.status = self.statuses[kind]
+        resp.text = "Hello World"
+
+
 def make_app(middleware=None):
     if _parsed_falcon_version < package_version.parse("3.0.0"):
         # Falcon 1 and Falcon 2
@@ -89,5 +106,7 @@ def make_app(middleware=None):
     app.add_route("/error", ErrorResource())
     app.add_route("/test_custom_response_headers", CustomResponseHeaderResource())
     app.add_route("/user/{user_id}", UserResource())
+    if _parsed_falcon_version >= package_version.parse("3.0.0"):
+        app.add_route("/numeric_status/{kind}", NumericStatusResource())
 
     return app

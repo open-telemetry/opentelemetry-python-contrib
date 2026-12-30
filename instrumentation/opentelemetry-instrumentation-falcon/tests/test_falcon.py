@@ -448,6 +448,48 @@ class TestFalconInstrumentation(TestFalconBase, WsgiTestBase):
         spans = self.memory_exporter.get_finished_spans()
         self.assertEqual(len(spans), 0)
 
+    def _test_numeric_status(self, status_attr):
+        for kind, code, span_status in (
+            ("int", 201, StatusCode.UNSET),
+            ("enum", 201, StatusCode.UNSET),
+            ("int_error", 500, StatusCode.ERROR),
+            ("enum_error", 500, StatusCode.ERROR),
+        ):
+            with self.subTest(kind=kind):
+                self.memory_exporter.clear()
+
+                result = self.client().simulate_get(f"/numeric_status/{kind}")
+
+                self.assertEqual(result.status_code, code)
+                spans = self.memory_exporter.get_finished_spans()
+                self.assertEqual(len(spans), 1)
+                self.assertEqual(spans[0].status.status_code, span_status)
+                self.assertIsInstance(spans[0].attributes[status_attr], int)
+                self.assertEqual(spans[0].attributes[status_attr], code)
+
+        # An invalid status is still Falcon's own error to raise
+        self.memory_exporter.clear()
+        with self.assertRaises(ValueError):
+            self.client().simulate_get("/numeric_status/invalid")
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans), 1)
+        self.assertEqual(spans[0].status.status_code, StatusCode.ERROR)
+        self.assertEqual(spans[0].attributes[status_attr], 500)
+
+    @pytest.mark.skipif(
+        _parsed_falcon_version < package_version.parse("3.0.0"),
+        reason="Falcon < 3 only accepts a string status",
+    )
+    def test_numeric_status(self):
+        self._test_numeric_status(HTTP_STATUS_CODE)
+
+    @pytest.mark.skipif(
+        _parsed_falcon_version < package_version.parse("3.0.0"),
+        reason="Falcon < 3 only accepts a string status",
+    )
+    def test_numeric_status_new_semconv(self):
+        self._test_numeric_status(HTTP_RESPONSE_STATUS_CODE)
+
     def test_exclude_lists(self):
         self.client().simulate_get(path="/ping")
         span_list = self.memory_exporter.get_finished_spans()
