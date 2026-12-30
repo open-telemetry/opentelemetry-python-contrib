@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-falcon`: normalize `int` and `http.HTTPStatus` `resp.status` values on Falcon 3+
