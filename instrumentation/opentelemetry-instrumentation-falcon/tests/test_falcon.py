@@ -1,6 +1,7 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 #
+from http import HTTPStatus
 from timeit import default_timer
 from unittest.mock import Mock, patch
 
@@ -472,6 +473,44 @@ class TestFalconInstrumentation(TestFalconBase, WsgiTestBase):
         self.assertTraceResponseHeaderMatchesSpan(response.headers, self.memory_exporter.get_finished_spans()[0])
 
         set_global_response_propagator(orig)
+
+    def _assert_numeric_and_enum_status(self, status_attr):
+        class StatusResource:
+            def __init__(self, status):
+                self._status = status
+
+            def on_get(self, _, resp):
+                resp.status = self._status
+                resp.text = "ok"
+
+        for route, status, expected_code in (
+            ("/status-int", 200, 200),
+            ("/status-enum", HTTPStatus.ACCEPTED, 202),
+            ("/status-str-code", "201", 201),
+            ("/status-custom", "299 Custom", 299),
+        ):
+            with self.subTest(status=status):
+                self.memory_exporter.clear()
+                self.app.add_route(route, StatusResource(status))
+                response = self.client().simulate_get(path=route)
+                self.assertEqual(response.status_code, expected_code)
+                spans = self.memory_exporter.get_finished_spans()
+                self.assertEqual(len(spans), 1)
+                self.assertEqual(spans[0].attributes[status_attr], expected_code)
+
+    @pytest.mark.skipif(
+        condition=_parsed_falcon_version < package_version.parse("3.0.0"),
+        reason="falcon<3 requires string status codes with reason phrase",
+    )
+    def test_numeric_and_enum_status(self):
+        self._assert_numeric_and_enum_status(HTTP_STATUS_CODE)
+
+    @pytest.mark.skipif(
+        condition=_parsed_falcon_version < package_version.parse("3.0.0"),
+        reason="falcon<3 requires string status codes with reason phrase",
+    )
+    def test_numeric_and_enum_status_new_semconv(self):
+        self._assert_numeric_and_enum_status(HTTP_RESPONSE_STATUS_CODE)
 
     def test_traced_not_recording(self):
         mock_tracer = Mock()
