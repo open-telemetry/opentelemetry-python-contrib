@@ -179,6 +179,9 @@ class SystemMetricsInstrumentor(BaseInstrumentor):
         self._python_implementation = python_implementation().lower()
 
         self._proc = psutil.Process(os.getpid())
+        # cpu_percent() measures since the last call on the same object, so the
+        # two process CPU utilization metrics can't share one
+        self._runtime_cpu_proc = psutil.Process(os.getpid())
 
         self._system_cpu_time_labels = self._labels.copy()
         self._system_cpu_utilization_labels = self._labels.copy()
@@ -921,7 +924,7 @@ class SystemMetricsInstrumentor(BaseInstrumentor):
 
     def _get_runtime_cpu_utilization(self, options: CallbackOptions) -> Iterable[Observation]:
         """Observer callback for runtime CPU utilization"""
-        proc_cpu_percent = self._proc.cpu_percent()
+        proc_cpu_percent = self._runtime_cpu_proc.cpu_percent()
         yield Observation(
             proc_cpu_percent / 100,
             self._runtime_cpu_utilization_labels.copy(),
