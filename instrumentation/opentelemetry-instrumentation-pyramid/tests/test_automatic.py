@@ -84,7 +84,7 @@ _recommended_attrs = {
     MetricInstruments.HTTP_SERVER_DURATION: _server_duration_attrs_old,
 }
 
-SCOPE = "opentelemetry.instrumentation.pyramid.callbacks"
+SCOPE = "opentelemetry.instrumentation.pyramid"
 
 _CUSTOM_REQUEST_HEADER_ATTRIBUTE = f"{HTTP_REQUEST_HEADER_TEMPLATE}.custom_test_header_1"
 
@@ -247,6 +247,12 @@ class TestAutomatic(InstrumentationTest, WsgiTestBase):
         self.assertEqual(404, resp.status_code)
         span_list = self.memory_exporter.get_finished_spans()
         self.assertEqual(len(span_list), 1)
+
+    def test_span_instrumentation_scope_name(self):
+        self.client.get("/hello/123")
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans), 1)
+        self.assertEqual(spans[0].instrumentation_scope.name, SCOPE)
 
     def test_pyramid_metric(self):
         self.client.get("/hello/756")
