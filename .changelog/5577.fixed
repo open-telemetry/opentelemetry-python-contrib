@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-grpc`: keep the `grpc.Call` interface on client server streaming responses

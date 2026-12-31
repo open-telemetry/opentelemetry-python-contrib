@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # pylint:disable=cyclic-import
 
+import gc
 from unittest import mock
 
 import grpc
@@ -224,6 +225,34 @@ class TestClientProto(TestBase):
                 RPC_GRPC_STATUS_CODE: grpc.StatusCode.OK.value[0],
             },
         )
+
+    def test_unary_stream_cancel(self):
+        response_iterator = self._stub.ServerStreamingMethod(Request(client_id=1, request_data="data"))
+        self.assertIsInstance(response_iterator, grpc.Call)
+        next(response_iterator)
+        response_iterator.cancel()
+
+        self.assertTrue(response_iterator.cancelled())
+        with self.assertRaises(grpc.RpcError):
+            list(response_iterator)
+
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans), 1)
+        self.assertIs(spans[0].status.status_code, trace.StatusCode.ERROR)
+        self.assertEqual(
+            spans[0].attributes[RPC_GRPC_STATUS_CODE],
+            grpc.StatusCode.CANCELLED.value[0],
+        )
+
+    def test_unary_stream_not_fully_consumed(self):
+        response_iterator = self._stub.ServerStreamingMethod(Request(client_id=1, request_data="data"))
+        next(response_iterator)
+        del response_iterator
+        gc.collect()
+
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans), 1)
+        self.assertEqual(spans[0].name, "/GRPCTestServer/ServerStreamingMethod")
 
     def test_error_simple(self):
         with self.assertRaises(grpc.RpcError):
