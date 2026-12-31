@@ -369,6 +369,11 @@ class ConfluentKafkaInstrumentor(BaseInstrumentor):
             if headers is None:
                 headers = []
                 kwargs["headers"] = headers
+            elif headers is kwargs.get("headers") and isinstance(headers, (list, dict)):
+                # Inject into a copy, so the caller's headers are left as they were and
+                # reusing them for the next message does not carry this span's context.
+                headers = list(headers) if isinstance(headers, list) else dict(headers)
+                kwargs["headers"] = headers
 
             propagate.inject(
                 headers,

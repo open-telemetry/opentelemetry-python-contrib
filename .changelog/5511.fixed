@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-confluent-kafka`: replace trace context headers on produce instead of appending, and leave the caller's headers unchanged
