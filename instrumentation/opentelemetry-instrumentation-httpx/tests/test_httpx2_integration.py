@@ -277,3 +277,8 @@ class TestHTTPX2Instrumentor(TestBase):
 
         self.assertEqual(response.text, "Hello!")
         self.assertEqual(self.memory_exporter.get_finished_spans(), ())
+
+    def test_missing_package_raises_module_not_found_error(self):
+        with mock.patch.object(HTTPX2ClientInstrumentor, "_module", None):
+            with self.assertRaisesRegex(ModuleNotFoundError, "httpx2"):
+                HTTPX2ClientInstrumentor().instrument()
