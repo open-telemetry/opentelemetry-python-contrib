@@ -1,0 +1,1 @@
+`opentelemetry-exporter-prometheus-remote-write`: emit cumulative `_bucket` series and preserve `le="0.0"` label
