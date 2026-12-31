@@ -257,6 +257,78 @@ Or if you are using the transport classes directly:
     )
 
 
+Logging request and response payloads
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Inside ``response_hook``, ``request`` is a ``RequestInfo`` and ``response`` is a ``ResponseInfo``.
+
+For standard requests (such as ``content=``, ``data=``, or ``json=``), ``request.stream`` is
+an ``httpx.ByteStream`` and can be read without exhausting it. However, ``response.stream``
+is a single-use transport stream—reading it directly inside ``response_hook`` will exhaust the
+stream before the caller reads the response body. (Similarly, avoid iterating ``request.stream``
+if your application passes a one-shot generator stream.)
+
+To log or capture the response payload without exhausting the stream, wrap the underlying
+``httpx`` transport so chunks are recorded as the caller consumes the response:
+
+.. code-block:: python
+
+    import logging
+    import httpx
+    from opentelemetry.instrumentation.httpx import SyncOpenTelemetryTransport
+
+    logger = logging.getLogger(__name__)
+
+
+    class _TeeSyncStream(httpx.SyncByteStream):
+        def __init__(self, stream: httpx.SyncByteStream, on_chunk):
+            self._stream = stream
+            self._on_chunk = on_chunk
+
+        def __iter__(self):
+            for chunk in self._stream:
+                self._on_chunk(chunk)
+                yield chunk
+
+        def close(self):
+            self._stream.close()
+
+
+    class LoggingTransport(httpx.BaseTransport):
+        def __init__(self, transport: httpx.BaseTransport):
+            self._transport = transport
+
+        def handle_request(self, request: httpx.Request) -> httpx.Response:
+            response = self._transport.handle_request(request)
+            chunks = []
+
+            def on_chunk(chunk: bytes) -> None:
+                chunks.append(chunk)
+                logger.debug("Response chunk: %s", chunk)
+
+            return httpx.Response(
+                status_code=response.status_code,
+                headers=response.headers,
+                stream=_TeeSyncStream(response.stream, on_chunk),
+                extensions=response.extensions,
+            )
+
+
+    def response_hook(span, request, response):
+        if isinstance(request.stream, httpx.ByteStream):
+            req_body = b"".join(request.stream).decode("utf-8", errors="replace")
+            span.set_attribute("http.request.body", req_body)
+        span.set_attribute("http.response.status_code", response.status_code)
+
+
+    transport = LoggingTransport(httpx.HTTPTransport())
+    telemetry_transport = SyncOpenTelemetryTransport(transport, response_hook=response_hook)
+
+    with httpx.Client(transport=telemetry_transport) as client:
+        response = client.post("https://example.com", json={"hello": "world"})
+        print(response.text)
+
+
 References
 ----------
 
