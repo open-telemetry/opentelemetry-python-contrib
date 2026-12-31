@@ -24,7 +24,7 @@ from opentelemetry.instrumentation.sqlalchemy.engine import (
 )
 from opentelemetry.instrumentation.utils import suppress_instrumentation
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import TracerProvider, export
+from opentelemetry.sdk.trace import TracerProvider, export, sampling
 from opentelemetry.semconv._incubating.attributes.db_attributes import (
     DB_NAME,
     DB_OPERATION,
@@ -41,6 +41,33 @@ from opentelemetry.semconv.attributes.db_attributes import (
     DB_SYSTEM_NAME,
 )
 from opentelemetry.test.test_base import TestBase
+
+
+class _RecordingSampler(sampling.Sampler):
+    """Records the attributes passed to the sampler and drops spans for drop_statement"""
+
+    def __init__(self, drop_statement=None):
+        self.calls = []
+        self._drop_statement = drop_statement
+
+    def should_sample(
+        self,
+        parent_context,
+        trace_id,
+        name,
+        kind=None,
+        attributes=None,
+        links=None,
+        trace_state=None,
+    ):
+        attributes = dict(attributes or {})
+        self.calls.append((name, attributes))
+        if self._drop_statement is not None and attributes.get(DB_STATEMENT) == self._drop_statement:
+            return sampling.SamplingResult(sampling.Decision.DROP)
+        return sampling.SamplingResult(sampling.Decision.RECORD_AND_SAMPLE, attributes)
+
+    def get_description(self):
+        return "RecordingSampler"
 
 
 class TestSqlalchemyInstrumentation(TestBase):
@@ -378,6 +405,66 @@ class TestSqlalchemyInstrumentation(TestBase):
         self.assertEqual(spans[0].resource.attributes["service.name"], "test")
         self.assertEqual(spans[0].resource.attributes["deployment.environment"], "env")
         self.assertEqual(spans[0].resource.attributes["service.version"], "1234")
+
+    def test_attributes_available_to_sampler(self):
+        sampler = _RecordingSampler()
+        provider = TracerProvider(sampler=sampler)
+        provider.add_span_processor(export.SimpleSpanProcessor(self.memory_exporter))
+        engine = create_engine("sqlite:///:memory:")
+        SQLAlchemyInstrumentor().instrument(engine=engine, tracer_provider=provider)
+        cnx = engine.connect()
+        cnx.execute(text("SELECT 1 + 1;")).fetchall()
+
+        name, sampler_attributes = sampler.calls[-1]
+        self.assertEqual(name, "SELECT :memory:")
+        self.assertEqual(sampler_attributes[DB_STATEMENT], "SELECT 1 + 1;")
+        self.assertEqual(sampler_attributes[DB_SYSTEM], "sqlite")
+        self.assertEqual(sampler_attributes[DB_OPERATION], "SELECT")
+        self.assertEqual(sampler_attributes[DB_NAME], ":memory:")
+
+        query_span = self.memory_exporter.get_finished_spans()[-1]
+        self.assertEqual(sampler_attributes, dict(query_span.attributes))
+
+    def test_sampler_can_drop_query_by_statement(self):
+        provider = TracerProvider(sampler=_RecordingSampler(drop_statement="SELECT 1 + 1;"))
+        provider.add_span_processor(export.SimpleSpanProcessor(self.memory_exporter))
+        engine = create_engine("sqlite:///:memory:")
+        SQLAlchemyInstrumentor().instrument(engine=engine, tracer_provider=provider)
+        cnx = engine.connect()
+        cnx.execute(text("SELECT 1 + 1;")).fetchall()
+        cnx.execute(text("SELECT 2 + 2;")).fetchall()
+
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual(
+            [span.attributes.get(DB_STATEMENT) for span in spans],
+            [None, "SELECT 2 + 2;"],
+        )
+
+    def test_attributes_available_to_sampler_with_attribute_commenter(self):
+        sampler = _RecordingSampler()
+        provider = TracerProvider(sampler=sampler)
+        provider.add_span_processor(export.SimpleSpanProcessor(self.memory_exporter))
+        engine = create_engine("sqlite:///:memory:")
+        SQLAlchemyInstrumentor().instrument(
+            engine=engine,
+            tracer_provider=provider,
+            enable_commenter=True,
+            enable_attribute_commenter=True,
+        )
+        cnx = engine.connect()
+        cnx.execute(text("SELECT 1 + 1;")).fetchall()
+
+        _, sampler_attributes = sampler.calls[-1]
+        # the statement includes the sqlcomment, which needs the started span
+        self.assertNotIn(DB_STATEMENT, sampler_attributes)
+        self.assertEqual(sampler_attributes[DB_SYSTEM], "sqlite")
+        self.assertEqual(sampler_attributes[DB_OPERATION], "SELECT")
+
+        query_span = self.memory_exporter.get_finished_spans()[-1]
+        self.assertRegex(
+            query_span.attributes[DB_STATEMENT],
+            r"SELECT 1 \+ 1 /\*.*traceparent='\d{1,2}-[a-zA-Z0-9_]{32}-[a-zA-Z0-9_]{16}-\d{1,2}'\*/;",
+        )
 
     def test_create_async_engine_wrapper(self):
         async def run():
