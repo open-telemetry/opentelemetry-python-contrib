@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-aws-lambda`: add support for stable HTTP semantic conventions via `OTEL_SEMCONV_STABILITY_OPT_IN`
