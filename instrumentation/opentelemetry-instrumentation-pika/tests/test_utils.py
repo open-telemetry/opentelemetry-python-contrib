@@ -12,6 +12,7 @@ from pika.channel import Channel
 from pika.spec import Basic, BasicProperties
 
 from opentelemetry.instrumentation.pika import utils
+from opentelemetry.instrumentation.utils import suppress_instrumentation
 from opentelemetry.semconv._incubating.attributes import messaging_attributes
 from opentelemetry.semconv._incubating.attributes.net_attributes import (
     NET_PEER_NAME,
@@ -465,3 +466,31 @@ class TestUtils(TestCase):
         )
         proxy = utils.ReadyMessagesDequeProxy(deque, generator_info, None)
         self.assertEqual(list(proxy), [1, 2, 3])
+
+    def test_decorate_callback_when_suppressed(self) -> None:
+        callback = mock.MagicMock()
+        channel = mock.MagicMock(spec=Channel)
+        method = mock.MagicMock(spec=Basic.Deliver)
+        method.exchange = "test_exchange"
+        properties = BasicProperties()
+        decorated_callback = utils._decorate_callback(callback, mock.MagicMock(spec=Tracer), "mock_task_name")
+        with suppress_instrumentation():
+            retval = decorated_callback(channel, method, properties, b"body")
+        callback.assert_called_once_with(channel, method, properties, b"body")
+        self.assertEqual(retval, callback.return_value)
+
+    def test_ready_messages_deque_popleft_when_suppressed(self) -> None:
+        method = mock.MagicMock(spec=Basic.Deliver)
+        method.exchange = "test_exchange"
+        evt = _ConsumerDeliveryEvt(method, BasicProperties(), b"body")
+        consume_hook = mock.MagicMock()
+        proxy = utils.ReadyMessagesDequeProxy(
+            collections.deque([evt]),
+            mock.MagicMock(spec=_QueueConsumerGeneratorInfo),
+            mock.MagicMock(spec=Tracer),
+            consume_hook,
+        )
+        with suppress_instrumentation():
+            with self.assertNoLogs(utils._LOG):
+                self.assertIs(proxy.popleft(), evt)
+        consume_hook.assert_not_called()
