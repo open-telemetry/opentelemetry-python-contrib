@@ -11,6 +11,7 @@ from pika.adapters.blocking_connection import (
 from pika.channel import Channel
 from pika.spec import Basic, BasicProperties
 
+from opentelemetry.instrumentation._semconv import _StabilityMode
 from opentelemetry.instrumentation.pika import utils
 from opentelemetry.semconv._incubating.attributes import messaging_attributes
 from opentelemetry.semconv._incubating.attributes.net_attributes import (
@@ -51,6 +52,9 @@ class TestUtils(TestCase):
             properties,
             destination,
             None,
+            _StabilityMode.DEFAULT,
+            None,
+            None,
         )
 
     @mock.patch("opentelemetry.context.get_value")
@@ -68,8 +72,7 @@ class TestUtils(TestCase):
         task_name = "test.test"
         span_kind = mock.MagicMock(spec=SpanKind)
         get_value.return_value = True
-        ctx = mock.MagicMock()
-        span = utils._get_span(tracer, channel, properties, task_name, span_kind, ctx)
+        span = utils._get_span(tracer, channel, properties, task_name, "myqueue", span_kind)
         self.assertEqual(span, None)
         generate_span_name.assert_not_called()
         get_attributes.assert_not_called()
@@ -89,7 +92,7 @@ class TestUtils(TestCase):
 
     def test_get_attributes_basic_values(self) -> None:
         channel = mock.MagicMock()
-        properties = mock.MagicMock()
+        properties = BasicProperties(message_id="123", correlation_id="456")
         task_destination = "test.test"
         attributes = utils._get_attributes(channel, properties, task_destination)
         self.assertEqual(
@@ -121,6 +124,37 @@ class TestUtils(TestCase):
             },
         )
 
+    def test_get_attributes_stability_modes(self) -> None:
+        properties = BasicProperties(message_id="123", correlation_id="456")
+        for mode in (
+            _StabilityMode.DEFAULT,
+            _StabilityMode.MESSAGING,
+            _StabilityMode.MESSAGING_DUP,
+        ):
+            with self.subTest(mode=mode):
+                attributes = utils._get_attributes(
+                    None,
+                    properties,
+                    "events",
+                    sem_conv_opt_in_mode=mode,
+                    destination_name="events:orders",
+                    operation_type=messaging_attributes.MessagingOperationTypeValues.SEND,
+                )
+                if mode != _StabilityMode.MESSAGING:
+                    self.assertEqual(attributes["messaging.destination"], "events")
+                    self.assertTrue(attributes["messaging.temp_destination"])
+                else:
+                    self.assertNotIn("messaging.destination", attributes)
+                    self.assertNotIn("messaging.temp_destination", attributes)
+                if mode != _StabilityMode.DEFAULT:
+                    self.assertEqual(attributes["messaging.destination.name"], "events:orders")
+                    self.assertEqual(attributes["messaging.operation.name"], "publish")
+                    self.assertEqual(attributes["messaging.operation.type"], "send")
+                    self.assertNotIn("messaging.destination.temporary", attributes)
+                else:
+                    self.assertNotIn("messaging.destination.name", attributes)
+                    self.assertNotIn("messaging.operation.type", attributes)
+
     def test_get_attributes_unique_connection(self) -> None:
         channel = mock.MagicMock()
         # Blocking connections expose parameters through their implementation.
@@ -144,6 +178,7 @@ class TestUtils(TestCase):
         channel = mock.MagicMock(spec=Channel)
         method = mock.MagicMock(spec=Basic.Deliver)
         method.exchange = "test_exchange"
+        method.routing_key = "test-routing-key"
         properties = mock.MagicMock()
         mock_body = b"mock_body"
         decorated_callback = utils._decorate_callback(callback, tracer, mock_task_name)
@@ -157,6 +192,9 @@ class TestUtils(TestCase):
             span_kind=SpanKind.CONSUMER,
             task_name=mock_task_name,
             operation=MessagingOperationValues.RECEIVE,
+            sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
+            destination_name="test_exchange:test-routing-key",
+            operation_type=messaging_attributes.MessagingOperationTypeValues.PROCESS,
         )
         use_span.assert_called_once_with(get_span.return_value, end_on_exit=True)
         callback.assert_called_once_with(channel, method, properties, mock_body)
@@ -177,6 +215,7 @@ class TestUtils(TestCase):
         channel = mock.MagicMock(spec=Channel)
         method = mock.MagicMock(spec=Basic.Deliver)
         method.exchange = "test_exchange"
+        method.routing_key = "test-routing-key"
         properties = mock.MagicMock()
         mock_body = b"mock_body"
         consume_hook = mock.MagicMock()
@@ -192,6 +231,9 @@ class TestUtils(TestCase):
             span_kind=SpanKind.CONSUMER,
             task_name=mock_task_name,
             operation=MessagingOperationValues.RECEIVE,
+            sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
+            destination_name="test_exchange:test-routing-key",
+            operation_type=messaging_attributes.MessagingOperationTypeValues.PROCESS,
         )
         use_span.assert_called_once_with(get_span.return_value, end_on_exit=True)
         consume_hook.assert_called_once_with(get_span.return_value, mock_body, properties)
@@ -224,6 +266,9 @@ class TestUtils(TestCase):
             span_kind=SpanKind.PRODUCER,
             task_name="(temporary)",
             operation=None,
+            sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
+            destination_name="test-exchange:test-routing-key",
+            operation_type=messaging_attributes.MessagingOperationTypeValues.SEND,
         )
         use_span.assert_called_once_with(get_span.return_value, end_on_exit=True)
         inject.assert_called_once_with(properties.headers)
@@ -233,7 +278,7 @@ class TestUtils(TestCase):
     @mock.patch("opentelemetry.instrumentation.pika.utils._get_span")
     @mock.patch("opentelemetry.propagate.inject")
     @mock.patch("opentelemetry.trace.use_span")
-    @mock.patch("pika.spec.BasicProperties.__new__")
+    @mock.patch("opentelemetry.instrumentation.pika.utils.BasicProperties")
     def test_decorate_basic_publish_no_properties(
         self,
         basic_properties: mock.MagicMock,
@@ -248,7 +293,7 @@ class TestUtils(TestCase):
         mock_body = b"mock_body"
         decorated_basic_publish = utils._decorate_basic_publish(callback, channel, tracer)
         retval = decorated_basic_publish(channel, method, body=mock_body)
-        basic_properties.assert_called_once_with(BasicProperties, headers={})
+        basic_properties.assert_called_once_with(headers={})
         use_span.assert_called_once_with(get_span.return_value, end_on_exit=True)
         inject.assert_called_once_with(basic_properties.return_value.headers)
         self.assertEqual(retval, callback.return_value)
@@ -277,6 +322,9 @@ class TestUtils(TestCase):
             span_kind=SpanKind.PRODUCER,
             task_name="(temporary)",
             operation=None,
+            sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
+            destination_name=routing_key,
+            operation_type=messaging_attributes.MessagingOperationTypeValues.SEND,
         )
 
     @mock.patch("opentelemetry.instrumentation.pika.utils._get_span")
@@ -307,6 +355,9 @@ class TestUtils(TestCase):
             span_kind=SpanKind.PRODUCER,
             task_name="(temporary)",
             operation=None,
+            sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
+            destination_name="test-exchange:test-routing-key",
+            operation_type=messaging_attributes.MessagingOperationTypeValues.SEND,
         )
         use_span.assert_called_once_with(get_span.return_value, end_on_exit=True)
         inject.assert_called_once_with(properties.headers)
@@ -346,6 +397,9 @@ class TestUtils(TestCase):
             span_kind=SpanKind.PRODUCER,
             task_name="(temporary)",
             operation=None,
+            sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
+            destination_name="test-exchange:test-routing-key",
+            operation_type=messaging_attributes.MessagingOperationTypeValues.SEND,
         )
         use_span.assert_called_once_with(get_span.return_value, end_on_exit=True)
         inject.assert_called_once_with(properties.headers)
@@ -375,9 +429,11 @@ class TestUtils(TestCase):
             spec=_QueueConsumerGeneratorInfo,
             pending_events=mock.MagicMock(spec=collections.deque),
             consumer_tag="mock_task_name",
+            params=("orders", False, False),
         )
         method = mock.MagicMock(spec=Basic.Deliver)
         method.exchange = "test_exchange"
+        method.routing_key = "test-routing-key"
         properties = mock.MagicMock()
         evt = _ConsumerDeliveryEvt(method, properties, b"mock_body")
         generator_info.pending_events.popleft.return_value = evt
@@ -399,6 +455,9 @@ class TestUtils(TestCase):
             span_kind=SpanKind.CONSUMER,
             task_name=generator_info.consumer_tag,
             operation=MessagingOperationValues.RECEIVE,
+            sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
+            destination_name="test_exchange:test-routing-key:orders",
+            operation_type=messaging_attributes.MessagingOperationTypeValues.RECEIVE,
         )
         consume_hook.assert_called_once()
         returned_span.end.assert_called_once()
@@ -428,6 +487,9 @@ class TestUtils(TestCase):
             span_kind=SpanKind.CONSUMER,
             task_name=generator_info.consumer_tag,
             operation=MessagingOperationValues.RECEIVE,
+            sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
+            destination_name="test_exchange:test-routing-key:orders",
+            operation_type=messaging_attributes.MessagingOperationTypeValues.RECEIVE,
         )
         consume_hook.assert_called_once()
         returned_span.end.assert_called_once()
