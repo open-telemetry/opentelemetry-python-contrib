@@ -1,6 +1,9 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 
+from collections.abc import Callable
+from functools import partial
+
 import grpc
 
 from opentelemetry import trace
@@ -8,6 +11,7 @@ from opentelemetry.instrumentation.grpc import GrpcInstrumentorClient
 from opentelemetry.test.test_base import TestBase
 
 from ._client import simple_method
+from ._hooks import RecordingHook
 from ._server import create_test_server
 from .protobuf import test_server_pb2_grpc
 
@@ -67,13 +71,28 @@ class TestHooks(TestBase):
         super().tearDown()
         self.server.stop(None)
 
-    def test_response_and_request_hooks(self):
+    def test_response_and_request_hooks(self) -> None:
+        self._assert_response_and_request_hooks(request_hook, response_hook)
+
+    def test_callable_object_hooks(self) -> None:
+        request = RecordingHook(request_hook)
+        response = RecordingHook(response_hook)
+        self._assert_response_and_request_hooks(request, response)
+        self.assertEqual(len(request.calls), 1)
+        self.assertEqual(len(response.calls), 1)
+
+    def test_partial_hooks(self) -> None:
+        self._assert_response_and_request_hooks(partial(request_hook), partial(response_hook))
+
+    def _assert_response_and_request_hooks(
+        self, on_request: Callable[..., None], on_response: Callable[..., None]
+    ) -> None:
         instrumentor = GrpcInstrumentorClient()
 
         try:
             instrumentor.instrument(
-                request_hook=request_hook,
-                response_hook=response_hook,
+                request_hook=on_request,
+                response_hook=on_response,
             )
 
             channel = grpc.insecure_channel("localhost:25565")
@@ -97,13 +116,23 @@ class TestHooks(TestBase):
         finally:
             instrumentor.uninstrument()
 
-    def test_hooks_with_exception(self):
+    def test_hooks_with_exception(self) -> None:
+        self._assert_hooks_with_exception(request_hook_with_exception, response_hook_with_exception)
+
+    def test_callable_hooks_with_exception(self) -> None:
+        request = RecordingHook(request_hook_with_exception)
+        response = RecordingHook(response_hook_with_exception)
+        self._assert_hooks_with_exception(request, response)
+        self.assertEqual(len(request.calls), 1)
+        self.assertEqual(len(response.calls), 1)
+
+    def _assert_hooks_with_exception(self, on_request: Callable[..., None], on_response: Callable[..., None]) -> None:
         instrumentor = GrpcInstrumentorClient()
 
         try:
             instrumentor.instrument(
-                request_hook=request_hook_with_exception,
-                response_hook=response_hook_with_exception,
+                request_hook=on_request,
+                response_hook=on_response,
             )
 
             channel = grpc.insecure_channel("localhost:25565")
