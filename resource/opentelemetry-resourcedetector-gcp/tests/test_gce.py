@@ -32,9 +32,48 @@ def test_detects_not_on_gce(fake_get_metadata: MagicMock) -> None:
     assert not _gce.on_gce()
 
 
-def test_detects_host_type(fake_get_metadata: MagicMock) -> None:
-    fake_get_metadata.return_value = {"instance": {"machineType": "fake"}}
-    assert _gce.host_type() == "fake"
+@pytest.mark.parametrize(
+    ("raw_machine_type", "expected"),
+    (
+        pytest.param("projects/233510669999/machineTypes/e2-medium", "e2-medium", id="full-resource-path"),
+        pytest.param("projects/233510669999/machineTypes/custom-2-4096", "custom-2-4096", id="custom-machine-type"),
+        pytest.param("fake", "fake", id="short-name"),
+        pytest.param("projects/233510669999/machineTypes/", "", id="empty-suffix"),
+        pytest.param("", "", id="empty"),
+    ),
+)
+def test_detects_host_type(fake_get_metadata: MagicMock, raw_machine_type: str, expected: str) -> None:
+    fake_get_metadata.return_value = {"instance": {"machineType": raw_machine_type}}
+    assert _gce.host_type() == expected
+
+
+@pytest.mark.parametrize(
+    ("raw_image", "expected"),
+    (
+        pytest.param(
+            "projects/debian-cloud/global/images/debian-12-bookworm-v20240110",
+            "debian-12-bookworm-v20240110",
+            id="full-resource-path",
+        ),
+        pytest.param("debian-12-bookworm-v20240110", "debian-12-bookworm-v20240110", id="short-name"),
+    ),
+)
+def test_detects_host_image_name(fake_get_metadata: MagicMock, raw_image: str, expected: str) -> None:
+    fake_get_metadata.return_value = {"instance": {"image": raw_image}}
+    assert _gce.host_image_name() == expected
+
+
+@pytest.mark.parametrize(
+    "instance_meta",
+    (
+        pytest.param({}, id="missing"),
+        pytest.param({"image": ""}, id="empty"),
+        pytest.param({"image": "projects/debian-cloud/global/images/"}, id="empty-suffix"),
+    ),
+)
+def test_host_image_name_returns_none(fake_get_metadata: MagicMock, instance_meta: dict[str, str]) -> None:
+    fake_get_metadata.return_value = {"instance": instance_meta}
+    assert _gce.host_image_name() is None
 
 
 def test_detects_host_id(fake_get_metadata: MagicMock) -> None:

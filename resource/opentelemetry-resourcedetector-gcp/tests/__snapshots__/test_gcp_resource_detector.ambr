@@ -101,6 +101,7 @@
     'gcp.gce.instance.hostname': 'fakeName.c.fakeProject.internal',
     'gcp.gce.instance.name': 'fakeName',
     'host.id': '0087244a',
+    'host.image.name': 'fakeImage',
     'host.name': 'fakeName',
     'host.type': 'fakeMachineType',
   })

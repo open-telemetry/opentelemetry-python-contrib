@@ -58,7 +58,8 @@ def test_detects_gce(snapshot, fake_metadata: _metadata.Metadata):
                 "name": "fakeName",
                 "hostname": "fakeName.c.fakeProject.internal",
                 "id": "0087244a",
-                "machineType": "fakeMachineType",
+                "image": "projects/233510669999/global/images/fakeImage",
+                "machineType": "projects/233510669999/machineTypes/fakeMachineType",
                 "zone": "projects/233510669999/zones/us-east4-b",
                 "attributes": {},
             },
@@ -66,6 +67,33 @@ def test_detects_gce(snapshot, fake_metadata: _metadata.Metadata):
     )
 
     assert dict(GoogleCloudResourceDetector().detect().attributes) == snapshot
+
+
+def test_detects_gce_omits_empty_host_type_and_image(fake_metadata: _metadata.Metadata):
+    fake_metadata.update(
+        {
+            "project": {"projectId": "fakeProject"},
+            "instance": {
+                "name": "fakeName",
+                "id": "0087244a",
+                "image": "projects/233510669999/global/images/",
+                "machineType": "projects/233510669999/machineTypes/",
+                "zone": "projects/233510669999/zones/us-east4-b",
+                "attributes": {},
+            },
+        }
+    )
+
+    assert dict(GoogleCloudResourceDetector().detect().attributes) == {
+        "cloud.account.id": "fakeProject",
+        "cloud.availability_zone": "us-east4-b",
+        "cloud.platform": "gcp_compute_engine",
+        "cloud.provider": "gcp",
+        "cloud.region": "us-east4",
+        "gcp.gce.instance.name": "fakeName",
+        "host.id": "0087244a",
+        "host.name": "fakeName",
+    }
 
 
 @pytest.mark.parametrize(
@@ -106,7 +134,7 @@ def test_detects_gce_managed_instance_group(
                 "name": "fakeName",
                 "hostname": "fakeName.c.fakeProject.internal",
                 "id": "0087244a",
-                "machineType": "fakeMachineType",
+                "machineType": "projects/233510669999/machineTypes/fakeMachineType",
                 "zone": "projects/233510669999/zones/us-east4-b",
                 "attributes": {"created-by": created_by},
             },

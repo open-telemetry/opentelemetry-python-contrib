@@ -78,11 +78,14 @@ def _gce_resource() -> Resource:
         ResourceAttributes.CLOUD_PLATFORM_KEY: ResourceAttributes.GCP_COMPUTE_ENGINE,
         ResourceAttributes.CLOUD_AVAILABILITY_ZONE: zone_and_region.zone,
         ResourceAttributes.CLOUD_REGION: zone_and_region.region,
-        ResourceAttributes.HOST_TYPE: _gce.host_type(),
         ResourceAttributes.HOST_ID: _gce.host_id(),
         ResourceAttributes.HOST_NAME: instance_name,
         ResourceAttributes.GCP_GCE_INSTANCE_NAME: instance_name,
     }
+    if host_type := _gce.host_type():
+        attrs[ResourceAttributes.HOST_TYPE] = host_type
+    if image_name := _gce.host_image_name():
+        attrs[ResourceAttributes.HOST_IMAGE_NAME] = image_name
     if hostname := _gce.instance_hostname():
         attrs[ResourceAttributes.GCP_GCE_INSTANCE_HOSTNAME] = hostname
     if mig := _gce.managed_instance_group():

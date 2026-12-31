@@ -34,6 +34,7 @@ class Instance(TypedDict):
     hostname: NotRequired[str]
     # id can be an integer on GCE VMs or a string on other environments
     id: int | str
+    image: NotRequired[str]
     machineType: str
     name: str
     region: str

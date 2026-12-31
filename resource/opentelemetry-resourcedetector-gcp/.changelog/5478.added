@@ -1,0 +1,1 @@
+`opentelemetry-resourcedetector-gcp`: detect GCE `host.image.name` from `instance/image` metadata
