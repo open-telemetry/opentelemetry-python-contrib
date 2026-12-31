@@ -58,8 +58,34 @@ class TestOTTracePropagator(TestCase):
             TraceFlags.SAMPLED,
         )
 
-        self.assertEqual(carrier[OT_TRACE_ID_HEADER], "1")
-        self.assertEqual(carrier[OT_SPAN_ID_HEADER], "2")
+        self.assertEqual(carrier[OT_TRACE_ID_HEADER], "0000000000000001")
+        self.assertEqual(carrier[OT_SPAN_ID_HEADER], "0000000000000002")
+
+    def test_inject_leading_zeros_preserved(self):
+        carrier = self.carrier_inject(
+            int("0123456789abcdef", 16),
+            int("0123456789abcdef", 16),
+            True,
+            TraceFlags.SAMPLED,
+        )
+
+        self.assertEqual(carrier[OT_TRACE_ID_HEADER], "0123456789abcdef")
+        self.assertEqual(carrier[OT_SPAN_ID_HEADER], "0123456789abcdef")
+
+        # 128-bit trace_id whose lower 64 bits begin with leading zeros
+        carrier_128 = self.carrier_inject(
+            int("80f198ee56343ba80123456789abcdef", 16),
+            int("0000456789abcdef", 16),
+            True,
+            TraceFlags.SAMPLED,
+        )
+
+        self.assertEqual(carrier_128[OT_TRACE_ID_HEADER], "0123456789abcdef")
+        self.assertEqual(carrier_128[OT_SPAN_ID_HEADER], "0000456789abcdef")
+
+        extracted = get_current_span(self.ot_trace_propagator.extract(carrier_128)).get_span_context()
+        self.assertEqual(extracted.trace_id, int("0123456789abcdef", 16))
+        self.assertEqual(extracted.span_id, int("0000456789abcdef", 16))
 
     def test_inject_trace_id_span_id_true(self):
         """Test valid trace_id, span_id and sampled true"""
