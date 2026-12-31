@@ -151,6 +151,10 @@ both old and stable HTTP conventions.
 By default, when the environment variable is not set, the old experimental
 database and HTTP conventions are emitted.
 
+With the stable database conventions, ``db.namespace`` is the database index
+configured when the connection was established. It does not reflect a later
+``SELECT`` command.
+
 API
 ---
 """
