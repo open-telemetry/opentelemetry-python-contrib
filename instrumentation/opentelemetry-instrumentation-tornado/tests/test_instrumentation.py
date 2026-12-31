@@ -37,6 +37,7 @@ from opentelemetry.semconv._incubating.attributes.net_attributes import (
 )
 from opentelemetry.semconv.attributes.http_attributes import (
     HTTP_REQUEST_HEADER_TEMPLATE,
+    HTTP_ROUTE,
 )
 from opentelemetry.test.samplertestutil import CapturingSampler
 from opentelemetry.test.test_base import TestBase
@@ -381,6 +382,7 @@ class TestTornadoInstrumentation(TornadoTest, WsgiTestBase):
                 "tornado.handler": "tornado.web.ErrorHandler",
             },
         )
+        self.assertNotIn(HTTP_ROUTE, server.attributes)
 
         self.assertEqual(client.name, "GET")
         self.assertEqual(client.kind, SpanKind.CLIENT)
@@ -412,6 +414,7 @@ class TestTornadoInstrumentation(TornadoTest, WsgiTestBase):
                 HTTP_TARGET: "/parametrized/hello/",
                 HTTP_CLIENT_IP: "127.0.0.1",
                 HTTP_STATUS_CODE: 200,
+                HTTP_ROUTE: "/parametrized/{message}/",
                 "tornado.handler": "tests.tornado_test_app.ParametrizedHandler",
             },
         )
@@ -446,6 +449,7 @@ class TestTornadoInstrumentation(TornadoTest, WsgiTestBase):
                 HTTP_TARGET: "/nogroup/0/",
                 HTTP_CLIENT_IP: "127.0.0.1",
                 HTTP_STATUS_CODE: 200,
+                HTTP_ROUTE: "/nogroup/[0-9]/",
                 "tornado.handler": "tests.tornado_test_app.NoGroupHandler",
             },
         )
