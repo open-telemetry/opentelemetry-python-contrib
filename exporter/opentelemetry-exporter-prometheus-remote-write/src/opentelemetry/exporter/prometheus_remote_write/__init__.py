@@ -233,9 +233,13 @@ class PrometheusRemoteWriteMetricsExporter(MetricExporter):
         timeseries = []
         for labels, samples in sample_sets.items():
             ts = TimeSeries()
-            for label_name, label_value in sorted(chain(resource_labels, labels)):
+            ts_labels = [
                 # Previous implementation did not str() the names...
-                ts.labels.append(self._label(label_name, str(label_value)))
+                self._label(label_name, str(label_value))
+                for label_name, label_value in chain(resource_labels, labels)
+            ]
+            # Sort by the sanitized name, that's the one the receiver checks
+            ts.labels.extend(sorted(ts_labels, key=lambda label: label.name))
             for value, timestamp in samples:
                 ts.samples.append(self._sample(value, timestamp))
             timeseries.append(ts)
