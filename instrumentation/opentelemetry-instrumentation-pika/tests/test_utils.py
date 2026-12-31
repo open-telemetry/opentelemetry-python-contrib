@@ -12,6 +12,10 @@ from pika.channel import Channel
 from pika.spec import Basic, BasicProperties
 
 from opentelemetry.instrumentation.pika import utils
+from opentelemetry.instrumentation.pika.utils import (
+    OTEL_PYTHON_PIKA_CAPTURE_CLUSTER_NAME,
+    OTEL_PYTHON_PIKA_CAPTURE_VHOST_NAME,
+)
 from opentelemetry.semconv._incubating.attributes import messaging_attributes
 from opentelemetry.semconv._incubating.attributes.net_attributes import (
     NET_PEER_NAME,
@@ -104,6 +108,40 @@ class TestUtils(TestCase):
                 NET_PEER_PORT: channel.connection.params.port,
             },
         )
+        self.assertNotIn(utils.RABBITMQ_VHOST_NAME, attributes)
+        self.assertNotIn(utils.RABBITMQ_CLUSTER_NAME, attributes)
+
+    @mock.patch.dict("os.environ", {OTEL_PYTHON_PIKA_CAPTURE_VHOST_NAME: "true"})
+    def test_get_attributes_capture_vhost_name_enabled(self) -> None:
+        channel = mock.MagicMock()
+        attributes = utils._get_attributes(channel, BasicProperties(), "test.test")
+        self.assertEqual(attributes[utils.RABBITMQ_VHOST_NAME], channel.connection.params.virtual_host)
+        self.assertNotIn(utils.RABBITMQ_CLUSTER_NAME, attributes)
+
+    @mock.patch.dict("os.environ", {OTEL_PYTHON_PIKA_CAPTURE_CLUSTER_NAME: "true"})
+    def test_get_attributes_capture_cluster_name_enabled(self) -> None:
+        channel = mock.MagicMock()
+        attributes = utils._get_attributes(channel, BasicProperties(), "test.test")
+        self.assertEqual(
+            attributes[utils.RABBITMQ_CLUSTER_NAME],
+            channel.connection.server_properties.get("cluster_name"),
+        )
+        self.assertNotIn(utils.RABBITMQ_VHOST_NAME, attributes)
+
+    @mock.patch.dict(
+        "os.environ",
+        {
+            OTEL_PYTHON_PIKA_CAPTURE_VHOST_NAME: "true",
+            OTEL_PYTHON_PIKA_CAPTURE_CLUSTER_NAME: "true",
+        },
+    )
+    def test_get_attributes_skips_empty_vhost_and_cluster_name(self) -> None:
+        channel = mock.MagicMock()
+        channel.connection.params.virtual_host = ""
+        channel.connection.server_properties = {}
+        attributes = utils._get_attributes(channel, BasicProperties(), "test.test")
+        self.assertNotIn(utils.RABBITMQ_VHOST_NAME, attributes)
+        self.assertNotIn(utils.RABBITMQ_CLUSTER_NAME, attributes)
 
     def test_get_attributes_with_operation(self) -> None:
         attributes = utils._get_attributes(None, BasicProperties(), "test.test", MessagingOperationValues.RECEIVE)
@@ -121,6 +159,13 @@ class TestUtils(TestCase):
             },
         )
 
+    @mock.patch.dict(
+        "os.environ",
+        {
+            OTEL_PYTHON_PIKA_CAPTURE_VHOST_NAME: "true",
+            OTEL_PYTHON_PIKA_CAPTURE_CLUSTER_NAME: "true",
+        },
+    )
     def test_get_attributes_unique_connection(self) -> None:
         channel = mock.MagicMock()
         # Blocking connections expose parameters through their implementation.
@@ -128,6 +173,11 @@ class TestUtils(TestCase):
         attributes = utils._get_attributes(channel, BasicProperties(), "test.test")
         self.assertEqual(attributes[NET_PEER_NAME], channel.connection._impl.params.host)
         self.assertEqual(attributes[NET_PEER_PORT], channel.connection._impl.params.port)
+        self.assertEqual(attributes[utils.RABBITMQ_VHOST_NAME], channel.connection._impl.params.virtual_host)
+        self.assertEqual(
+            attributes[utils.RABBITMQ_CLUSTER_NAME],
+            channel.connection._impl.server_properties.get("cluster_name"),
+        )
 
     @mock.patch("opentelemetry.instrumentation.pika.utils._get_span")
     @mock.patch("opentelemetry.propagate.extract")
