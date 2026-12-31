@@ -13,6 +13,7 @@ from botocore.exceptions import ParamValidationError
 from wrapt import BoundFunctionWrapper
 
 from opentelemetry.instrumentation.boto3sqs import (
+    _MAX_SQS_VISIBILITY_TIMEOUT_SECONDS,
     Boto3SQSGetter,
     Boto3SQSInstrumentor,
     Boto3SQSSetter,
@@ -177,6 +178,7 @@ class TestBoto3SQSInstrumentation(TestBase):
     @staticmethod
     def _reset_instrumentor():
         Boto3SQSInstrumentor.received_messages_spans.clear()
+        Boto3SQSInstrumentor._received_messages_timestamps.clear()
         Boto3SQSInstrumentor.current_span_related_to_token = None
         Boto3SQSInstrumentor.current_context_token = None
 
@@ -556,3 +558,84 @@ class TestBoto3SQSInstrumentation(TestBase):
         with self._mocked_endpoint({"Successful": [], "Failed": []}):
             with self.assertRaises(ParamValidationError):
                 self._client.delete_message_batch(QueueUrl=self._queue_url)
+
+    def test_expired_processing_spans_evicted_on_redelivery(self) -> None:
+        # Each SQS redelivery issues a new ReceiptHandle; undeleted entries older than the
+        # 12-hour SQS visibility timeout ceiling must be evicted rather than leaking forever.
+        clock = [100.0]
+        with mock.patch("opentelemetry.instrumentation.boto3sqs.time.monotonic", side_effect=lambda: clock[0]):
+            for attempt in range(3):
+                messages = [
+                    self._make_message("msg-1", "hello 1", f"receipt-1-attempt-{attempt}"),
+                    self._make_message("msg-2", "hello 2", f"receipt-2-attempt-{attempt}"),
+                ]
+                with self._mocked_endpoint({"Messages": messages}):
+                    response = self._client.receive_message(QueueUrl=self._queue_url)
+                # Iterating attaches the active processing span to OpenTelemetry context
+                for _ in response["Messages"]:
+                    pass
+                clock[0] += 60.0
+
+            self.assertEqual(len(Boto3SQSInstrumentor.received_messages_spans), 6)
+            self.assertIsNotNone(Boto3SQSInstrumentor.current_span_related_to_token)
+            self.assertIsNotNone(Boto3SQSInstrumentor.current_context_token)
+            self.memory_exporter.clear()
+
+            # Advance past the 12-hour max visibility timeout for all 3 failed attempts
+            clock[0] = 220.0 + _MAX_SQS_VISIBILITY_TIMEOUT_SECONDS + 1.0
+            with self._mocked_endpoint({"Messages": []}):
+                self._client.receive_message(QueueUrl=self._queue_url)
+
+        self.assertEqual(Boto3SQSInstrumentor.received_messages_spans, {})
+        self.assertEqual(Boto3SQSInstrumentor._received_messages_timestamps, {})
+        self.assertIsNone(Boto3SQSInstrumentor.current_span_related_to_token)
+        self.assertIsNone(Boto3SQSInstrumentor.current_context_token)
+        # Only the receive span should finish; expired orphaned process spans must not be exported
+        span = self._get_only_span()
+        self.assertEqual(f"{self._queue_name} receive", span.name)
+
+    def test_unexpired_processing_spans_retained_within_visibility_timeout(self) -> None:
+        clock = [100.0]
+        with mock.patch("opentelemetry.instrumentation.boto3sqs.time.monotonic", side_effect=lambda: clock[0]):
+            with self._mocked_endpoint({"Messages": [self._make_message("msg-old", "old", "receipt-old")]}):
+                self._client.receive_message(QueueUrl=self._queue_url)
+
+            clock[0] = 200.0
+            with self._mocked_endpoint({"Messages": [self._make_message("msg-new", "new", "receipt-new")]}):
+                self._client.receive_message(QueueUrl=self._queue_url)
+
+            # Just below the 12-hour ceiling for receipt-old: both spans stay retained
+            clock[0] = 100.0 + _MAX_SQS_VISIBILITY_TIMEOUT_SECONDS - 1.0
+            with self._mocked_endpoint({"Messages": []}):
+                self._client.receive_message(QueueUrl=self._queue_url)
+            self.assertEqual(set(Boto3SQSInstrumentor.received_messages_spans), {"receipt-old", "receipt-new"})
+
+            # Past the ceiling for receipt-old, still within window for receipt-new
+            clock[0] = 100.0 + _MAX_SQS_VISIBILITY_TIMEOUT_SECONDS + 1.0
+            with self._mocked_endpoint({"Messages": []}):
+                self._client.receive_message(QueueUrl=self._queue_url)
+            self.assertEqual(set(Boto3SQSInstrumentor.received_messages_spans), {"receipt-new"})
+
+            self.memory_exporter.clear()
+            with self._mocked_endpoint({}):
+                self._client.delete_message(QueueUrl=self._queue_url, ReceiptHandle="receipt-new")
+
+        self.assertEqual(Boto3SQSInstrumentor.received_messages_spans, {})
+        span = self._get_only_span()
+        self.assertEqual(f"{self._queue_name} process", span.name)
+
+    def test_uninstrument_clears_retained_processing_spans(self) -> None:
+        with self._mocked_endpoint({"Messages": [self._make_message("msg-1", "hello", "receipt-1")]}):
+            response = self._client.receive_message(QueueUrl=self._queue_url)
+        for _ in response["Messages"]:
+            pass
+
+        self.assertEqual(len(Boto3SQSInstrumentor.received_messages_spans), 1)
+        self.assertIsNotNone(Boto3SQSInstrumentor.current_context_token)
+
+        Boto3SQSInstrumentor().uninstrument()
+
+        self.assertEqual(Boto3SQSInstrumentor.received_messages_spans, {})
+        self.assertEqual(Boto3SQSInstrumentor._received_messages_timestamps, {})
+        self.assertIsNone(Boto3SQSInstrumentor.current_span_related_to_token)
+        self.assertIsNone(Boto3SQSInstrumentor.current_context_token)

@@ -18,7 +18,10 @@ Usage
 ---
 """
 
+from __future__ import annotations
+
 import logging
+import time
 from collections.abc import Collection, Generator, Mapping
 from typing import Any
 
@@ -48,6 +51,9 @@ from .version import __version__
 _logger = logging.getLogger(__name__)
 
 _IS_SQS_INSTRUMENTED_ATTRIBUTE = "_otel_boto3sqs_instrumented"
+# AWS SQS enforces a maximum visibility timeout of 12 hours (43,200 seconds),
+# after which a receipt handle is expired and can no longer be deleted.
+_MAX_SQS_VISIBILITY_TIMEOUT_SECONDS = 12 * 60 * 60
 
 
 class Boto3SQSGetter(Getter[CarrierT]):
@@ -87,8 +93,9 @@ boto3sqs_setter = Boto3SQSSetter()
 
 class Boto3SQSInstrumentor(BaseInstrumentor):
     received_messages_spans: dict[str, Span] = {}
-    current_span_related_to_token: Span = None
-    current_context_token = None
+    _received_messages_timestamps: dict[str, float] = {}
+    current_span_related_to_token: Span | None = None
+    current_context_token: object | None = None
 
     class ContextableList(list):
         """
@@ -148,13 +155,42 @@ class Boto3SQSInstrumentor(BaseInstrumentor):
         return attributes
 
     @staticmethod
+    def _detach_if_current_span(span: Span) -> None:
+        if Boto3SQSInstrumentor.current_span_related_to_token == span:
+            if Boto3SQSInstrumentor.current_context_token is not None:
+                context.detach(Boto3SQSInstrumentor.current_context_token)
+                Boto3SQSInstrumentor.current_context_token = None
+            Boto3SQSInstrumentor.current_span_related_to_token = None
+
+    @staticmethod
+    def _evict_expired_processing_spans() -> None:
+        spans = Boto3SQSInstrumentor.received_messages_spans
+        timestamps = Boto3SQSInstrumentor._received_messages_timestamps
+        if not spans:
+            timestamps.clear()
+            return
+        cutoff = time.monotonic() - _MAX_SQS_VISIBILITY_TIMEOUT_SECONDS
+        expired_handles: list[str] = []
+        for receipt_handle, created_at in timestamps.items():
+            if receipt_handle not in spans:
+                expired_handles.append(receipt_handle)
+                continue
+            if created_at <= cutoff:
+                expired_handles.append(receipt_handle)
+            else:
+                break
+        for receipt_handle in expired_handles:
+            timestamps.pop(receipt_handle, None)
+            evicted_span = spans.pop(receipt_handle, None)
+            if evicted_span is not None:
+                Boto3SQSInstrumentor._detach_if_current_span(evicted_span)
+
+    @staticmethod
     def _safe_end_processing_span(receipt_handle: str) -> None:
-        started_span: Span = Boto3SQSInstrumentor.received_messages_spans.pop(receipt_handle, None)
+        Boto3SQSInstrumentor._received_messages_timestamps.pop(receipt_handle, None)
+        started_span: Span | None = Boto3SQSInstrumentor.received_messages_spans.pop(receipt_handle, None)
         if started_span:
-            if Boto3SQSInstrumentor.current_span_related_to_token == started_span:
-                if Boto3SQSInstrumentor.current_context_token:
-                    context.detach(Boto3SQSInstrumentor.current_context_token)
-                    Boto3SQSInstrumentor.current_context_token = None
+            Boto3SQSInstrumentor._detach_if_current_span(started_span)
             started_span.end()
 
     @staticmethod
@@ -186,6 +222,8 @@ class Boto3SQSInstrumentor(BaseInstrumentor):
             name=f"{queue_name} process", links=links, kind=SpanKind.CONSUMER, attributes=attributes
         )
         Boto3SQSInstrumentor.received_messages_spans[receipt_handle] = span
+        Boto3SQSInstrumentor._received_messages_timestamps.pop(receipt_handle, None)
+        Boto3SQSInstrumentor._received_messages_timestamps[receipt_handle] = time.monotonic()
 
     def _wrap_send_message(self, sqs_class: type) -> None:
         def send_wrapper(wrapped, instance, args, kwargs):
@@ -270,6 +308,7 @@ class Boto3SQSInstrumentor(BaseInstrumentor):
                     MessageAttributeNames=message_attribute_names,
                     **kwargs,
                 )
+                Boto3SQSInstrumentor._evict_expired_processing_spans()
                 messages = retval.get("Messages", [])
                 if not messages:
                     return retval
@@ -374,3 +413,10 @@ class Boto3SQSInstrumentor(BaseInstrumentor):
 
         for client_cls in botocore.client.BaseClient.__subclasses__():
             self._un_decorate_sqs(client_cls)
+
+        if Boto3SQSInstrumentor.current_context_token is not None:
+            context.detach(Boto3SQSInstrumentor.current_context_token)
+            Boto3SQSInstrumentor.current_context_token = None
+        Boto3SQSInstrumentor.current_span_related_to_token = None
+        Boto3SQSInstrumentor.received_messages_spans.clear()
+        Boto3SQSInstrumentor._received_messages_timestamps.clear()
