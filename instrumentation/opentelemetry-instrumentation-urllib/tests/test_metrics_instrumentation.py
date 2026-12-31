@@ -8,8 +8,8 @@ from unittest.mock import patch
 from urllib import request
 from urllib.parse import urlencode
 
-from mocket import Mocketizer
-from mocket.mocks.mockhttp import Entry
+from mocket import Mocket, Mocketizer
+from mocket.mocks.mockhttp import Entry, Response
 from pytest import mark
 
 from opentelemetry.instrumentation._semconv import (
@@ -20,9 +20,15 @@ from opentelemetry.instrumentation._semconv import (
 from opentelemetry.instrumentation.urllib import (  # pylint: disable=no-name-in-module,import-error
     URLLibInstrumentor,
 )
+from opentelemetry.semconv._incubating.attributes.http_attributes import (
+    HTTP_FLAVOR,
+)
 from opentelemetry.semconv._incubating.metrics.http_metrics import (
     HTTP_CLIENT_REQUEST_BODY_SIZE,
     HTTP_CLIENT_RESPONSE_BODY_SIZE,
+)
+from opentelemetry.semconv.attributes.network_attributes import (
+    NETWORK_PROTOCOL_VERSION,
 )
 from opentelemetry.semconv.metrics import MetricInstruments
 from opentelemetry.semconv.metrics.http_metrics import (
@@ -31,6 +37,11 @@ from opentelemetry.semconv.metrics.http_metrics import (
 from opentelemetry.test.test_base import TestBase
 
 SCOPE = "opentelemetry.instrumentation.urllib"
+
+
+class _Http10Response(Response):
+    def get_protocol_data(self, str_format_fun_name: str = "capitalize") -> bytes:
+        return super().get_protocol_data(str_format_fun_name).replace(b"HTTP/1.1 ", b"HTTP/1.0 ", 1)
 
 
 class TestUrllibMetricsInstrumentation(TestBase):
@@ -579,3 +590,18 @@ class TestUrllibMetricsInstrumentation(TestBase):
                 sum(client_response_size.data.data_points[0].bucket_counts),
                 2,
             )
+
+    def test_http10_protocol_version_both_semconv(self) -> None:
+        url = "http://mock:8080/http10"
+        Mocket.register(Entry(url, Entry.GET, responses=[_Http10Response(body=b"Hello!", status=200)]))
+
+        with request.urlopen(url) as result:
+            self.assertEqual(result.version, 10)
+
+        metrics = {m.name: m for m in self.get_sorted_metrics(SCOPE)}
+        old_attrs = metrics[MetricInstruments.HTTP_CLIENT_DURATION].data.data_points[0].attributes
+        new_attrs = metrics[HTTP_CLIENT_REQUEST_DURATION].data.data_points[0].attributes
+        self.assertIsInstance(old_attrs[HTTP_FLAVOR], str)
+        self.assertEqual(old_attrs[HTTP_FLAVOR], "1.0")
+        self.assertIsInstance(new_attrs[NETWORK_PROTOCOL_VERSION], str)
+        self.assertEqual(new_attrs[NETWORK_PROTOCOL_VERSION], "1.0")
