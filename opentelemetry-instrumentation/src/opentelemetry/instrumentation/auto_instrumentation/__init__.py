@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+import sys
 from argparse import REMAINDER, ArgumentParser
 from logging import getLogger
 from os import environ, execl, getcwd
 from os.path import abspath, dirname, pathsep
 from re import sub
 from shutil import which
+from subprocess import list2cmdline
 
 from opentelemetry.instrumentation.auto_instrumentation._load import (
     _load_configurators,
@@ -105,7 +107,11 @@ def run() -> None:
     environ["PYTHONPATH"] = pathsep.join(python_path)
 
     executable = which(args.command)
-    execl(executable, executable, *args.command_args)
+    if sys.platform == "win32" and executable is not None:
+        # The Windows CRT joins arguments with spaces without quoting them.
+        execl(executable, list2cmdline([executable, *args.command_args]))
+    else:
+        execl(executable, executable, *args.command_args)
 
 
 def _initialize(*, swallow_exceptions: bool = True) -> None:
