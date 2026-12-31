@@ -1,7 +1,9 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 import functools
+import inspect
 import logging
 
 import grpc
@@ -19,6 +21,18 @@ from opentelemetry.semconv._incubating.attributes.rpc_attributes import (
 from opentelemetry.trace.status import Status, StatusCode
 
 logger = logging.getLogger(__name__)
+_UNSET = object()
+
+
+def _try_get_ready_value(coro):
+    if not inspect.iscoroutine(coro):
+        return coro
+    try:
+        coro.send(None)
+    except StopIteration as exc:
+        return exc.value
+    coro.close()
+    return _UNSET
 
 
 def _unary_done_callback(span, code, details, response_hook):
@@ -44,6 +58,15 @@ def _unary_done_callback(span, code, details, response_hook):
 
 
 class _BaseAioClientInterceptor(OpenTelemetryClientInterceptor):
+    def __init__(self, tracer, filter_=None, request_hook=None, response_hook=None):
+        super().__init__(
+            tracer,
+            filter_=filter_,
+            request_hook=request_hook,
+            response_hook=response_hook,
+        )
+        self._background_tasks: set[asyncio.Task] = set()
+
     @staticmethod
     def propagate_trace_in_details(client_call_details: ClientCallDetails):
         metadata = client_call_details.metadata
@@ -93,25 +116,52 @@ class _BaseAioClientInterceptor(OpenTelemetryClientInterceptor):
         )
 
     async def _wrap_unary_response(self, continuation, span):
+        loop = asyncio.get_running_loop()
         try:
             call = await continuation()
 
-            # code and details are both coroutines that need to be await-ed,
-            # the callbacks added with add_done_callback do not allow async
-            # code so we need to get the code and details here then pass them
-            # to the callback.
-            code = await call.code()
-            details = await call.details()
+            async def _finalize_async(done_call):
+                try:
+                    code = await done_call.code()
+                    details = await done_call.details()
+                    _unary_done_callback(span, code, details, self._call_response_hook)(done_call)
+                except Exception as exc:  # pylint: disable=broad-except
+                    try:
+                        self.add_error_details_to_span(span, exc)
+                    finally:
+                        span.end()
 
-            callback = _unary_done_callback(span, code, details, self._call_response_hook)
+            def _on_done(done_call):
+                try:
+                    code = _try_get_ready_value(done_call.code())
+                    details = _try_get_ready_value(done_call.details()) if code is not _UNSET else _UNSET
+                except Exception as exc:  # pylint: disable=broad-except
+                    try:
+                        self.add_error_details_to_span(span, exc)
+                    finally:
+                        span.end()
+                    return
+
+                if code is not _UNSET and details is not _UNSET:
+                    _unary_done_callback(span, code, details, self._call_response_hook)(done_call)
+                    return
+
+                # Fall back to a strongly referenced task on the captured loop
+                # if a custom call wrapper does not resolve synchronously once done.
+                task = loop.create_task(_finalize_async(done_call))
+                self._background_tasks.add(task)
+                task.add_done_callback(self._background_tasks.discard)
+
             try:
-                call.add_done_callback(callback)
+                call.add_done_callback(_on_done)
             except NotImplementedError:
                 # Some grpc.aio interceptors (e.g. interceptors that await the
                 # call object) wrap the call in a type that does not implement
-                # add_done_callback.  In that case call the callback immediately
-                # since code and details are already known.
-                callback(call)
+                # add_done_callback.  In that case await code and details inline
+                # so the span is still finalized.
+                code = await call.code()
+                details = await call.details()
+                _unary_done_callback(span, code, details, self._call_response_hook)(call)
 
             return call
         except grpc.aio.AioRpcError as exc:
