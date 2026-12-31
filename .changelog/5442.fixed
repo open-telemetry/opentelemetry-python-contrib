@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-confluent-kafka`: omit destination on mixed-topic consume batches
