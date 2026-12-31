@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-fastapi`: fix `instrument_app` making the app unserializable with `cloudpickle` when using the global tracer and meter providers

@@ -347,17 +347,15 @@ class FastAPIInstrumentor(BaseInstrumentor):
             parsed_excluded_urls = (
                 _excluded_urls_from_env if excluded_urls is None else parse_excluded_urls(excluded_urls)
             )
+            schema_url = _get_schema_url(sem_conv_opt_in_mode)
+            # Only for the BackgroundTask patch below. build_middleware_stack
+            # must not close over a tracer or meter: it is stored on the app,
+            # and their thread locks would make the app unpicklable.
             tracer = get_tracer(
                 __name__,
                 __version__,
                 tracer_provider,
-                schema_url=_get_schema_url(sem_conv_opt_in_mode),
-            )
-            meter = get_meter(
-                __name__,
-                __version__,
-                meter_provider,
-                schema_url=_get_schema_url(sem_conv_opt_in_mode),
+                schema_url=schema_url,
             )
             original_build_middleware_stack = app.build_middleware_stack
 
@@ -432,9 +430,10 @@ class FastAPIInstrumentor(BaseInstrumentor):
                     server_request_hook=server_request_hook,
                     client_request_hook=client_request_hook,
                     client_response_hook=client_response_hook,
-                    # Pass in tracer/meter to get __name__and __version__ of fastapi instrumentation
-                    tracer=tracer,
-                    meter=meter,
+                    # Pass in tracer/meter to get __name__ and __version__ of fastapi instrumentation.
+                    # Resolved here rather than in instrument_app to keep the app picklable.
+                    tracer=get_tracer(__name__, __version__, tracer_provider, schema_url=schema_url),
+                    meter=get_meter(__name__, __version__, meter_provider, schema_url=schema_url),
                     http_capture_headers_server_request=http_capture_headers_server_request,
                     http_capture_headers_server_response=http_capture_headers_server_response,
                     http_capture_headers_sanitize_fields=http_capture_headers_sanitize_fields,
