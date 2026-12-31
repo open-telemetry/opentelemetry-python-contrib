@@ -224,7 +224,7 @@ import functools
 import logging
 import types
 from collections.abc import Collection, Iterator, Sequence
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 from weakref import WeakSet as _WeakSet
 
 import fastapi
@@ -393,19 +393,21 @@ class FastAPIInstrumentor(BaseInstrumentor):
                 # First, grab the original middleware stack from Starlette. It
                 # comprises a stack of
                 # `ServerErrorMiddleware` -> [user defined middlewares] -> `ExceptionMiddleware`
-                inner_server_error_middleware = original_build_middleware_stack()
+                # possibly wrapped by outer middlewares from other tools.
+                outermost_middleware = original_build_middleware_stack()
+                parent_middleware, inner_server_error_middleware = _find_server_error_middleware(outermost_middleware)
 
-                if not isinstance(inner_server_error_middleware, ServerErrorMiddleware):
+                if inner_server_error_middleware is None:
                     # Oops, something changed about how Starlette creates middleware stacks
                     _logger.error(
                         "Skipping FastAPI instrumentation due to unexpected middleware stack: expected %s, got %s",
                         ServerErrorMiddleware.__name__,
-                        type(inner_server_error_middleware),
+                        type(outermost_middleware),
                     )
-                    return inner_server_error_middleware
+                    return outermost_middleware
 
                 # We take [user defined middlewares] -> `ExceptionHandlerMiddleware`
-                # out of the outermost `ServerErrorMiddleware` and instead pass
+                # out of the located `ServerErrorMiddleware` and instead pass
                 # it to our own `ExceptionHandlerMiddleware`
                 exception_middleware = ExceptionHandlerMiddleware(inner_server_error_middleware.app)
 
@@ -449,9 +451,20 @@ class FastAPIInstrumentor(BaseInstrumentor):
                 # OpenTelemetryMiddleware, but if there is we don't want that to
                 # impact the user's application just because we wrapped the
                 # middlewares in this order.
-                return ServerErrorMiddleware(
+                wrapped_server_error_middleware = ServerErrorMiddleware(
                     app=otel_middleware,
                 )
+                if parent_middleware is None:
+                    return wrapped_server_error_middleware
+
+                try:
+                    parent_middleware.app = wrapped_server_error_middleware
+                except (AttributeError, TypeError):
+                    _logger.error(
+                        "Skipping FastAPI instrumentation due to non-writable middleware stack: expected mutable .app on %s",
+                        type(parent_middleware),
+                    )
+                return outermost_middleware
 
             app._original_build_middleware_stack = (  # pyright: ignore[reportAttributeAccessIssue]
                 original_build_middleware_stack
@@ -527,6 +540,39 @@ class _InstrumentedFastAPI(fastapi.FastAPI):
         super().__init__(*args, **kwargs)
         FastAPIInstrumentor.instrument_app(self, **_InstrumentedFastAPI._instrument_kwargs)
         _InstrumentedFastAPI._instrumented_fastapi_apps.add(self)
+
+
+_MAX_MIDDLEWARE_STACK_DEPTH = 1000
+
+
+@runtime_checkable
+class _MiddlewareWithApp(Protocol):
+    app: ASGIApp
+
+
+def _find_server_error_middleware(
+    middleware_stack: ASGIApp,
+) -> tuple[_MiddlewareWithApp | None, ServerErrorMiddleware | None]:
+    """Walk an ASGI middleware stack via ``.app`` to locate ``ServerErrorMiddleware``.
+
+    Returns the parent middleware wrapping ``ServerErrorMiddleware`` (if any) and
+    the located ``ServerErrorMiddleware``, or ``(None, None)`` if not found.
+    """
+    parent: _MiddlewareWithApp | None = None
+    current: object = middleware_stack
+    visited_ids: set[int] = set()
+
+    for _ in range(_MAX_MIDDLEWARE_STACK_DEPTH):
+        if isinstance(current, ServerErrorMiddleware):
+            return parent, current
+        obj_id = id(current)
+        if obj_id in visited_ids or not isinstance(current, _MiddlewareWithApp):
+            return None, None
+        visited_ids.add(obj_id)
+        parent = current
+        current = current.app
+
+    return None, None
 
 
 def _flatten_routes(
