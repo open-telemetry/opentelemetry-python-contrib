@@ -228,34 +228,40 @@ class TestTornadoMetricsInstrumentation(TornadoTest):
             dp for dp in server_duration.data.data_points if "/async" in dp.attributes.get("http.target")
         )
 
-        # Server and client durations should be similar (adjusting for msecs vs secs)
+        # Server and client durations are both recorded in milliseconds.
 
         # Give bigger delta for PyPy coarse timers
         def metrics_delta(delta):
-            return 0.05 if platform.python_implementation() == "PyPy" else delta
+            return 50.0 if platform.python_implementation() == "PyPy" else delta
 
         self.assertAlmostEqual(
-            abs(req1_server_duration_data_point.sum / 1000.0 - req1_client_duration_data_point.sum),
+            abs(req1_server_duration_data_point.sum - req1_client_duration_data_point.sum),
             0.0,
-            delta=metrics_delta(0.05),
+            delta=metrics_delta(50.0),
         )
         self.assertAlmostEqual(
-            abs(req2_server_duration_data_point.sum / 1000.0 - req2_client_duration_data_point.sum),
+            abs(req2_server_duration_data_point.sum - req2_client_duration_data_point.sum),
             0.0,
-            delta=metrics_delta(0.05),
+            delta=metrics_delta(50.0),
         )
 
-        # Make sure duration is roughly equivalent to expected (req1/slow) should be around 1 second
+        # Make sure duration is roughly equivalent to expected (req1/slow) should be around 1000 ms
         self.assertAlmostEqual(
-            req1_server_duration_data_point.sum / 1000.0,
-            1.0,
-            delta=metrics_delta(0.1),
-            msg="Should have been about 1 second",
+            req1_server_duration_data_point.sum,
+            1000.0,
+            delta=metrics_delta(100.0),
+            msg="Should have been about 1000 ms",
         )
         self.assertAlmostEqual(
-            req2_server_duration_data_point.sum / 1000.0,
+            req1_client_duration_data_point.sum,
+            1000.0,
+            delta=metrics_delta(100.0),
+            msg="Should have been about 1000 ms",
+        )
+        self.assertAlmostEqual(
+            req2_server_duration_data_point.sum,
             0.0,
-            delta=metrics_delta(0.1),
+            delta=metrics_delta(100.0),
             msg="Should have been really short",
         )
 
@@ -828,3 +834,19 @@ class TestTornadoSemconvHttpDup(TornadoSemconvTestBase):
                     self.assertEqual(point.attributes[SERVER_PORT], self.get_http_port())
         self.assertTrue(old_duration_found, "Old semconv client metric not found")
         self.assertTrue(new_duration_found, "New semconv client metric not found")
+
+    def test_client_duration_units_both_semconv(self) -> None:
+        def respond(request: HTTPRequest, callback: Callable[[HTTPResponse], None]) -> None:
+            callback(HTTPResponse(request, 200, request_time=0.25))
+
+        with patch.object(self.http_client, "fetch_impl", side_effect=respond):
+            self.fetch("http://example.com/", raise_error=True)
+
+        metrics = {metric.name: metric for metric in self.get_sorted_metrics(SCOPE)}
+        old_duration = metrics["http.client.duration"]
+        new_duration = metrics[HTTP_CLIENT_REQUEST_DURATION]
+
+        self.assertEqual(old_duration.unit, "ms")
+        self.assertEqual(old_duration.data.data_points[0].sum, 250)
+        self.assertEqual(new_duration.unit, "s")
+        self.assertAlmostEqual(new_duration.data.data_points[0].sum, 0.25)

@@ -163,7 +163,10 @@ def _finish_tracing_callback(  # pylint: disable=too-many-locals,too-many-branch
         if _report_old(sem_conv_opt_in_mode) and duration_histogram_old is not None:
             metric_attributes_old = _create_metric_attributes_old(response)
             if duration_histogram_old:
-                duration_histogram_old.record(response.request_time, attributes=metric_attributes_old)
+                duration_histogram_old.record(
+                    max(round(response.request_time * 1000), 0),
+                    attributes=metric_attributes_old,
+                )
             if request_size_histogram_old:
                 request_size_histogram_old.record(request_size, attributes=metric_attributes_old)
             if response_size_histogram_old:
