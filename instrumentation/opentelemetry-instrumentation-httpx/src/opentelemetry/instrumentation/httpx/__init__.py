@@ -755,6 +755,8 @@ def _apply_request_client_attributes_to_span(
             span_attributes[NETWORK_PEER_PORT] = url.port
             # Add metric labels
             _set_http_peer_port_client(metric_attributes, url.port, semconv)
+    if url.port is None and url.scheme in ("http", "https"):
+        _set_http_peer_port_client(metric_attributes, 443 if url.scheme == "https" else 80, semconv)
 
 
 def _apply_response_client_attributes_to_span(

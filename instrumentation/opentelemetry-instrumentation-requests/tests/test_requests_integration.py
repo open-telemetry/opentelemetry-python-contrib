@@ -1020,6 +1020,36 @@ class TestRequestsIntergrationMetric(TestBase):
                 self.assertDictEqual(expected_attributes, dict(data_point.attributes))
                 self.assertEqual(data_point.count, 1)
 
+    def test_implicit_port_metric_both_semconv(self) -> None:
+        for scheme in ("http", "https"):
+            url = f"{scheme}://examplehost/status/200"
+            Entry.single_register(Entry.GET, url, body="Hello!")
+            self.perform_request(url)
+
+        old_metric, new_metric = self.get_sorted_metrics(SCOPE)
+        self.assertEqual(new_metric.name, "http.client.request.duration")
+        self.assertCountEqual(
+            [dict(point.attributes) for point in new_metric.data.data_points],
+            [
+                {
+                    HTTP_RESPONSE_STATUS_CODE: 200,
+                    SERVER_ADDRESS: "examplehost",
+                    SERVER_PORT: port,
+                    HTTP_REQUEST_METHOD: "GET",
+                    NETWORK_PROTOCOL_VERSION: "1.1",
+                }
+                for port in (80, 443)
+            ],
+        )
+        for point in new_metric.data.data_points:
+            self.assertIs(type(point.attributes[SERVER_PORT]), int)
+        self.assertCountEqual(
+            [point.attributes[NET_PEER_PORT] for point in old_metric.data.data_points],
+            [80, 443],
+        )
+        for point in old_metric.data.data_points:
+            self.assertIs(type(point.attributes[NET_PEER_PORT]), int)
+
     def test_basic_metric_both_semconv(self):
         self.perform_request(self.URL)
 

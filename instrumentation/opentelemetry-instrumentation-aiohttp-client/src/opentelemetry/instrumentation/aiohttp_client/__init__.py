@@ -508,6 +508,12 @@ def create_trace_config(
                 )
                 if _report_new(sem_conv_opt_in_mode):
                     _set_http_peer_port_client(span_attributes, parsed_url.port, sem_conv_opt_in_mode)
+            elif parsed_url.port is None and parsed_url.scheme in ("http", "https"):
+                _set_http_peer_port_client(
+                    trace_config_ctx.metric_attributes,
+                    443 if parsed_url.scheme == "https" else 80,
+                    sem_conv_opt_in_mode,
+                )
         except ValueError:
             pass
 
