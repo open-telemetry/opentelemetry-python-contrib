@@ -865,6 +865,63 @@ class TestDBApiIntegration(TestBase):
         self.assertIn("opentelemetry_values", db_integration.commenter_options)
         self.assertFalse(db_integration.commenter_options["opentelemetry_values"])
 
+    def _query_attributes_integration(self, module_name="MySQLdb", supported=True, enabled=True):
+        connect_module = mock.MagicMock()
+        connect_module.__name__ = module_name
+        connect_module._mysql.HAVE_QUERY_ATTRIBUTES = supported and module_name == "MySQLdb"
+        return dbapi.DatabaseApiIntegration(
+            "instrumenting_module_test_name",
+            "mysql",
+            enable_query_attributes=enabled,
+            connect_module=connect_module,
+        )
+
+    def test_query_attributes_propagation(self):
+        db_integration = self._query_attributes_integration()
+        mock_connection = db_integration.wrapped_connection(mock_connect, {}, {})
+        cursor = mock_connection.cursor()
+        cursor.execute("SELECT 1")
+        self.assertEqual(cursor.query, "SELECT 1")
+        span = self.memory_exporter.get_finished_spans()[0]
+        span_context = span.get_span_context()
+        expected_traceparent = (
+            f"00-{span_context.trace_id:032x}-{span_context.span_id:016x}-{span_context.trace_flags:02x}"
+        )
+        self.assertEqual(cursor.query_attributes, {"traceparent": expected_traceparent})
+
+    def test_query_attributes_user_supplied_wins(self):
+        db_integration = self._query_attributes_integration()
+        mock_connection = db_integration.wrapped_connection(mock_connect, {}, {})
+        cursor = mock_connection.cursor()
+        supplied = {
+            "traceparent": "00-00000000000000000000000000000001-0000000000000001-01",
+            "page": "/index",
+        }
+        cursor.execute("SELECT 1", query_attributes=dict(supplied))
+        self.assertEqual(cursor.query_attributes, supplied)
+
+    def test_query_attributes_supplied_positionally(self):
+        db_integration = self._query_attributes_integration()
+        mock_connection = db_integration.wrapped_connection(mock_connect, {}, {})
+        cursor = mock_connection.cursor()
+        supplied = {"traceparent": "00-00000000000000000000000000000001-0000000000000001-01"}
+        cursor.execute("SELECT 1", None, supplied)
+        self.assertEqual(cursor.query_attributes, supplied)
+
+    def test_query_attributes_not_propagated(self):
+        for module_name, supported, enabled in [
+            ("MySQLdb", True, False),
+            ("pymysql", True, True),
+            ("MySQLdb", False, True),
+        ]:
+            with self.subTest(module_name=module_name, supported=supported, enabled=enabled):
+                db_integration = self._query_attributes_integration(module_name, supported, enabled)
+                mock_connection = db_integration.wrapped_connection(mock_connect, {}, {})
+                cursor = mock_connection.cursor()
+                cursor.execute("SELECT 1")
+                self.assertIsNone(cursor.query_attributes)
+                self.memory_exporter.clear()
+
     @mock.patch("opentelemetry.instrumentation.dbapi.wrap_connect")
     def test_trace_integration_passes_commenter_options(self, mock_wrap_connect):
         fake_connect_module = mock.Mock()
@@ -1870,6 +1927,7 @@ class MockCursor:
     def __init__(self) -> None:
         self.query = ""
         self.params = None
+        self.query_attributes = None
         self.connection = None
         self.rowcount = -1
         # Mock mysql.connector modules and method
@@ -1879,27 +1937,31 @@ class MockCursor:
         self._items = []
 
     # pylint: disable=unused-argument, no-self-use
-    def execute(self, query, params=None, throw_exception=False, rowcount=-1):
+    def execute(self, query, params=None, query_attributes=None, throw_exception=False, rowcount=-1):
         if throw_exception:
             # pylint: disable=broad-exception-raised
             raise Exception("Test Exception")
+        self.query = query
+        self.query_attributes = query_attributes
         self.rowcount = rowcount
 
     def __iter__(self):
         yield from self._items
 
     # pylint: disable=unused-argument, no-self-use
-    def executemany(self, query, params=None, throw_exception=False, rowcount=-1):
+    def executemany(self, query, params=None, query_attributes=None, throw_exception=False, rowcount=-1):
         if throw_exception:
             # pylint: disable=broad-exception-raised
             raise Exception("Test Exception")
         self.query = query
         self.params = params
+        self.query_attributes = query_attributes
         self.rowcount = rowcount
 
     # pylint: disable=unused-argument, no-self-use
-    def callproc(self, query, params=None, throw_exception=False, rowcount=-1):
+    def callproc(self, query, params=None, query_attributes=None, throw_exception=False, rowcount=-1):
         if throw_exception:
             # pylint: disable=broad-exception-raised
             raise Exception("Test Exception")
+        self.query_attributes = query_attributes
         self.rowcount = rowcount

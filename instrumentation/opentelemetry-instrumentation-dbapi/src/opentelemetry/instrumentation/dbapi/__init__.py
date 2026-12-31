@@ -276,6 +276,7 @@ def trace_integration(
     enable_attribute_commenter: bool = False,
     commenter_options: dict[str, Any] | None = None,
     meter_provider: MeterProvider | None = None,
+    enable_query_attributes: bool = False,
 ):
     """Integrate with DB API library.
     https://www.python.org/dev/peps/pep-0249/
@@ -297,6 +298,9 @@ def trace_integration(
         commenter_options: Configurations for tags to be appended at the sql query.
         meter_provider: The :class:`opentelemetry.metrics.MeterProvider` to
             use. If omitted the current configured one is used.
+        enable_query_attributes: Flag to enable/disable propagating the
+            trace context as query attributes instead of a SQL comment.
+            Only supported for mysqlclient.
     """
     wrap_connect(
         __name__,
@@ -312,6 +316,7 @@ def trace_integration(
         enable_attribute_commenter=enable_attribute_commenter,
         commenter_options=commenter_options,
         meter_provider=meter_provider,
+        enable_query_attributes=enable_query_attributes,
     )
 
 
@@ -330,6 +335,7 @@ def wrap_connect(
     commenter_options: dict[str, Any] | None = None,
     enable_attribute_commenter: bool = False,
     meter_provider: MeterProvider | None = None,
+    enable_query_attributes: bool = False,
 ):
     """Integrate with DB API library.
     https://www.python.org/dev/peps/pep-0249/
@@ -351,6 +357,9 @@ def wrap_connect(
         enable_attribute_commenter: Flag to enable/disable sqlcomment inclusion in `db.statement` and/or `db.query.text` span attribute. Only available if enable_commenter=True.
         meter_provider: The :class:`opentelemetry.metrics.MeterProvider` to
             use. If omitted the current configured one is used.
+        enable_query_attributes: Flag to enable/disable propagating the
+            trace context as query attributes instead of a SQL comment.
+            Only supported for mysqlclient.
 
     """
     db_api_integration_factory = db_api_integration_factory or DatabaseApiIntegration
@@ -374,6 +383,7 @@ def wrap_connect(
             connect_module=connect_module,
             enable_attribute_commenter=enable_attribute_commenter,
             meter_provider=meter_provider,
+            enable_query_attributes=enable_query_attributes,
         )
         return db_integration.wrapped_connection(wrapped, args, kwargs)
 
@@ -409,6 +419,7 @@ def instrument_connection(
     enable_attribute_commenter: bool = False,
     db_api_integration_factory: type[DatabaseApiIntegration] | None = None,
     meter_provider: MeterProvider | None = None,
+    enable_query_attributes: bool = False,
 ) -> TracedConnectionProxy[ConnectionT]:
     """Enable instrumentation in a database connection.
 
@@ -432,6 +443,9 @@ def instrument_connection(
             from the connection itself (as done by the pymssql intrumentor).
         meter_provider: The :class:`opentelemetry.metrics.MeterProvider` to
             use. If omitted the current configured one is used.
+        enable_query_attributes: Flag to enable/disable propagating the
+            trace context as query attributes instead of a SQL comment.
+            Only supported for mysqlclient.
 
     Returns:
         An instrumented connection.
@@ -454,6 +468,7 @@ def instrument_connection(
         connect_module=connect_module,
         enable_attribute_commenter=enable_attribute_commenter,
         meter_provider=meter_provider,
+        enable_query_attributes=enable_query_attributes,
     )
     db_integration.get_connection_attributes(connection)
     return get_traced_connection_proxy(connection, db_integration)
@@ -491,6 +506,7 @@ class DatabaseApiIntegration:
         connect_module: Callable[..., Any] | None = None,
         enable_attribute_commenter: bool = False,
         meter_provider: MeterProvider | None = None,
+        enable_query_attributes: bool = False,
     ):
         # Initialize semantic conventions opt-in if needed
         _OpenTelemetrySemanticConventionStability._initialize()
@@ -539,6 +555,7 @@ class DatabaseApiIntegration:
         self.enable_commenter = enable_commenter
         self.commenter_options = commenter_options
         self.enable_attribute_commenter = enable_attribute_commenter
+        self.enable_query_attributes = enable_query_attributes
         self.database_system = database_system
         self.connection_props: dict[str, Any] = {}
         self.span_attributes: dict[str, Any] = {}
@@ -759,6 +776,28 @@ class CursorTracer(Generic[CursorT]):
             _logger.exception("Exception while generating sql comment: %s", exc)
         return args
 
+    def _update_kwargs_with_query_attributes(self, args, kwargs):
+        if not self._db_api_integration.enable_query_attributes:
+            return kwargs
+        if not getattr(
+            getattr(self._connect_module, "_mysql", None),
+            "HAVE_QUERY_ATTRIBUTES",
+            False,
+        ):
+            return kwargs
+        if len(args) > 2:
+            return kwargs
+        existing = kwargs.get("query_attributes")
+        try:
+            propagated = _get_opentelemetry_values()
+        except Exception as exc:  # pylint: disable=broad-except
+            _logger.exception("Exception while generating query attributes: %s", exc)
+            return kwargs
+        if not propagated:
+            return kwargs
+        kwargs["query_attributes"] = {**propagated, **(existing or {})}
+        return kwargs
+
     def _populate_span(
         self,
         span: trace_api.Span,
@@ -886,6 +925,7 @@ class CursorTracer(Generic[CursorT]):
 
         with self._db_api_integration._tracer.start_as_current_span(name, kind=SpanKind.CLIENT) as span:
             if span.is_recording():
+                kwargs = self._update_kwargs_with_query_attributes(args, kwargs)
                 if args and self._commenter_enabled:
                     if self._enable_attribute_commenter:
                         # sqlcomment is added to executed query and db.statement and/or db.query.text span attribute
@@ -933,6 +973,7 @@ class CursorTracer(Generic[CursorT]):
 
         with self._db_api_integration._tracer.start_as_current_span(name, kind=SpanKind.CLIENT) as span:
             if span.is_recording():
+                kwargs = self._update_kwargs_with_query_attributes(args, kwargs)
                 if args and self._commenter_enabled:
                     if self._enable_attribute_commenter:
                         # sqlcomment is added to executed query and db.statement and/or db.query.text span attribute
