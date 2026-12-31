@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from contextvars import Token
 from types import TracebackType
@@ -61,6 +62,13 @@ class CallbackDecorator:
         return decorated
 
 
+def _current_task() -> asyncio.Task[Any] | None:
+    try:
+        return asyncio.current_task()
+    except RuntimeError:
+        return None
+
+
 class QueueIteratorWrapper:
     """Wrap an aio_pika QueueIterator so each yielded message runs in a consumer span."""
 
@@ -70,6 +78,7 @@ class QueueIteratorWrapper:
     _span: Span | None
     _span_token: Token[Context] | None
     _context_token: Token[Context] | None
+    _owner_task: asyncio.Task[Any] | None
 
     def __init__(
         self,
@@ -83,6 +92,10 @@ class QueueIteratorWrapper:
         self._span = None
         self._span_token = None
         self._context_token = None
+        self._owner_task = None
+
+    def _can_detach_tokens(self) -> bool:
+        return self._owner_task is None or _current_task() is self._owner_task
 
     def _start_span(self, message: AbstractIncomingMessage) -> None:
         if not is_instrumentation_enabled():
@@ -104,15 +117,20 @@ class QueueIteratorWrapper:
             raise
         self._context_token = context_token
         self._span_token = span_token
+        self._owner_task = _current_task()
         self._span = span
 
     def _end_span(self, exc_val: BaseException | None = None) -> None:
         span = self._span
-        span_token = self._span_token
-        context_token = self._context_token
         self._span = None
-        self._span_token = None
-        self._context_token = None
+        span_token: Token[Context] | None = None
+        context_token: Token[Context] | None = None
+        if self._can_detach_tokens():
+            span_token = self._span_token
+            context_token = self._context_token
+            self._span_token = None
+            self._context_token = None
+            self._owner_task = None
         try:
             if span_token is not None:
                 context.detach(span_token)

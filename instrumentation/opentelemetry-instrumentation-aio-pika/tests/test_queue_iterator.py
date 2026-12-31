@@ -611,3 +611,27 @@ class TestQueueIteratorInstrumentation(TestBase, IsolatedAsyncioTestCase):
             dict(spans[1].attributes),
             self._expected_attributes(destination=ROUTING_KEY, message_id="m2"),
         )
+
+    async def test_cross_task_close_ends_span_and_preserves_owner_tokens(self) -> None:
+        queue, _ = self._make_queue()
+        msg = _make_message(headers={"traceparent": _TRACEPARENT})
+        scripted = _ScriptedIterator([msg])
+        previous_span = get_current_span()
+
+        with mock.patch.object(context, "detach", wraps=context.detach) as detach_spy:
+            with mock.patch("aio_pika.queue.QueueIterator", return_value=scripted):
+                async with queue.iterator() as queue_iter:
+                    async for _ in queue_iter:
+                        await asyncio.shield(queue_iter.close())
+                        # Cross-task close must end the span without failing to detach owner tokens.
+                        self.assertEqual(len(self.memory_exporter.get_finished_spans()), 1)
+                        self.assertEqual(detach_spy.call_count, 0)
+                        break
+
+        self.assertEqual(scripted.close_calls, 1)
+        self.assertEqual(len(scripted.aexit_args), 1)
+        self.assertEqual(detach_spy.call_count, 2)
+        self.assertIs(get_current_span(), previous_span)
+        spans = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans), 1)
+        self.assertEqual(spans[0].status.status_code, StatusCode.UNSET)
