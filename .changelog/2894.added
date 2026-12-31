@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-mysqlclient`: add `capture_parameters` option
