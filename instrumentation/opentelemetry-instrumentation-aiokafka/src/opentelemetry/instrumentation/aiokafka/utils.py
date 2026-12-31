@@ -194,6 +194,7 @@ class AIOKafkaContextSetter(textmap.Setter["HeadersT"]):
             _LOG.warning("Unable to set context in headers. Headers is immutable")
             return
 
+        carrier[:] = [(k, v) for k, v in carrier if k != key]
         if value is not None:
             carrier.append((key, value.encode()))
         else:
@@ -356,10 +357,9 @@ def _wrap_send(  # type: ignore[reportUnusedFunction]
         kwargs: dict[str, Any],
     ) -> asyncio.Future[RecordMetadata]:
         args, kwargs = _move_headers_to_kwargs(args, kwargs)
-        headers: HeadersT | None = _extract_send_headers(args, kwargs)
-        if headers is None:
-            headers = []
-            kwargs["headers"] = headers
+        headers_raw: HeadersT | None = _extract_send_headers(args, kwargs)
+        headers: list[tuple[str, bytes | None]] = list(headers_raw) if headers_raw is not None else []
+        kwargs["headers"] = headers
 
         topic = _extract_send_topic(args, kwargs)
         bootstrap_servers = _extract_bootstrap_servers(instance.client)
