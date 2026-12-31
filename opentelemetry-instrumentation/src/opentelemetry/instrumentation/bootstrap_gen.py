@@ -5,7 +5,75 @@
 # RUN `python scripts/generate_instrumentation_bootstrap.py` TO REGENERATE.
 
 libraries = [
-    {"library": "openai >= 1.26.0, < 3", "instrumentation": "opentelemetry-instrumentation-openai-v2"},
+    {
+        "instrumentation": "opentelemetry-instrumentation-genai-agno==1.3b0",
+        "requires_python": ">=3.10",
+        "instruments": ["agno >= 2.0.0, < 4"],
+    },
+    {
+        "instrumentation": "opentelemetry-instrumentation-genai-anthropic==1.3b0",
+        "requires_python": ">=3.10",
+        "instruments": ["anthropic >= 0.51.0, < 3"],
+    },
+    {
+        "instrumentation": "opentelemetry-instrumentation-genai-bedrock==1.3b0",
+        "requires_python": ">=3.10",
+        "instruments": ["boto3 >= 1.40.46, < 2"],
+    },
+    {
+        "instrumentation": "opentelemetry-instrumentation-genai-dspy==1.3b0",
+        "requires_python": ">=3.10",
+        "instruments": ["dspy >= 3.3.0, < 4"],
+    },
+    {
+        "instrumentation": "opentelemetry-instrumentation-genai-langchain==1.3b0",
+        "requires_python": ">=3.10",
+        "instruments": ["langchain >= 0.3.22, < 2"],
+    },
+    {
+        "instrumentation": "opentelemetry-instrumentation-genai-llama-index==1.3b0",
+        "requires_python": ">=3.10",
+        "instruments": [
+            "llama-index-core >= 0.14.19, < 1",
+            "llama-index-instrumentation >= 0.4.3, < 1",
+            "llama-index-workflows >= 2.17.1, != 2.24.0, < 3",
+        ],
+    },
+    {
+        "instrumentation": "opentelemetry-instrumentation-genai-openai==1.3b0",
+        "requires_python": ">=3.10",
+        "instruments": ["openai >= 1.26.0, < 4"],
+    },
+    {
+        "instrumentation": "opentelemetry-instrumentation-genai-openai-agents==1.3b0",
+        "requires_python": ">=3.10",
+        "instruments": ["openai-agents >= 0.3.3, < 1"],
+    },
+    {
+        "instrumentation": "opentelemetry-instrumentation-genai-portkey==1.3b0",
+        "requires_python": ">=3.10",
+        "instruments": ["portkey-ai >= 1.0.0, < 3"],
+    },
+    {
+        "instrumentation": "opentelemetry-instrumentation-genai-qwen-agent==1.3b0",
+        "requires_python": ">=3.10",
+        "instruments": ["qwen-agent >= 0.0.20, < 1"],
+    },
+    {
+        "instrumentation": "opentelemetry-instrumentation-genai-qwenpaw==1.3b0",
+        "requires_python": ">=3.10",
+        "instruments": ["qwenpaw >= 1.1.0, < 2.0.0; python_version < '3.14'"],
+    },
+    {
+        "instrumentation": "opentelemetry-instrumentation-genai-smolagents==1.2b0",
+        "requires_python": ">=3.10",
+        "instruments": ["smolagents >= 1.24.0, < 2"],
+    },
+    {
+        "instrumentation": "opentelemetry-instrumentation-google-genai==1.3b0",
+        "requires_python": ">=3.10",
+        "instruments": ["google-genai >= 1.32.0, <3"],
+    },
     {"library": "google-cloud-aiplatform >= 1.64", "instrumentation": "opentelemetry-instrumentation-vertexai>=2.0b0"},
     {"library": "aio_pika >= 7.2.0, < 11.0.0", "instrumentation": "opentelemetry-instrumentation-aio-pika==0.68b0.dev"},
     {"library": "aiohttp ~= 3.0", "instrumentation": "opentelemetry-instrumentation-aiohttp-client==0.68b0.dev"},

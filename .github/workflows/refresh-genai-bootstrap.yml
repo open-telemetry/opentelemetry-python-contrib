@@ -1,0 +1,77 @@
+name: Refresh GenAI bootstrap metadata
+
+on:
+  schedule:
+    - cron: '25 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-genai-bootstrap
+
+jobs:
+  refresh:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.11'
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - name: Install tox
+        run: uv sync --locked --only-group tox
+
+      - name: Refresh the bootstrap metadata
+        id: refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uv run --no-sync tox -e generate -- --refresh-genai
+          changes=$(git status --porcelain -- scripts/genai_bootstrap.json opentelemetry-instrumentation/src/opentelemetry/instrumentation/bootstrap_gen.py)
+          if [[ -n "$changes" ]]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Summarize the bootstrap changes
+        if: steps.refresh.outputs.changed == 'true'
+        run: |
+          git show HEAD:scripts/genai_bootstrap.json > "$RUNNER_TEMP/genai-bootstrap-previous.json"
+          python scripts/summarize_genai_bootstrap.py \
+            "$RUNNER_TEMP/genai-bootstrap-previous.json" scripts/genai_bootstrap.json \
+            > "$RUNNER_TEMP/genai-bootstrap-pr.md"
+
+      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        id: otelbot-token
+        if: steps.refresh.outputs.changed == 'true'
+        with:
+          client-id: ${{ vars.OTELBOT_CLIENT_ID }}
+          private-key: ${{ secrets.OTELBOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open or update the bootstrap pull request
+        if: steps.refresh.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          token: ${{ steps.otelbot-token.outputs.token }}
+          branch: otelbot/refresh-genai-bootstrap
+          title: Refresh GenAI bootstrap metadata
+          body-path: ${{ runner.temp }}/genai-bootstrap-pr.md
+          commit-message: Refresh GenAI bootstrap metadata
+          author: otelbot <197425009+otelbot@users.noreply.github.com>
+          committer: otelbot <197425009+otelbot@users.noreply.github.com>
+          labels: |
+            dependencies
+            Skip Changelog
+          add-paths: |
+            scripts/genai_bootstrap.json
+            opentelemetry-instrumentation/src/opentelemetry/instrumentation/bootstrap_gen.py
