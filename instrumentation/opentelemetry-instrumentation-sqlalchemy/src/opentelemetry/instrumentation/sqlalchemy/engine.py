@@ -125,14 +125,18 @@ def _wrap_create_async_engine(
             return func(*args, **kwargs)
 
         engine = func(*args, **kwargs)
-        EngineTracer(
-            tracer,
-            engine.sync_engine,
-            connection_count,
-            enable_commenter,
-            commenter_options,
-            enable_attribute_commenter,
-        )
+        if not any(
+            weak_ref_target() is engine.sync_engine
+            for weak_ref_target, _, _ in EngineTracer._remove_event_listener_params
+        ):
+            EngineTracer(
+                tracer,
+                engine.sync_engine,
+                connection_count,
+                enable_commenter,
+                commenter_options,
+                enable_attribute_commenter,
+            )
         return engine
 
     return _wrap_create_async_engine_internal

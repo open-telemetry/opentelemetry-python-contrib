@@ -407,6 +407,29 @@ class TestSqlalchemyInstrumentation(TestBase):
 
         asyncio.run(run())
 
+    def test_create_async_engine_not_double_instrumented(self):
+        async def run():
+            instrumentor = SQLAlchemyInstrumentor()
+            instrumentor.instrument()
+            from sqlalchemy.ext.asyncio import (  # pylint: disable-all  # noqa: PLC0415
+                create_async_engine,
+            )
+
+            engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+            listeners = [
+                x
+                for x in EngineTracer._remove_event_listener_params
+                if x[0]() is engine.sync_engine
+            ]
+            self.assertEqual(len(listeners), 7)
+            self.assertEqual(
+                sum(1 for _, identifier, _ in listeners if identifier == "before_cursor_execute"),
+                1,
+            )
+            await engine.dispose()
+
+        asyncio.run(run())
+
     def test_create_async_engine_wrapper_enable_commenter(self):
         async def run():
             logging.getLogger("sqlalchemy.engine").setLevel(logging.INFO)
