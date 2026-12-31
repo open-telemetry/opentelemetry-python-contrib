@@ -16,7 +16,10 @@ from opentelemetry.instrumentation._semconv import (
     OTEL_SEMCONV_STABILITY_OPT_IN,
     _OpenTelemetrySemanticConventionStability,
 )
-from opentelemetry.instrumentation.urllib3 import URLLib3Instrumentor
+from opentelemetry.instrumentation.urllib3 import (
+    URLLib3Instrumentor,
+    _get_content_length,
+)
 from opentelemetry.test.httptest import HttpTestBase
 from opentelemetry.test.test_base import TestBase
 
@@ -613,3 +616,12 @@ class TestURLLib3InstrumentorMetric(HttpTestBase, TestBase):
                 self.assertEqual(point.count, 1)
         # instrument again to avoid warning message on tearDown
         URLLib3Instrumentor().instrument()
+
+    def test_get_content_length(self):
+        self.assertEqual(_get_content_length(None), 0)
+        self.assertEqual(_get_content_length({}), 0)
+        self.assertEqual(_get_content_length({"Content-Length": "42"}), 42)
+        self.assertEqual(_get_content_length({"Content-Length": "42, 42"}), 42)
+        self.assertEqual(_get_content_length({"Content-Length": " 42 , 42 , 42 "}), 42)
+        self.assertEqual(_get_content_length({"Content-Length": "42, 43"}), 0)
+        self.assertEqual(_get_content_length({"Content-Length": "invalid"}), 0)
