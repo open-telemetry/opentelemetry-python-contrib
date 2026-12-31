@@ -9,7 +9,7 @@ from collections.abc import Container, Mapping, MutableMapping, Sequence
 from contextlib import suppress
 from enum import Enum
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from packaging import version as package_version
 
@@ -425,6 +425,24 @@ def _set_http_user_agent(
 
 
 # Client
+
+
+def _set_http_client_server_address(attributes: MutableMapping[str, AttributeValue], url: str) -> None:
+    try:
+        parsed_url = urlsplit(url)
+    except ValueError:
+        return
+    if parsed_url.hostname:
+        attributes[SERVER_ADDRESS] = parsed_url.hostname
+
+    try:
+        port = parsed_url.port
+    except ValueError:
+        return
+    if port is None:
+        port = {"http": 80, "https": 443}.get(parsed_url.scheme)
+    if port is not None:
+        attributes[SERVER_PORT] = port
 
 
 def _set_http_host_client(
