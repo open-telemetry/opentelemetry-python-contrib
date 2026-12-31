@@ -1,6 +1,8 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 
+import inspect
+
 import grpc
 import grpc.aio
 
@@ -73,8 +75,10 @@ class OpenTelemetryAioServerInterceptor(grpc.aio.ServerInterceptor, OpenTelemetr
             return await continuation(handler_call_details)
 
         def telemetry_wrapper(behavior, request_streaming, response_streaming):
-            # handle streaming responses specially
-            if response_streaming:
+            # handle streaming responses specially, unless the handler is a
+            # coroutine using the context.write API instead of an async
+            # generator: gRPC awaits those, so wrap them like unary handlers
+            if response_streaming and not inspect.iscoroutinefunction(behavior):
                 return self._intercept_aio_server_stream(
                     behavior,
                     handler_call_details,
