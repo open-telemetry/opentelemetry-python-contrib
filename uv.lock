@@ -9,6 +9,10 @@ resolution-markers = [
     "python_full_version == '3.11.*'",
     "python_full_version < '3.11'",
 ]
+conflicts = [[
+    { package = "opentelemetry-python-contrib", group = "docker-tests" },
+    { package = "opentelemetry-python-contrib", group = "docs" },
+]]
 
 [manifest]
 members = [
@@ -511,6 +515,15 @@ wheels = [
 ]
 
 [[package]]
+name = "alabaster"
+version = "0.7.16"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/c9/3e/13dd8e5ed9094e734ac430b5d0eb4f2bb001708a8b7856cbf8e084e001ba/alabaster-0.7.16.tar.gz", hash = "sha256:75a8b99c28a5dad50dd7f8ccdd447a121ddb3892da9e53d1ca5cca3106d58d65", size = 23776, upload-time = "2024-01-10T00:56:10.189Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/32/34/d4e1c02d3bee589efb5dfa17f88ea08bdb3e3eac12bc475462aec52ed223/alabaster-0.7.16-py3-none-any.whl", hash = "sha256:b46733c07dce03ae4e150330b975c75737fa60f0a7c591b6c8bf4928a28e2c92", size = 13511, upload-time = "2024-01-10T00:56:08.388Z" },
+]
+
+[[package]]
 name = "amqp"
 version = "5.4.2"
 source = { registry = "https://pypi.org/simple" }
@@ -739,6 +752,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/9a/8e/82a0fe20a541c03148528be8cac2408564a6c9a0cc7e9171802bc1d26985/attrs-26.1.0.tar.gz", hash = "sha256:d03ceb89cb322a8fd706d4fb91940737b6642aa36998fe130a9bc96c985eff32", size = 952055, upload-time = "2026-03-19T14:22:25.026Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/64/b4/17d4b0b2a2dc85a6df63d1157e028ed19f90d4cd97c36717afef2bc2f395/attrs-26.1.0-py3-none-any.whl", hash = "sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309", size = 67548, upload-time = "2026-03-19T14:22:23.645Z" },
+]
+
+[[package]]
+name = "babel"
+version = "2.19.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/32/44/744169ce3677a541439bc9506ef08bd85674e9d6e3895ebe5a87ff65fb7a/babel-2.19.0.tar.gz", hash = "sha256:fddd2cbbbac7c299af3c2880be23609c331bd94f0912baca6cb0abfe054dfc27", size = 10695455, upload-time = "2026-11-24T20:14:32.427Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/71/3b/ddf4b07be846bfa361683729b5948c9c61a87fbdf09e69540d8e586bb7c5/babel-2.19.0-py3-none-any.whl", hash = "sha256:6d49734aed1d595b2c065d012174df8c83964692f26fc461702281634dd7555b", size = 10983582, upload-time = "2026-11-24T20:14:30.163Z" },
 ]
 
 [[package]]
@@ -2136,8 +2158,33 @@ wheels = [
 
 [[package]]
 name = "docutils"
+version = "0.20.1"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.15'",
+    "python_full_version == '3.14.*'",
+    "python_full_version == '3.13.*'",
+    "python_full_version == '3.12.*'",
+    "python_full_version == '3.11.*'",
+    "python_full_version < '3.11'",
+]
+sdist = { url = "https://files.pythonhosted.org/packages/1f/53/a5da4f2c5739cf66290fac1431ee52aff6851c7c8ffd8264f13affd7bcdd/docutils-0.20.1.tar.gz", hash = "sha256:f08a4e276c3a1583a86dce3e34aba3fe04d02bba2dd51ed16106244e8a923e3b", size = 2058365, upload-time = "2023-05-16T23:39:19.748Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/26/87/f238c0670b94533ac0353a4e2a1a771a0cc73277b88bff23d3ae35a256c1/docutils-0.20.1-py3-none-any.whl", hash = "sha256:96f387a2c5562db4476f09f13bbab2192e764cac08ebbf3a34a95d9b1e4a59d6", size = 572666, upload-time = "2023-05-16T23:39:15.976Z" },
+]
+
+[[package]]
+name = "docutils"
 version = "0.23"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.15'",
+    "python_full_version == '3.14.*'",
+    "python_full_version == '3.13.*'",
+    "python_full_version == '3.12.*'",
+    "python_full_version == '3.11.*'",
+    "python_full_version < '3.11'",
+]
 sdist = { url = "https://files.pythonhosted.org/packages/39/a4/5180d9afc57e8fca05601dd652bdff19604c218814037fe90ffc7625a50a/docutils-0.23.tar.gz", hash = "sha256:746f5060322511280a1e50eb76846ed6bf2342984b2ac04dc42caa1a8d78799e", size = 2303823, upload-time = "2026-05-27T17:41:06.934Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/32/91/30151a39f7570f448ed84529390628a651d7f27c87d73c9b887f8189695e/docutils-0.23-py3-none-any.whl", hash = "sha256:25d013af9bf23bc1c7b2b093dff4208166c53a94786c9e447808335ef1185fea", size = 634701, upload-time = "2026-05-27T17:40:58.442Z" },
@@ -3135,6 +3182,15 @@ wheels = [
 ]
 
 [[package]]
+name = "imagesize"
+version = "2.0.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/4e/fb/adf4e1fb668393ecc68a7bc6dda026fc9c398aebe9c9f087ef0b30084dba/imagesize-2.0.2.tar.gz", hash = "sha256:04bb6059acb22cbc4bc4bd6f292bd8ade46cd9fa0aa26095eb94e21611d38196", size = 1884037, upload-time = "2026-12-26T16:34:24.764Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/be/8a/6fb4f94d59d54be96b336705c5612ec887d623e1f2ceeda4bbf1ebb236bd/imagesize-2.0.2-py3-none-any.whl", hash = "sha256:773fe3b5e22e47d08165711c7ac7e5d76bb1093d906bfe2e6e4492915085b180", size = 14903, upload-time = "2026-12-26T16:34:23.747Z" },
+]
+
+[[package]]
 name = "importlib-metadata"
 version = "9.0.1"
 source = { registry = "https://pypi.org/simple" }
@@ -3641,6 +3697,20 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/f4/9c/91c7d2c5ebbdf0a1a510bfa0ddeaa2fbb5b78677df5ac0a0aa51cf7125b0/legacy_cgi-2.6.4.tar.gz", hash = "sha256:abb9dfc7835772f7c9317977c63253fd22a7484b5c9bbcdca60a29dcce97c577", size = 24603, upload-time = "2025-10-27T05:20:05.395Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/8c/7e/e7394eeb49a41cc514b3eb49020223666cbf40d86f5721c2f07871e6d84a/legacy_cgi-2.6.4-py3-none-any.whl", hash = "sha256:7e235ce58bf1e25d1fc9b2d299015e4e2cd37305eccafec1e6bac3fc04b878cd", size = 20035, upload-time = "2025-10-27T05:20:04.289Z" },
+]
+
+[[package]]
+name = "limits"
+version = "5.8.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "deprecated", version = "3.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "packaging", marker = "python_full_version >= '3.12'" },
+    { name = "typing-extensions", marker = "python_full_version >= '3.12'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/71/69/826a5d1f45426c68d8f6539f8d275c0e4fcaa57f0c017ec3100986558a41/limits-5.8.0.tar.gz", hash = "sha256:c9e0d74aed837e8f6f50d1fcebcf5fd8130957287206bc3799adaee5092655da", size = 226104, upload-time = "2026-02-05T07:17:35.859Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b9/98/cb5ca20618d205a09d5bec7591fbc4130369c7e6308d9a676a28ff3ab22c/limits-5.8.0-py3-none-any.whl", hash = "sha256:ae1b008a43eb43073c3c579398bd4eb4c795de60952532dc24720ab45e1ac6b8", size = 60954, upload-time = "2026-02-05T07:17:34.425Z" },
 ]
 
 [[package]]
@@ -4284,6 +4354,14 @@ wheels = [
 name = "mysql-connector-python"
 version = "8.3.0"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.15'",
+    "python_full_version == '3.14.*'",
+    "python_full_version == '3.13.*'",
+    "python_full_version == '3.12.*'",
+    "python_full_version == '3.11.*'",
+    "python_full_version < '3.11'",
+]
 sdist = { url = "https://files.pythonhosted.org/packages/ef/ca/26d5d40d31f0d16b26a8c2a4d1944dc0d05d57f838d00e28de9c779c4d97/mysql-connector-python-8.3.0.tar.gz", hash = "sha256:e4ff23aa8036b4c5b6463fa81398bb5a528a29f99955de6ba937f0bba57a2fe3", size = 432334, upload-time = "2024-01-16T11:41:13.29Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/76/32/d61cbf62fbff5e9163d08da29b7f425ddd1a7cf73991a5ba35b4b2a1645a/mysql_connector_python-8.3.0-cp310-cp310-macosx_13_0_arm64.whl", hash = "sha256:f4ee7e07cca6b744874d60d6b0b24817d9246eb4e8d7269b7ddbe68763a0bd13", size = 15296412, upload-time = "2024-01-16T11:38:51.021Z" },
@@ -4302,6 +4380,47 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/5f/18/9e879ab20cfda1e1a086fe1a69ea70e37218cd5bb2b2c31dd247173db149/mysql_connector_python-8.3.0-cp312-cp312-manylinux_2_17_x86_64.whl", hash = "sha256:de0f2f2baa9e091ca8bdc4a091f874f9cd0b84b256389596adb0e032a05fe9f9", size = 21515574, upload-time = "2024-01-16T11:40:13.991Z" },
     { url = "https://files.pythonhosted.org/packages/00/ee/19d8f734f15a1b405bfca83d11533f7805a0bdc0439c8fa47d209ef77e48/mysql_connector_python-8.3.0-cp312-cp312-win_amd64.whl", hash = "sha256:27f8be2087627366a44a6831ec68b568c98dbf0f4ceff24682d90c21db6e0f1f", size = 15412767, upload-time = "2024-01-16T11:40:18.946Z" },
     { url = "https://files.pythonhosted.org/packages/53/ed/26a4b8cacb8852c6fd97d2d58a7f2591c41989807ea82bd8d9725a4e6937/mysql_connector_python-8.3.0-py2.py3-none-any.whl", hash = "sha256:e868ccc7ad9fbc242546db04673d89cee87d12b8139affd114524553df4e5d6a", size = 557870, upload-time = "2024-01-16T11:41:10.724Z" },
+]
+
+[[package]]
+name = "mysql-connector-python"
+version = "9.7.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.15'",
+    "python_full_version == '3.14.*'",
+    "python_full_version == '3.13.*'",
+    "python_full_version == '3.12.*'",
+    "python_full_version == '3.11.*'",
+    "python_full_version < '3.11'",
+]
+sdist = { url = "https://files.pythonhosted.org/packages/26/c9/a9446dbebbcdf7d828d0a3be9049607eab6eeffb4e46ef1ee8ac304baede/mysql_connector_python-9.7.0.tar.gz", hash = "sha256:933887e71c871b6e9d8908459fe8303ebcf8feb5cc1e1c49caa6490e525cf78e", size = 12254829, upload-time = "2026-04-30T07:55:39.797Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7a/7b/bfbe1732bdc413fa29d4431e04f257bed32b0f3efe775ca2e70e9d347008/mysql_connector_python-9.7.0-cp310-cp310-macosx_14_0_arm64.whl", hash = "sha256:ee90c5f44f706f012be17f03f6ad158ff96e7f2dcc077896fe4537d3d28b3cf4", size = 20265583, upload-time = "2026-04-23T07:15:43.703Z" },
+    { url = "https://files.pythonhosted.org/packages/43/40/cba971fdc54522742955f12d4b019e9f3325d9a5c734abf5f012fde7cfff/mysql_connector_python-9.7.0-cp310-cp310-macosx_14_0_x86_64.whl", hash = "sha256:a2f371ab69d65c61136c51ad7026017400166cef3c959cab7a9fb668c7acbfba", size = 19826949, upload-time = "2026-04-23T07:15:46.443Z" },
+    { url = "https://files.pythonhosted.org/packages/83/5c/724577da77cd33d056ad48d1e29149f6c123371d651c0d824f6bfd2af28f/mysql_connector_python-9.7.0-cp310-cp310-manylinux_2_28_aarch64.whl", hash = "sha256:9bdfc2d4c4444cd1cc79cc6487c047b28fe2b26d0327b27eb9f5737bb553cb5c", size = 21917561, upload-time = "2026-04-23T07:15:49.077Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/40/f0184970f6483a4e5ffcb99028f8402f3789b885872a5779edd3fa53da44/mysql_connector_python-9.7.0-cp310-cp310-manylinux_2_28_x86_64.whl", hash = "sha256:6546e0b60c275409a5add9e3308c3897fcf478d1338cd845b1664c1a8946f72f", size = 21687512, upload-time = "2026-04-23T07:15:51.614Z" },
+    { url = "https://files.pythonhosted.org/packages/50/ee/0be8e060376e518897f4b3433e768ccd05bc8bb3d08c436cc2441b44ac0b/mysql_connector_python-9.7.0-cp310-cp310-win_amd64.whl", hash = "sha256:c51be697bfdfdf63bb71c5ecc51f7c6faf4aaa3d14a0136fa16e97cc37df1185", size = 17678391, upload-time = "2026-04-23T07:15:54.626Z" },
+    { url = "https://files.pythonhosted.org/packages/70/fa/babe981ec8c24eece7f47dc52c5e3fe3f126bc99cc80d637b49ac2fe50a4/mysql_connector_python-9.7.0-cp311-cp311-macosx_14_0_arm64.whl", hash = "sha256:b5cb8a3ba42b539f79cd13e4c8376d28506f3180f7079c9b04ea7bfd0424fb03", size = 20265659, upload-time = "2026-04-23T07:15:57.375Z" },
+    { url = "https://files.pythonhosted.org/packages/a5/4b/c45b8b601b0270faf1d4384e4c7270af9abb8d95ea39425253217c3c236c/mysql_connector_python-9.7.0-cp311-cp311-macosx_14_0_x86_64.whl", hash = "sha256:5492d57a6a0e5127a928290737fbb91b66b46d31dac8de3e7604e550bf3b3a6e", size = 19826940, upload-time = "2026-04-23T07:16:00.156Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/cf/9d93f8325697b4cde1e9ebb06cecf5eca61135503e111d1bf533255f03d6/mysql_connector_python-9.7.0-cp311-cp311-manylinux_2_28_aarch64.whl", hash = "sha256:daf70f7da64a2e7c17e6dfd1fc98d2deb653fd955d0bd0b1fef246356e682b0f", size = 21923121, upload-time = "2026-04-30T07:54:04.273Z" },
+    { url = "https://files.pythonhosted.org/packages/de/f5/2177f1e0371483204998389d8d999264c2d6567875b9f1a6b59df8f68e76/mysql_connector_python-9.7.0-cp311-cp311-manylinux_2_28_x86_64.whl", hash = "sha256:b8d3d6f32b95ae1d0a2f29d1a2b4e628849bcf7e84a70dc56c85b4929361d86b", size = 21693369, upload-time = "2026-04-30T07:54:06.841Z" },
+    { url = "https://files.pythonhosted.org/packages/75/68/1f7469669ba1b7d70bec4076766f7672190021090d6eb7e9a0ca6097f501/mysql_connector_python-9.7.0-cp311-cp311-win_amd64.whl", hash = "sha256:079ce68d617250ef5cefffd5243056dc9f87c6034c804235fd6f45a0daf5a6ae", size = 17677742, upload-time = "2026-04-30T07:54:09.486Z" },
+    { url = "https://files.pythonhosted.org/packages/6b/2d/3fb86f8646c07c32b58e9f5bf0975472c62d07efd9e0918f2b5b64ef1f20/mysql_connector_python-9.7.0-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:2eae45230b5cbd783d68bdfe8b05ad9b4ebd06799f8d302a6169d7f025572baf", size = 20270146, upload-time = "2026-04-30T07:54:12.214Z" },
+    { url = "https://files.pythonhosted.org/packages/e8/87/f25195a824e8eb33f51113d85ff5bc3a3ec0430f6a537198d7d1a82fa1b4/mysql_connector_python-9.7.0-cp312-cp312-macosx_14_0_x86_64.whl", hash = "sha256:15106ed73d74487f86de6b1859ff7f362efca7c7f9c494497ccb7439d3139fe6", size = 19830228, upload-time = "2026-04-30T07:54:14.498Z" },
+    { url = "https://files.pythonhosted.org/packages/2a/b0/f1ffcc88781a7099a8f32ec61a70d53f83432fd0c1f7be349d44810b65d5/mysql_connector_python-9.7.0-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:45491d4ce56722cb335e6d0bde2d4f4a98b7073421bd02a04ad5e6220d69e499", size = 21925372, upload-time = "2026-04-30T07:54:16.732Z" },
+    { url = "https://files.pythonhosted.org/packages/ae/6a/5488a05a7c56eac2ef127f5f74ccf604cc659d33616a3d48eb82ce35f1f5/mysql_connector_python-9.7.0-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:d5924a76b530159c02f2fe8da4d3c6377ce1f5e195827e8ecbd36124673651d3", size = 21695866, upload-time = "2026-04-30T07:54:19.031Z" },
+    { url = "https://files.pythonhosted.org/packages/6f/f5/9b07250bc98c7abae0e538423fe8a2fda0f799c606dbe82014412299340c/mysql_connector_python-9.7.0-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:e3842ecd62391a28c1dda5eb817f40418715e68482a8c146b3c478ac8bb7a23f", size = 20270283, upload-time = "2026-04-30T07:54:21.23Z" },
+    { url = "https://files.pythonhosted.org/packages/3c/2e/70a1549a52add00775e073fdd7b7b57c21a330ea6f01b26ea8ef0ac3dba8/mysql_connector_python-9.7.0-cp313-cp313-macosx_14_0_x86_64.whl", hash = "sha256:9da73e212bb08e4df286506ffbda943063bbce448375a7db29748bb367f4e0af", size = 19830388, upload-time = "2026-04-30T07:54:23.51Z" },
+    { url = "https://files.pythonhosted.org/packages/81/f1/ef64f3c715f55d238ac56b0e0278408501ddc60aa62affa056eab167e28c/mysql_connector_python-9.7.0-cp313-cp313-manylinux_2_28_aarch64.whl", hash = "sha256:39bf31cdbe920eae08801eb829584dc27f70dadbdb3a5c3b78402f54cea87ab0", size = 21925396, upload-time = "2026-04-30T07:54:25.657Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/17/e957dad49741680b7d0f69aef2b2144b22061c50581aaf0022ccf8de7e38/mysql_connector_python-9.7.0-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:236a4b8abfac8217517ce9e9edc735decf55282ada3890b3cd33770009f33d68", size = 21695834, upload-time = "2026-04-30T07:54:28.179Z" },
+    { url = "https://files.pythonhosted.org/packages/08/b6/bc9018fb02748ef83acbabbb4ef8467162cf39fc207e4e575595ffe22fd0/mysql_connector_python-9.7.0-cp313-cp313-win_amd64.whl", hash = "sha256:229ffce2333b88b59f8f034881e12dc85b309615338be9f843ed63923db99d52", size = 17678686, upload-time = "2026-04-30T07:54:30.317Z" },
+    { url = "https://files.pythonhosted.org/packages/46/db/453c6916b4b1cad6c8e56631e67f81e0d01b52690de541894728c2122f70/mysql_connector_python-9.7.0-cp314-cp314-macosx_14_0_arm64.whl", hash = "sha256:9e17ceb79c1c4c137a5994f8ca8c6a1ce8ebf83eda3ccc21dd67f2c1398680f0", size = 20270277, upload-time = "2026-04-30T07:54:32.628Z" },
+    { url = "https://files.pythonhosted.org/packages/d7/6d/3ff4dc01806511a3741764eafd5c28b73de18d3a3dfb391d4e4cfe51e1ca/mysql_connector_python-9.7.0-cp314-cp314-macosx_14_0_x86_64.whl", hash = "sha256:272c4e8263f6a514e4ae65e9553ed214fc9d4cf1f0f6bedca30def20c2ae1d52", size = 19830318, upload-time = "2026-04-30T07:54:34.952Z" },
+    { url = "https://files.pythonhosted.org/packages/3e/79/b55c8f84a86071e5038567849c9cae4e3c96b211ce843c0f1808528bc202/mysql_connector_python-9.7.0-cp314-cp314-manylinux_2_28_aarch64.whl", hash = "sha256:9549a2974353407427b574f005c92f03972e303182b4c3b4a272bf4ca10855ed", size = 21924702, upload-time = "2026-04-30T07:54:37.418Z" },
+    { url = "https://files.pythonhosted.org/packages/61/3e/2ab7a525209826bde620f9029b2c8f340a16b4151384813827477d475569/mysql_connector_python-9.7.0-cp314-cp314-manylinux_2_28_x86_64.whl", hash = "sha256:ea4e05ab864ab8b0b5066d885d89ca51e5ba1320dba520c20a6f9388a8eca022", size = 21696426, upload-time = "2026-04-30T07:54:39.938Z" },
+    { url = "https://files.pythonhosted.org/packages/af/94/e370c40a6863752ba6886f20b960284daeef78b2a0e23f38d141b4aa7e76/mysql_connector_python-9.7.0-cp314-cp314-win_amd64.whl", hash = "sha256:5a5abbc152bc28cb2e64a04605ecd9941eff6b0dc5f9528cb84adb873e9a1e49", size = 18197576, upload-time = "2026-04-30T07:54:42.041Z" },
+    { url = "https://files.pythonhosted.org/packages/38/55/4ebb602d270108ea6e81ccdfe4aa0a511fedffdc3ef6c193ac9ff76402fe/mysql_connector_python-9.7.0-py2.py3-none-any.whl", hash = "sha256:af80b1e7179d5c2d983cf62470ad9b134a7e9ef05cf31108ae587f15873530cc", size = 480646, upload-time = "2026-04-30T07:54:43.82Z" },
 ]
 
 [[package]]
@@ -5750,7 +5869,8 @@ dependencies = [
 
 [package.optional-dependencies]
 instruments = [
-    { name = "mysql-connector-python" },
+    { name = "mysql-connector-python", version = "8.3.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests'" },
+    { name = "mysql-connector-python", version = "9.7.0", source = { registry = "https://pypi.org/simple" }, marker = "extra != 'group-28-opentelemetry-python-contrib-docker-tests' or extra == 'group-28-opentelemetry-python-contrib-docs'" },
 ]
 
 [package.dev-dependencies]
@@ -7033,30 +7153,88 @@ dev = [
     { name = "tox-uv", version = "1.37.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
 docker-tests = [
-    { name = "mysql-connector-python" },
-    { name = "opentelemetry-instrumentation-aiopg", extra = ["instruments"] },
-    { name = "opentelemetry-instrumentation-asyncpg", extra = ["instruments"] },
-    { name = "opentelemetry-instrumentation-celery", extra = ["instruments"] },
-    { name = "opentelemetry-instrumentation-django", extra = ["instruments"] },
-    { name = "opentelemetry-instrumentation-flask", extra = ["instruments"] },
-    { name = "opentelemetry-instrumentation-kafka-python", extra = ["instruments"] },
-    { name = "opentelemetry-instrumentation-mysql", extra = ["instruments"] },
-    { name = "opentelemetry-instrumentation-mysqlclient", extra = ["instruments"] },
-    { name = "opentelemetry-instrumentation-psycopg", extra = ["instruments"] },
+    { name = "mysql-connector-python", version = "8.3.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "opentelemetry-instrumentation-aiopg", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests'" },
+    { name = "opentelemetry-instrumentation-asyncpg", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests'" },
+    { name = "opentelemetry-instrumentation-celery", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests'" },
+    { name = "opentelemetry-instrumentation-django", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests'" },
+    { name = "opentelemetry-instrumentation-flask", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests'" },
+    { name = "opentelemetry-instrumentation-kafka-python", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests'" },
+    { name = "opentelemetry-instrumentation-mysql", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests'" },
+    { name = "opentelemetry-instrumentation-mysqlclient", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests'" },
+    { name = "opentelemetry-instrumentation-psycopg", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests'" },
     { name = "opentelemetry-instrumentation-psycopg2" },
-    { name = "opentelemetry-instrumentation-pymongo", extra = ["instruments"] },
-    { name = "opentelemetry-instrumentation-pymssql", extra = ["instruments"] },
-    { name = "opentelemetry-instrumentation-pymysql", extra = ["instruments"] },
-    { name = "opentelemetry-instrumentation-redis", extra = ["instruments"] },
-    { name = "opentelemetry-instrumentation-sqlalchemy", extra = ["instruments"] },
+    { name = "opentelemetry-instrumentation-pymongo", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests'" },
+    { name = "opentelemetry-instrumentation-pymssql", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests'" },
+    { name = "opentelemetry-instrumentation-pymysql", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests'" },
+    { name = "opentelemetry-instrumentation-redis", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests'" },
+    { name = "opentelemetry-instrumentation-sqlalchemy", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests'" },
     { name = "opentelemetry-test-utils" },
     { name = "psycopg2-binary" },
-    { name = "pyodbc", version = "5.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "pyodbc", version = "5.5.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pyodbc", version = "5.3.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and extra == 'group-28-opentelemetry-python-contrib-docker-tests') or (extra == 'group-28-opentelemetry-python-contrib-docker-tests' and extra == 'group-28-opentelemetry-python-contrib-docs')" },
+    { name = "pyodbc", version = "5.5.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra == 'group-28-opentelemetry-python-contrib-docker-tests') or (extra == 'group-28-opentelemetry-python-contrib-docker-tests' and extra == 'group-28-opentelemetry-python-contrib-docs')" },
     { name = "pytest" },
     { name = "pytest-celery" },
     { name = "redis" },
     { name = "sqlalchemy" },
+]
+docs = [
+    { name = "cassandra-driver" },
+    { name = "flask" },
+    { name = "mysql-connector-python", version = "9.7.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-exporter-credential-provider-gcp" },
+    { name = "opentelemetry-instrumentation" },
+    { name = "opentelemetry-instrumentation-aio-pika", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-aiohttp-client", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-aiokafka", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-aiopg", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-asyncclick", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-asyncpg", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-boto3sqs", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-botocore", extra = ["instruments-any"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-celery", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-confluent-kafka", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-django", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-falcon", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-fastapi", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-flask", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-grpc", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-httpx", extra = ["instruments-any"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-kafka-python", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-mysql", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-mysqlclient", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-openai-v2", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-pika", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-psycopg", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-pymemcache", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-pymongo", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-pymssql", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-pymysql", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-pyramid", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-redis", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-remoulade", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-sqlalchemy", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-starlette", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-structlog", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-system-metrics", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-tornado", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-instrumentation-tortoiseorm", extra = ["instruments"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-opamp-client" },
+    { name = "opentelemetry-sdk" },
+    { name = "opentelemetry-semantic-conventions" },
+    { name = "opentelemetry-util-genai", extra = ["upload"], marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "opentelemetry-util-http" },
+    { name = "pymongo", version = "4.18.3", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' or extra == 'group-28-opentelemetry-python-contrib-docker-tests') and extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "pymongo", version = "4.19.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' or extra == 'group-28-opentelemetry-python-contrib-docker-tests') and extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "remoulade", version = "7.2.1", source = { registry = "https://pypi.org/simple" }, extra = ["limits"], marker = "(python_full_version == '3.12.*' or extra == 'group-28-opentelemetry-python-contrib-docker-tests') and extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "remoulade", version = "8.0.1", source = { registry = "https://pypi.org/simple" }, extra = ["limits"], marker = "(python_full_version >= '3.13' or extra == 'group-28-opentelemetry-python-contrib-docker-tests') and extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "setuptools" },
+    { name = "sphinx" },
+    { name = "sphinx-autodoc-typehints" },
+    { name = "sphinx-rtd-theme" },
+    { name = "starlette", version = "1.7.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' or extra == 'group-28-opentelemetry-python-contrib-docker-tests') and extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "starlette", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' or extra == 'group-28-opentelemetry-python-contrib-docker-tests') and extra == 'group-28-opentelemetry-python-contrib-docs'" },
 ]
 generate = [
     { name = "astor" },
@@ -7238,6 +7416,61 @@ docker-tests = [
     { name = "pytest-celery", specifier = "==0.0.0" },
     { name = "redis", specifier = "<8" },
     { name = "sqlalchemy", specifier = ">=1.4.52,<2" },
+]
+docs = [
+    { name = "cassandra-driver", specifier = "~=3.25" },
+    { name = "flask", specifier = ">=3.1.3" },
+    { name = "mysql-connector-python", specifier = "~=9.1" },
+    { name = "opentelemetry-api", git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-api&branch=main" },
+    { name = "opentelemetry-exporter-credential-provider-gcp", editable = "exporter/opentelemetry-exporter-credential-provider-gcp" },
+    { name = "opentelemetry-instrumentation", editable = "opentelemetry-instrumentation" },
+    { name = "opentelemetry-instrumentation-aio-pika", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-aio-pika" },
+    { name = "opentelemetry-instrumentation-aiohttp-client", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-aiohttp-client" },
+    { name = "opentelemetry-instrumentation-aiokafka", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-aiokafka" },
+    { name = "opentelemetry-instrumentation-aiopg", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-aiopg" },
+    { name = "opentelemetry-instrumentation-asyncclick", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-asyncclick" },
+    { name = "opentelemetry-instrumentation-asyncpg", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-asyncpg" },
+    { name = "opentelemetry-instrumentation-boto3sqs", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-boto3sqs" },
+    { name = "opentelemetry-instrumentation-botocore", extras = ["instruments-any"], editable = "instrumentation/opentelemetry-instrumentation-botocore" },
+    { name = "opentelemetry-instrumentation-celery", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-celery" },
+    { name = "opentelemetry-instrumentation-confluent-kafka", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-confluent-kafka" },
+    { name = "opentelemetry-instrumentation-django", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-django" },
+    { name = "opentelemetry-instrumentation-falcon", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-falcon" },
+    { name = "opentelemetry-instrumentation-fastapi", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-fastapi" },
+    { name = "opentelemetry-instrumentation-flask", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-flask" },
+    { name = "opentelemetry-instrumentation-grpc", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-grpc" },
+    { name = "opentelemetry-instrumentation-httpx", extras = ["instruments-any"], editable = "instrumentation/opentelemetry-instrumentation-httpx" },
+    { name = "opentelemetry-instrumentation-kafka-python", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-kafka-python" },
+    { name = "opentelemetry-instrumentation-mysql", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-mysql" },
+    { name = "opentelemetry-instrumentation-mysqlclient", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-mysqlclient" },
+    { name = "opentelemetry-instrumentation-openai-v2", extras = ["instruments"], editable = "instrumentation-genai/opentelemetry-instrumentation-openai-v2" },
+    { name = "opentelemetry-instrumentation-pika", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-pika" },
+    { name = "opentelemetry-instrumentation-psycopg", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-psycopg" },
+    { name = "opentelemetry-instrumentation-pymemcache", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-pymemcache" },
+    { name = "opentelemetry-instrumentation-pymongo", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-pymongo" },
+    { name = "opentelemetry-instrumentation-pymssql", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-pymssql" },
+    { name = "opentelemetry-instrumentation-pymysql", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-pymysql" },
+    { name = "opentelemetry-instrumentation-pyramid", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-pyramid" },
+    { name = "opentelemetry-instrumentation-redis", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-redis" },
+    { name = "opentelemetry-instrumentation-remoulade", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-remoulade" },
+    { name = "opentelemetry-instrumentation-sqlalchemy", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-sqlalchemy" },
+    { name = "opentelemetry-instrumentation-starlette", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-starlette" },
+    { name = "opentelemetry-instrumentation-structlog", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-structlog" },
+    { name = "opentelemetry-instrumentation-system-metrics", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-system-metrics" },
+    { name = "opentelemetry-instrumentation-tornado", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-tornado" },
+    { name = "opentelemetry-instrumentation-tortoiseorm", extras = ["instruments"], editable = "instrumentation/opentelemetry-instrumentation-tortoiseorm" },
+    { name = "opentelemetry-opamp-client", editable = "opamp/opentelemetry-opamp-client" },
+    { name = "opentelemetry-sdk", git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-sdk&branch=main" },
+    { name = "opentelemetry-semantic-conventions", git = "https://github.com/open-telemetry/opentelemetry-python?subdirectory=opentelemetry-semantic-conventions&branch=main" },
+    { name = "opentelemetry-util-genai", extras = ["upload"], editable = "util/opentelemetry-util-genai" },
+    { name = "opentelemetry-util-http", editable = "util/opentelemetry-util-http" },
+    { name = "pymongo", specifier = ">=4.18.2" },
+    { name = "remoulade", extras = ["limits"], marker = "python_full_version >= '3.12'", specifier = ">=5.0.0" },
+    { name = "setuptools", specifier = "<82" },
+    { name = "sphinx", specifier = "==7.1.2" },
+    { name = "sphinx-autodoc-typehints", specifier = "==1.25.2" },
+    { name = "sphinx-rtd-theme", specifier = "==2.0.0rc4" },
+    { name = "starlette", specifier = ">=1.3.1" },
 ]
 generate = [
     { name = "astor", specifier = "==0.8.1" },
@@ -9058,12 +9291,42 @@ wheels = [
 
 [[package]]
 name = "readme-renderer"
+version = "43.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.15'",
+    "python_full_version == '3.14.*'",
+    "python_full_version == '3.13.*'",
+    "python_full_version == '3.12.*'",
+    "python_full_version == '3.11.*'",
+    "python_full_version < '3.11'",
+]
+dependencies = [
+    { name = "docutils", version = "0.20.1", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "nh3", marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "pygments", marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/fe/b5/536c775084d239df6345dccf9b043419c7e3308bc31be4c7882196abc62e/readme_renderer-43.0.tar.gz", hash = "sha256:1818dd28140813509eeed8d62687f7cd4f7bad90d4db586001c5dc09d4fde311", size = 31768, upload-time = "2024-02-26T16:10:59.415Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/45/be/3ea20dc38b9db08387cf97997a85a7d51527ea2057d71118feb0aa8afa55/readme_renderer-43.0-py3-none-any.whl", hash = "sha256:19db308d86ecd60e5affa3b2a98f017af384678c63c88e5d4556a380e674f3f9", size = 13301, upload-time = "2024-02-26T16:10:57.945Z" },
+]
+
+[[package]]
+name = "readme-renderer"
 version = "46.0"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.15'",
+    "python_full_version == '3.14.*'",
+    "python_full_version == '3.13.*'",
+    "python_full_version == '3.12.*'",
+    "python_full_version == '3.11.*'",
+    "python_full_version < '3.11'",
+]
 dependencies = [
-    { name = "docutils" },
-    { name = "nh3" },
-    { name = "pygments" },
+    { name = "docutils", version = "0.23", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests' or extra != 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "nh3", marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests' or extra != 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "pygments", marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests' or extra != 'group-28-opentelemetry-python-contrib-docs'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/25/d7/9309494fad74ee831d4546f69325b5519f37c6dfb2d9ba495db8c6d4f4ca/readme_renderer-46.0.tar.gz", hash = "sha256:af3e964914f6310a33ff67b72a4bdd940bed8d7c3bdecd2d14f40edf284bfe90", size = 38382, upload-time = "2026-08-28T15:18:32.49Z" }
 wheels = [
@@ -9134,6 +9397,11 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/b4/0b/714ad9f712390556b76b452aae5b3d50396ac82fbec55d13630a3aa2e1ee/remoulade-7.2.1-py3-none-any.whl", hash = "sha256:6934dce3ab3701435cf987904f8dd34b80cbc30811abf04f68122fad6159e497", size = 170562, upload-time = "2026-10-27T17:38:48.747Z" },
 ]
 
+[package.optional-dependencies]
+limits = [
+    { name = "limits", marker = "python_full_version == '3.12.*'" },
+]
+
 [[package]]
 name = "remoulade"
 version = "8.0.1"
@@ -9151,6 +9419,11 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/bb/83/191794a8b25266f9c563474ba0f48767de0310bd36a9a32a5052d5f660bd/remoulade-8.0.1.tar.gz", hash = "sha256:bd298d1ee5893ec1b285a3081c99e1181c29a378288f3de207bc91302e00a3d2", size = 119746, upload-time = "2026-11-10T10:32:40.769Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/cd/85/1e76e0eaf57fb8ab82cec70a803a3b0d5eaa7a201e1925977c721644ab30/remoulade-8.0.1-py3-none-any.whl", hash = "sha256:5f6c4509e7f722c13ba4c8397ebd040ef243f69455dcc1c5c32e2974fb9cd719", size = 171915, upload-time = "2026-11-10T10:32:39.323Z" },
+]
+
+[package.optional-dependencies]
+limits = [
+    { name = "limits", marker = "python_full_version >= '3.13'" },
 ]
 
 [[package]]
@@ -9661,12 +9934,140 @@ wheels = [
 ]
 
 [[package]]
+name = "snowballstemmer"
+version = "3.2.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d3/f5/04e7d0d3e5a8c4cb340e79379b84660ef9e68d080d786e56bbfe8a4a9eac/snowballstemmer-3.2.1.tar.gz", hash = "sha256:9fb598dd17dafe7b3679605b40aa54452dc5fad2fb67c860fffef05f67867fe7", size = 138165, upload-time = "2026-12-02T04:32:16.283Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c6/1b/9a7e232c5b4b9bfb260c9967c6439417cc7ce34e1b2fd5220ae54d4f63c1/snowballstemmer-3.2.1-py3-none-any.whl", hash = "sha256:694eb9753e14fb8ad77297fe440605711166191bdffe332027a36c58b5085d78", size = 115895, upload-time = "2026-12-02T04:32:14.627Z" },
+]
+
+[[package]]
 name = "sortedcontainers"
 version = "2.4.0"
 source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e8/c4/ba2f8066cceb6f23394729afe52f3bf7adec04bf9ed2c820b39e19299111/sortedcontainers-2.4.0.tar.gz", hash = "sha256:25caa5a06cc30b6b83d11423433f65d1f9d76c4c6a0c90e3379eaa43b9bfdb88", size = 30594, upload-time = "2021-05-16T22:03:42.897Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/32/46/9cb0e58b2deb7f82b84065f37f3bffeb12413f947f9388e4cac22c4621ce/sortedcontainers-2.4.0-py2.py3-none-any.whl", hash = "sha256:a163dcaede0f1c021485e957a39245190e74249897e2ae4b2aa38595db237ee0", size = 29575, upload-time = "2021-05-16T22:03:41.177Z" },
+]
+
+[[package]]
+name = "sphinx"
+version = "7.1.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "alabaster" },
+    { name = "babel" },
+    { name = "colorama", marker = "sys_platform == 'win32'" },
+    { name = "docutils", version = "0.20.1", source = { registry = "https://pypi.org/simple" } },
+    { name = "imagesize" },
+    { name = "jinja2" },
+    { name = "packaging" },
+    { name = "pygments" },
+    { name = "requests" },
+    { name = "snowballstemmer" },
+    { name = "sphinxcontrib-applehelp" },
+    { name = "sphinxcontrib-devhelp" },
+    { name = "sphinxcontrib-htmlhelp" },
+    { name = "sphinxcontrib-jsmath" },
+    { name = "sphinxcontrib-qthelp" },
+    { name = "sphinxcontrib-serializinghtml" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/dc/01/688bdf9282241dca09fe6e3a1110eda399fa9b10d0672db609e37c2e7a39/sphinx-7.1.2.tar.gz", hash = "sha256:780f4d32f1d7d1126576e0e5ecc19dc32ab76cd24e950228dcf7b1f6d3d9e22f", size = 6828258, upload-time = "2023-08-02T02:06:09.375Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/48/17/325cf6a257d84751a48ae90752b3d8fe0be8f9535b6253add61c49d0d9bc/sphinx-7.1.2-py3-none-any.whl", hash = "sha256:d170a81825b2fcacb6dfd5a0d7f578a053e45d3f2b153fecc948c37344eb4cbe", size = 3169543, upload-time = "2023-08-02T02:06:06.816Z" },
+]
+
+[[package]]
+name = "sphinx-autodoc-typehints"
+version = "1.25.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "sphinx" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/27/f5/a7679ba274875f42d0152e398d3b4a65e0401d21fc40fbc94c405884da4a/sphinx_autodoc_typehints-1.25.2.tar.gz", hash = "sha256:3cabc2537e17989b2f92e64a399425c4c8bf561ed73f087bc7414a5003616a50", size = 37173, upload-time = "2023-11-11T00:30:24.543Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8a/0a/06da064e6b9962b40ded75c63538b9773e48c84178f353e161e0e67940a1/sphinx_autodoc_typehints-1.25.2-py3-none-any.whl", hash = "sha256:5ed05017d23ad4b937eab3bee9fae9ab0dd63f0b42aa360031f1fad47e47f673", size = 18778, upload-time = "2023-11-11T00:30:22.722Z" },
+]
+
+[[package]]
+name = "sphinx-rtd-theme"
+version = "2.0.0rc4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "docutils", version = "0.20.1", source = { registry = "https://pypi.org/simple" } },
+    { name = "sphinx" },
+    { name = "sphinxcontrib-jquery" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/40/b6/2e0bc76b4f73129916a7c6ebeff020b14231b37333ce550431d0d9f14261/sphinx_rtd_theme-2.0.0rc4.tar.gz", hash = "sha256:7be4807c0a19ed7461838f061bb0a462c12daf44ae11657ce3f24521f01aa2de", size = 2785052, upload-time = "2023-10-31T21:19:35.973Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/35/85/9b0a061ba8abfb507410c1b7dde915a896ff7f5cc049df74fed5225ed42b/sphinx_rtd_theme-2.0.0rc4-py2.py3-none-any.whl", hash = "sha256:61c6be03b2d59685579ccaab8888cff408d3d1228993326f7251af512721d3f5", size = 2824770, upload-time = "2023-10-31T21:19:32.799Z" },
+]
+
+[[package]]
+name = "sphinxcontrib-applehelp"
+version = "2.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/ba/6e/b837e84a1a704953c62ef8776d45c3e8d759876b4a84fe14eba2859106fe/sphinxcontrib_applehelp-2.0.0.tar.gz", hash = "sha256:2f29ef331735ce958efa4734873f084941970894c6090408b079c61b2e1c06d1", size = 20053, upload-time = "2024-07-29T01:09:00.465Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5d/85/9ebeae2f76e9e77b952f4b274c27238156eae7979c5421fba91a28f4970d/sphinxcontrib_applehelp-2.0.0-py3-none-any.whl", hash = "sha256:4cd3f0ec4ac5dd9c17ec65e9ab272c9b867ea77425228e68ecf08d6b28ddbdb5", size = 119300, upload-time = "2024-07-29T01:08:58.99Z" },
+]
+
+[[package]]
+name = "sphinxcontrib-devhelp"
+version = "2.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/f6/d2/5beee64d3e4e747f316bae86b55943f51e82bb86ecd325883ef65741e7da/sphinxcontrib_devhelp-2.0.0.tar.gz", hash = "sha256:411f5d96d445d1d73bb5d52133377b4248ec79db5c793ce7dbe59e074b4dd1ad", size = 12967, upload-time = "2024-07-29T01:09:23.417Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/35/7a/987e583882f985fe4d7323774889ec58049171828b58c2217e7f79cdf44e/sphinxcontrib_devhelp-2.0.0-py3-none-any.whl", hash = "sha256:aefb8b83854e4b0998877524d1029fd3e6879210422ee3780459e28a1f03a8a2", size = 82530, upload-time = "2024-07-29T01:09:21.945Z" },
+]
+
+[[package]]
+name = "sphinxcontrib-htmlhelp"
+version = "2.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/43/93/983afd9aa001e5201eab16b5a444ed5b9b0a7a010541e0ddfbbfd0b2470c/sphinxcontrib_htmlhelp-2.1.0.tar.gz", hash = "sha256:c9e2916ace8aad64cc13a0d233ee22317f2b9025b9cf3295249fa985cc7082e9", size = 22617, upload-time = "2024-07-29T01:09:37.889Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0a/7b/18a8c0bcec9182c05a0b3ec2a776bba4ead82750a55ff798e8d406dae604/sphinxcontrib_htmlhelp-2.1.0-py3-none-any.whl", hash = "sha256:166759820b47002d22914d64a075ce08f4c46818e17cfc9470a9786b759b19f8", size = 98705, upload-time = "2024-07-29T01:09:36.407Z" },
+]
+
+[[package]]
+name = "sphinxcontrib-jquery"
+version = "4.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "sphinx" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/de/f3/aa67467e051df70a6330fe7770894b3e4f09436dea6881ae0b4f3d87cad8/sphinxcontrib-jquery-4.1.tar.gz", hash = "sha256:1620739f04e36a2c779f1a131a2dfd49b2fd07351bf1968ced074365933abc7a", size = 122331, upload-time = "2023-03-14T15:01:01.944Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/76/85/749bd22d1a68db7291c89e2ebca53f4306c3f205853cf31e9de279034c3c/sphinxcontrib_jquery-4.1-py2.py3-none-any.whl", hash = "sha256:f936030d7d0147dd026a4f2b5a57343d233f1fc7b363f68b3d4f1cb0993878ae", size = 121104, upload-time = "2023-03-14T15:01:00.356Z" },
+]
+
+[[package]]
+name = "sphinxcontrib-jsmath"
+version = "2.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/59/02/4f334c7fc3e54c51d2364575a41cd2fae6847e7f53001949f0be5f32e18b/sphinxcontrib_jsmath-2.0.0.tar.gz", hash = "sha256:551f780cf9687f9c3c74f0cf9f18aca06e0d6958853453f3803fe4d357c5b924", size = 14511, upload-time = "2026-10-20T18:22:05.514Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/da/c2/2965c35b39587d4b7a397f65a9c7d4b942b031061e7ac1ce91782f394a0d/sphinxcontrib_jsmath-2.0.0-py3-none-any.whl", hash = "sha256:15ca92fe0eec82f0baf91a7efcc51ffacdb605924be6327683a52ebdacb6744c", size = 78095, upload-time = "2026-10-20T18:22:04.42Z" },
+]
+
+[[package]]
+name = "sphinxcontrib-qthelp"
+version = "2.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/68/bc/9104308fc285eb3e0b31b67688235db556cd5b0ef31d96f30e45f2e51cae/sphinxcontrib_qthelp-2.0.0.tar.gz", hash = "sha256:4fe7d0ac8fc171045be623aba3e2a8f613f8682731f9153bb2e40ece16b9bbab", size = 17165, upload-time = "2024-07-29T01:09:56.435Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/27/83/859ecdd180cacc13b1f7e857abf8582a64552ea7a061057a6c716e790fce/sphinxcontrib_qthelp-2.0.0-py3-none-any.whl", hash = "sha256:b18a828cdba941ccd6ee8445dbe72ffa3ef8cbe7505d8cd1fa0d42d3f2d5f3eb", size = 88743, upload-time = "2024-07-29T01:09:54.885Z" },
+]
+
+[[package]]
+name = "sphinxcontrib-serializinghtml"
+version = "2.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/3b/44/6716b257b0aa6bfd51a1b31665d1c205fb12cb5ad56de752dfa15657de2f/sphinxcontrib_serializinghtml-2.0.0.tar.gz", hash = "sha256:e9d912827f872c029017a53f0ef2180b327c3f7fd23c87229f7a8e8b70031d4d", size = 16080, upload-time = "2024-07-29T01:10:09.332Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/52/a7/d2782e4e3f77c8450f727ba74a8f12756d5ba823d81b941f1b04da9d033a/sphinxcontrib_serializinghtml-2.0.0-py3-none-any.whl", hash = "sha256:6e2cb0eef194e10c27ec0023bfeb25badbbb5868244cf5bc5bdc04e4464bf331", size = 92072, upload-time = "2024-07-29T01:10:08.203Z" },
 ]
 
 [[package]]
@@ -10204,7 +10605,8 @@ dependencies = [
     { name = "id" },
     { name = "keyring", marker = "platform_machine != 'ppc64le' and platform_machine != 's390x'" },
     { name = "packaging" },
-    { name = "readme-renderer" },
+    { name = "readme-renderer", version = "43.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-28-opentelemetry-python-contrib-docs'" },
+    { name = "readme-renderer", version = "46.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-28-opentelemetry-python-contrib-docker-tests' or extra != 'group-28-opentelemetry-python-contrib-docs'" },
     { name = "requests" },
     { name = "requests-toolbelt" },
     { name = "rfc3986" },

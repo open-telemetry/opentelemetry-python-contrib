@@ -12,4 +12,7 @@ build:
 
 python:
   install:
-    - requirements: rtd-requirements.txt
+    - method: uv
+      command: sync
+      groups:
+        - docs
