@@ -90,7 +90,9 @@ import logging
 import os
 import sys
 import threading
-from collections.abc import Collection, Iterable
+import warnings
+from collections.abc import Collection, Iterable, Iterator
+from contextlib import contextmanager
 from platform import python_implementation
 from typing import Any
 
@@ -111,6 +113,21 @@ from opentelemetry.semconv._incubating.metrics.process_metrics import (
 )
 
 _logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _swap_io_warnings(available: bool) -> Iterator[None]:
+    if available:
+        yield
+        return
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message="'sin' and 'sout' swap memory stats couldn't be determined and were set to 0",
+            category=RuntimeWarning,
+            module=r"psutil(\..*)?",
+        )
+        yield
 
 
 _DEFAULT_CONFIG: dict[str, list[str] | None] = {
@@ -173,7 +190,14 @@ class SystemMetricsInstrumentor(BaseInstrumentor):
         config: dict[str, list[str] | None] | None = None,
     ):
         super().__init__()
-        self._config = _build_default_config() if config is None else config
+        selected_config = _build_default_config() if config is None else config
+        self._config = {key: states.copy() if states is not None else None for key, states in selected_config.items()}
+        self._swap_io_available = sys.platform != "linux" or os.path.exists(os.path.join(psutil.PROCFS_PATH, "vmstat"))
+        if not self._swap_io_available:
+            for metric in ("system.swap.usage", "system.swap.utilization"):
+                states = self._config.get(metric)
+                if states is not None:
+                    self._config[metric] = [state for state in states if state not in ("sin", "sout")]
         self._labels = {} if labels is None else labels
         self._meter = None
         self._python_implementation = python_implementation().lower()
@@ -619,7 +643,8 @@ class SystemMetricsInstrumentor(BaseInstrumentor):
 
     def _get_system_swap_usage(self, options: CallbackOptions) -> Iterable[Observation]:
         """Observer callback for swap usage"""
-        system_swap = psutil.swap_memory()
+        with _swap_io_warnings(self._swap_io_available):
+            system_swap = psutil.swap_memory()
 
         for metric in self._config["system.swap.usage"]:
             self._system_swap_usage_labels["state"] = metric
@@ -631,7 +656,8 @@ class SystemMetricsInstrumentor(BaseInstrumentor):
 
     def _get_system_swap_utilization(self, options: CallbackOptions) -> Iterable[Observation]:
         """Observer callback for swap utilization"""
-        system_swap = psutil.swap_memory()
+        with _swap_io_warnings(self._swap_io_available):
+            system_swap = psutil.swap_memory()
 
         for metric in self._config["system.swap.utilization"]:
             if hasattr(system_swap, metric):
