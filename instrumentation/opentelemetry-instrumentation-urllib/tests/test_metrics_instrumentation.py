@@ -493,13 +493,11 @@ class TestUrllibMetricsInstrumentation(TestBase):
                 est_value_delta=40,
             )
 
-        # The network attributes are server-side span attributes: they belong on
-        # the metric labels only and must not leak onto the client span.
         [span] = self.get_finished_spans()
         self.assertNotIn("http.host", span.attributes)
         self.assertNotIn("net.peer.name", span.attributes)
-        self.assertNotIn("server.address", span.attributes)
-        self.assertNotIn("server.port", span.attributes)
+        self.assertEqual(span.attributes["server.address"], "mock")
+        self.assertEqual(span.attributes["server.port"], 8080)
 
     @mark.skipif(python_implementation() == "PyPy", reason="Fails randomly in pypy")
     def test_metric_uninstrument(self):

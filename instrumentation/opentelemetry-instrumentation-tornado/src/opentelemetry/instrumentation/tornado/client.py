@@ -3,7 +3,6 @@
 
 import functools
 from time import time_ns
-from urllib.parse import urlsplit
 
 from tornado.httpclient import HTTPError, HTTPRequest
 
@@ -11,6 +10,7 @@ from opentelemetry import trace
 from opentelemetry.instrumentation._semconv import (
     _report_new,
     _report_old,
+    _set_http_client_server_address,
     _set_http_method,
     _set_http_url,
     _set_status,
@@ -24,10 +24,6 @@ from opentelemetry.semconv._incubating.attributes.http_attributes import (
 from opentelemetry.semconv.attributes.http_attributes import (
     HTTP_REQUEST_METHOD,
     HTTP_RESPONSE_STATUS_CODE,
-)
-from opentelemetry.semconv.attributes.server_attributes import (
-    SERVER_ADDRESS,
-    SERVER_PORT,
 )
 from opentelemetry.semconv.attributes.url_attributes import URL_FULL
 from opentelemetry.util.http import redact_url, sanitize_method
@@ -83,6 +79,8 @@ def fetch_async(  # pylint: disable=too-many-locals
 
     attributes = {}
     _set_http_url(attributes, redact_url(request.url), sem_conv_opt_in_mode)
+    if _report_new(sem_conv_opt_in_mode):
+        _set_http_client_server_address(attributes, request.url)
     _set_http_method(
         attributes,
         request.method,
@@ -203,20 +201,5 @@ def _create_metric_attributes_new(response):
         HTTP_REQUEST_METHOD: sanitize_method(response.request.method),
     }
 
-    try:
-        parsed_url = urlsplit(response.request.url)
-    except ValueError:
-        return metric_attributes
-    if parsed_url.hostname:
-        metric_attributes[SERVER_ADDRESS] = parsed_url.hostname
-
-    try:
-        port = parsed_url.port
-    except ValueError:
-        return metric_attributes
-    if port is None:
-        port = {"http": 80, "https": 443}.get(parsed_url.scheme)
-    if port is not None:
-        metric_attributes[SERVER_PORT] = port
-
+    _set_http_client_server_address(metric_attributes, response.request.url)
     return metric_attributes
