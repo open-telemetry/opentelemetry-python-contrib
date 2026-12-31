@@ -5,6 +5,11 @@ import grpc
 
 from opentelemetry import trace
 from opentelemetry.instrumentation.grpc import GrpcInstrumentorClient
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+    InMemorySpanExporter,
+)
 from opentelemetry.test.test_base import TestBase
 
 from ._client import simple_method
@@ -116,6 +121,35 @@ class TestHooks(TestBase):
             self.assertEqual(len(spans), 1)
             span = spans[0]
 
+            self.assertEqual(span.name, "/GRPCTestServer/SimpleMethod")
+            self.assertIs(span.kind, trace.SpanKind.CLIENT)
+        finally:
+            instrumentor.uninstrument()
+
+    def test_custom_tracer_provider(self):
+        custom_exporter = InMemorySpanExporter()
+        custom_provider = TracerProvider()
+        custom_provider.add_span_processor(SimpleSpanProcessor(custom_exporter))
+
+        instrumentor = GrpcInstrumentorClient()
+
+        try:
+            instrumentor.instrument(tracer_provider=custom_provider)
+
+            channel = grpc.insecure_channel("localhost:25565")
+            channel = grpc.intercept_channel(channel, *self.interceptors)
+
+            stub = test_server_pb2_grpc.GRPCTestServerStub(channel)
+
+            simple_method(stub)
+
+            # Global exporter should have no spans
+            self.assertEqual(len(self.memory_exporter.get_finished_spans()), 0)
+
+            # Custom provider's exporter should have the client span
+            spans = custom_exporter.get_finished_spans()
+            self.assertEqual(len(spans), 1)
+            span = spans[0]
             self.assertEqual(span.name, "/GRPCTestServer/SimpleMethod")
             self.assertIs(span.kind, trace.SpanKind.CLIENT)
         finally:

@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-grpc`: Fix `GrpcInstrumentorClient` ignoring `tracer_provider` argument
