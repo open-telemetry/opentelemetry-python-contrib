@@ -179,6 +179,7 @@ API
 import collections.abc
 import inspect
 import io
+import sys
 import typing
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
@@ -496,7 +497,7 @@ def _instrument(
                 response_hook(span, instance, response)
 
             request_size = _get_body_size(body)
-            response_size = int(response.headers.get("Content-Length", 0))
+            response_size = _get_response_size(response.headers.get("Content-Length"))
 
             _set_metric_attributes(
                 metric_attributes,
@@ -557,6 +558,31 @@ def _get_url(
     if url_filter:
         return url_filter(url)
     return url
+
+
+def _get_response_size(content_length: str | None) -> int | None:
+    if content_length is None:
+        return 0
+
+    # RFC 9110 section 8.6 allows recovery when the same decimal length is repeated.
+    size = None
+    for value in content_length.split(","):
+        value = value.strip(" \t")
+        if not (value.isascii() and value.isdecimal()):
+            return None
+        try:
+            length = int(value)
+        except ValueError:
+            # The value can exceed Python's integer string conversion limit.
+            return None
+        # The SDK converts histogram measurements to floats to check finiteness.
+        if length > sys.float_info.max:
+            return None
+        if size is not None and length != size:
+            return None
+        size = length
+
+    return size
 
 
 def _get_body_size(body: object) -> int | None:
@@ -664,7 +690,7 @@ def _record_metrics(
     response_size_histogram_new: Histogram,
     duration_s: float,
     request_size: int | None,
-    response_size: int,
+    response_size: int | None,
     sem_conv_opt_in_mode: _StabilityMode = _StabilityMode.DEFAULT,
 ):
     attrs_old, attrs_new = _filter_attributes_semconv(metric_attributes, sem_conv_opt_in_mode)
@@ -689,11 +715,12 @@ def _record_metrics(
         if request_size_histogram_new:
             request_size_histogram_new.record(request_size, attributes=attrs_new)
 
-    if response_size_histogram_old:
-        response_size_histogram_old.record(response_size, attributes=attrs_old)
+    if response_size is not None:
+        if response_size_histogram_old:
+            response_size_histogram_old.record(response_size, attributes=attrs_old)
 
-    if response_size_histogram_new:
-        response_size_histogram_new.record(response_size, attributes=attrs_new)
+        if response_size_histogram_new:
+            response_size_histogram_new.record(response_size, attributes=attrs_new)
 
 
 def _uninstrument():
