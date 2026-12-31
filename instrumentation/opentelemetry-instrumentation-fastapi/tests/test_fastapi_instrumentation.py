@@ -1291,16 +1291,6 @@ class TestAutoInstrumentation(TestBaseAutoFastAPI):
         spans = self.memory_exporter.get_finished_spans()
         self.assertEqual(len(spans), 3)
 
-    def test_no_op_tracer_provider(self):
-        self._instrumentor.uninstrument()
-        self._instrumentor.instrument(tracer_provider=trace.NoOpTracerProvider())
-
-        app = self._create_fastapi_app()
-        client = TestClient(app)
-        client.get("/foobar")
-        spans = self.memory_exporter.get_finished_spans()
-        self.assertEqual(len(spans), 0)
-
     def tearDown(self):
         self._instrumentor.uninstrument()
         super().tearDown()
@@ -1925,6 +1915,126 @@ class TestNonRecordingSpanWithCustomHeaders(TestBase):
         self.assertEqual(200, resp.status_code)
         span_list = self.memory_exporter.get_finished_spans()
         self.assertEqual(len(span_list), 0)
+
+
+class TestFastAPINoOpTracerProvider(TestBaseFastAPI):
+    """Tests that the instrumentation behaves correctly with a NoOpTracerProvider."""
+
+    def setUp(self):
+        self.server_spans = []
+        self.client_request_spans = []
+        self.client_response_spans = []
+        self.background_task_executed = False
+        super().setUp()
+
+    def _create_app(self):
+        app = self._create_fastapi_app()
+
+        @app.post("/echo")
+        async def _(payload: dict):
+            return payload
+
+        @app.get("/background")
+        async def _(background_tasks: BackgroundTasks):
+            background_tasks.add_task(self._background_task)
+            return {"message": "background task scheduled"}
+
+        self._instrumentor.instrument_app(
+            app=app,
+            tracer_provider=trace.NoOpTracerProvider(),
+            server_request_hook=self.server_request_hook,
+            client_request_hook=self.client_request_hook,
+            client_response_hook=self.client_response_hook,
+        )
+        return app
+
+    def _background_task(self):
+        self.background_task_executed = True
+
+    def server_request_hook(self, span, scope):
+        self.server_spans.append(span)
+
+    def client_request_hook(self, span, scope, message):
+        self.client_request_spans.append(span)
+
+    def client_response_hook(self, span, scope, message):
+        self.client_response_spans.append(span)
+
+    def _assert_hook_spans_non_recording(self):
+        spans = [
+            *self.server_spans,
+            *self.client_request_spans,
+            *self.client_response_spans,
+        ]
+        for span in spans:
+            self.assertFalse(span.is_recording())
+        self.assertEqual(len(self.memory_exporter.get_finished_spans()), 0)
+
+    def test_http_request(self):
+        response = self._client.get("/foobar")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"message": "hello world"})
+        self.assertGreaterEqual(len(self.server_spans), 1)
+        self.assertGreaterEqual(len(self.client_response_spans), 1)
+
+        response = self._client.post("/echo", json={"key": "value"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"key": "value"})
+        self.assertGreaterEqual(len(self.client_request_spans), 1)
+        self._assert_hook_spans_non_recording()
+
+    def test_web_socket(self):
+        app = fastapi.FastAPI()
+
+        @app.websocket("/foobar_web")
+        async def _(websocket: fastapi.WebSocket):
+            await websocket.accept()
+            await websocket.send_json({"message": "hello world"})
+            await websocket.close()
+
+        self._instrumentor.instrument_app(
+            app,
+            tracer_provider=trace.NoOpTracerProvider(),
+            server_request_hook=self.server_request_hook,
+        )
+        client = TestClient(app)
+        with client.websocket_connect("/foobar_web") as websocket:
+            self.assertEqual(websocket.receive_json(), {"message": "hello world"})
+        self.assertGreaterEqual(len(self.server_spans), 1)
+        self._assert_hook_spans_non_recording()
+
+    def test_background_task(self):
+        response = self._client.get("/background")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(self.background_task_executed)
+        self._assert_hook_spans_non_recording()
+
+    def test_unhandled_exception(self):
+        with self.assertRaises(UnhandledException):
+            self._client.get("/error")
+        self._assert_hook_spans_non_recording()
+
+    def test_sub_app(self):
+        response = self._client.get("/sub/home")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"message": "sub hi"})
+        self._assert_hook_spans_non_recording()
+
+    def test_auto_instrumentation(self):
+        self._instrumentor.instrument(tracer_provider=trace.NoOpTracerProvider())
+        self.addCleanup(self._instrumentor.uninstrument)
+
+        app = fastapi.FastAPI()
+
+        @app.get("/foobar")
+        async def _():
+            return {"message": "hello world"}
+
+        client = TestClient(app)
+        response = client.get("/foobar")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"message": "hello world"})
+        self.assertEqual(len(self.memory_exporter.get_finished_spans()), 0)
 
 
 class TestTraceableExceptionHandling(TestBase):
