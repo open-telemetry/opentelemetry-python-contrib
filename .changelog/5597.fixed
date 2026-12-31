@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-aio-pika`: instrument `Queue.iterator` and `RobustQueue.iterator`
