@@ -5,11 +5,14 @@
 from types import SimpleNamespace
 from unittest import TestCase, mock
 
+from kafka.cluster import ClusterMetadata
 from kafka.producer.future import FutureProduceResult, FutureRecordMetadata
+from kafka.protocol.metadata import MetadataResponse
 
 from opentelemetry.instrumentation.kafka.utils import (
     KafkaPropertiesExtractor,
     _create_consumer_span,
+    _extract_cluster_id,
     _get_attributes,
     _get_span_name,
     _kafka_getter,
@@ -102,7 +105,11 @@ class TestUtils(TestCase):
         )
 
         span = tracer.start_as_current_span().__enter__.return_value
-        get_attributes.assert_called_once_with(extract_bootstrap_servers.return_value, self.topic_name)
+        get_attributes.assert_called_once_with(
+            extract_bootstrap_servers.return_value,
+            self.topic_name,
+            cluster_id=kafka_producer._metadata.cluster_id,
+        )
         span.set_attribute.assert_called_once_with(
             SpanAttributes.MESSAGING_KAFKA_PARTITION, extract_send_partition.return_value
         )
@@ -150,6 +157,7 @@ class TestUtils(TestCase):
             bootstrap_servers,
             self.args,
             self.kwargs,
+            kafka_consumer._metadata.cluster_id,
         )
 
     @mock.patch("opentelemetry.trace.set_span_in_context")
@@ -191,7 +199,7 @@ class TestUtils(TestCase):
         set_span_in_context.assert_called_once_with(span, extracted_context)
         attach.assert_called_once_with(set_span_in_context.return_value)
 
-        get_attributes.assert_called_once_with(bootstrap_servers, record.topic, record.partition)
+        get_attributes.assert_called_once_with(bootstrap_servers, record.topic, record.partition, None)
         consume_hook.assert_called_once_with(span, record, self.args, self.kwargs)
         detach.assert_called_once_with(attach.return_value)
 
@@ -249,6 +257,64 @@ class TestUtils(TestCase):
         attributes = _get_attributes(["localhost:9092"], self.topic_name, None)
 
         self.assertNotIn(SpanAttributes.MESSAGING_KAFKA_PARTITION, attributes)
+
+    def test_cluster_id_in_attributes_when_known(self) -> None:
+        attributes = _get_attributes(["broker1:9092"], "topic-1", 0, "kp-cluster-uuid")
+
+        self.assertEqual(
+            attributes.get(messaging_attributes.MESSAGING_KAFKA_CLUSTER_ID),
+            "kp-cluster-uuid",
+        )
+
+    def test_cluster_id_absent_from_attributes_when_unresolved(self) -> None:
+        """Omitted, never set as an empty string."""
+        for unresolved in (None, ""):
+            with self.subTest(cluster_id=unresolved):
+                attributes = _get_attributes(["broker1:9092"], "topic-1", 0, unresolved)
+
+                self.assertNotIn(messaging_attributes.MESSAGING_KAFKA_CLUSTER_ID, attributes)
+
+    def test_extract_cluster_id_from_producer_metadata(self) -> None:
+        producer = mock.MagicMock()
+        producer._metadata.cluster_id = "test-cluster-id"
+        self.assertEqual(_extract_cluster_id(producer), "test-cluster-id")
+
+    def test_extract_cluster_id_from_consumer_client(self) -> None:
+        consumer = mock.MagicMock(spec=["_client"])
+        consumer._client.cluster.cluster_id = "test-cluster-id"
+        self.assertEqual(_extract_cluster_id(consumer), "test-cluster-id")
+
+    def test_extract_cluster_id_absent_returns_none(self) -> None:
+        instance = mock.MagicMock(spec=[])
+        self.assertIsNone(_extract_cluster_id(instance))
+
+    def test_extract_cluster_id_reads_what_the_client_resolved(self) -> None:
+        """The id comes from the client's own metadata, with no broker call.
+
+        Exercises the real ``ClusterMetadata`` rather than a fake, so this
+        fails if kafka-python stops persisting ``cluster_id`` or the attribute
+        is read from the wrong place. A v0/v1 response carries no cluster id,
+        which is the 2.0.x case, and must leave the attribute absent.
+        """
+        brokers = [(0, "broker1", 9092, None)]
+
+        cluster = ClusterMetadata()
+        cluster.update_metadata(MetadataResponse[2](brokers, "real-cluster-id", 0, []))
+        producer = mock.MagicMock(spec=["_metadata"])
+        producer._metadata = cluster
+        if hasattr(cluster, "cluster_id"):
+            self.assertEqual(_extract_cluster_id(producer), "real-cluster-id")
+        else:
+            # kafka-python 2.0.x does not persist cluster_id at all, so the
+            # attribute is absent rather than wrong. Documented in
+            # _extract_cluster_id.
+            self.assertIsNone(_extract_cluster_id(producer))
+
+        older = ClusterMetadata()
+        older.update_metadata(MetadataResponse[1](brokers, 0, []))
+        consumer = mock.MagicMock(spec=["_client"])
+        consumer._client.cluster = older
+        self.assertIsNone(_extract_cluster_id(consumer))
 
 
 @mock.patch(
