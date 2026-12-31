@@ -1295,6 +1295,26 @@ class TestProgrammaticRequestBodyCapture(InstrumentationTest, WsgiTestBase):
         self.assertEqual(span.attributes[HTTP_REQUEST_BODY_CONTENT], '{"hello": "world"}')
         self.assertIsInstance(span.attributes[HTTP_REQUEST_BODY_CONTENT], str)
 
+    def test_request_body_captured_when_read_in_before_request_hook(self):
+        self.memory_exporter.clear()
+        app = Flask(__name__)
+
+        @app.before_request
+        def _log_request():
+            request.get_data()
+
+        FlaskInstrumentor().instrument_app(app, capture_request_body=True)
+        self.addCleanup(FlaskInstrumentor().uninstrument_app, app)
+        app.route("/echo", methods=["POST"])(self._echo_endpoint)
+        response = app.test_client().post(
+            "/echo",
+            data=b'{"hello": "world"}',
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        span = self.memory_exporter.get_finished_spans()[0]
+        self.assertEqual(span.attributes[HTTP_REQUEST_BODY_CONTENT], '{"hello": "world"}')
+
     def test_request_body_not_captured_by_default(self):
         self.memory_exporter.clear()
         app = Flask(__name__)

@@ -713,7 +713,9 @@ class _InstrumentedFlask(flask.Flask):
             captured_request_body_size=_InstrumentedFlask._captured_request_body_size,
         )
         self._before_request = _before_request
-        self.before_request(_before_request)
+        # Run before user registered before_request hooks so request body
+        # capture wraps wsgi.input before they read the body.
+        self.before_request_funcs.setdefault(None, []).insert(0, _before_request)
 
         _teardown_request = _wrapped_teardown_request(
             excluded_urls=_InstrumentedFlask._excluded_urls,
@@ -856,7 +858,9 @@ class FlaskInstrumentor(BaseInstrumentor):
                 captured_request_body_size=captured_request_body_size,
             )
             app._before_request = _before_request
-            app.before_request(_before_request)
+            # Run before user registered before_request hooks so request body
+            # capture wraps wsgi.input before they read the body.
+            app.before_request_funcs.setdefault(None, []).insert(0, _before_request)
 
             _teardown_request = _wrapped_teardown_request(
                 excluded_urls=excluded_urls,
