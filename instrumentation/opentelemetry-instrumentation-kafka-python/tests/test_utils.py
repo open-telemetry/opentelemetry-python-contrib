@@ -5,6 +5,7 @@
 from types import SimpleNamespace
 from unittest import TestCase, mock
 
+from kafka import KafkaProducer
 from kafka.producer.future import FutureProduceResult, FutureRecordMetadata
 
 from opentelemetry.instrumentation.kafka.utils import (
@@ -21,7 +22,7 @@ from opentelemetry.semconv._incubating.attributes import messaging_attributes
 from opentelemetry.semconv.trace import SpanAttributes
 from opentelemetry.test.samplertestutil import CapturingSampler
 from opentelemetry.test.test_base import TestBase
-from opentelemetry.trace import SpanKind, StatusCode
+from opentelemetry.trace import SpanKind, StatusCode, format_span_id, format_trace_id
 
 
 class TestUtils(TestCase):
@@ -250,6 +251,13 @@ class TestUtils(TestCase):
 
         self.assertNotIn(SpanAttributes.MESSAGING_KAFKA_PARTITION, attributes)
 
+    def test_setter_replaces_existing_key(self) -> None:
+        carrier = [("traceparent", b"old"), ("x-app", b"1"), ("traceparent", b"older")]
+
+        _kafka_setter.set(carrier, "traceparent", "new")
+
+        self.assertEqual(carrier, [("x-app", b"1"), ("traceparent", b"new")])
+
 
 @mock.patch(
     "opentelemetry.instrumentation.kafka.utils.KafkaPropertiesExtractor.extract_send_partition",
@@ -307,6 +315,56 @@ class TestWrapSendSpanLifetime(TestBase):
         self.assertEqual(span.kind, SpanKind.PRODUCER)
         self.assertIs(span.status.status_code, StatusCode.UNSET)
         self.assertEqual(len(span.events), 0)
+
+
+@mock.patch(
+    "opentelemetry.instrumentation.kafka.utils.KafkaPropertiesExtractor.extract_send_partition",
+    return_value=0,
+)
+class TestWrapSendHeaders(TestBase):
+    """``send`` must carry the producer span's context and leave the
+    caller's headers list untouched."""
+
+    upstream_traceparent = b"00-11111111111111111111111111111111-2222222222222222-01"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.tracer = self.tracer_provider.get_tracer(__name__)
+        self.producer = mock.MagicMock()
+        self.producer.config = {"bootstrap_servers": ["localhost:9092"]}
+        self.send = mock.create_autospec(KafkaProducer, instance=True).send
+
+    def _expected_traceparent(self) -> list[str]:
+        (span,) = self.memory_exporter.get_finished_spans()
+        context = span.get_span_context()
+        return [f"00-{format_trace_id(context.trace_id)}-{format_span_id(context.span_id)}-{context.trace_flags:02x}"]
+
+    def test_send_replaces_traceparent_without_modifying_caller_headers(
+        self, _extract_send_partition: mock.MagicMock
+    ) -> None:
+        headers = [("traceparent", self.upstream_traceparent), ("x-app", b"1")]
+
+        _wrap_send(self.tracer, None)(self.send, self.producer, ("test_topic",), {"headers": headers})
+
+        self.assertEqual(headers, [("traceparent", self.upstream_traceparent), ("x-app", b"1")])
+        sent = self.send.call_args.kwargs["headers"]
+        self.assertEqual([key for key, _ in sent].count("traceparent"), 1)
+        self.assertEqual(_kafka_getter.get(sent, "traceparent"), self._expected_traceparent())
+        self.assertIn(("x-app", b"1"), sent)
+
+    def test_send_with_positional_headers(self, _extract_send_partition: mock.MagicMock) -> None:
+        for headers in (None, [("x-app", b"1")]):
+            with self.subTest(headers=headers):
+                self.memory_exporter.clear()
+                self.send.reset_mock()
+
+                _wrap_send(self.tracer, None)(self.send, self.producer, ("test_topic", b"v", None, headers), {})
+
+                sent = self.send.call_args.args[3]
+                self.assertEqual(_kafka_getter.get(sent, "traceparent"), self._expected_traceparent())
+                self.assertNotIn("headers", self.send.call_args.kwargs)
+                if headers is not None:
+                    self.assertEqual(headers, [("x-app", b"1")])
 
 
 class TestKafkaSampling(TestBase):
