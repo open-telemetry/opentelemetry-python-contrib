@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-psycopg2`: trace cursors created with a custom `cursor_factory`
