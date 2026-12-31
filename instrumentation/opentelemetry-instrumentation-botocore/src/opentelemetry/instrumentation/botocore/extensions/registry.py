@@ -6,6 +6,11 @@ import logging
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
+from opentelemetry.instrumentation._semconv import (
+    _get_schema_url,
+    _report_new,
+    _StabilityMode,
+)
 from opentelemetry.instrumentation.botocore.extensions.types import (
     _AwsSdkCallContext,
     _AwsSdkExtension,
@@ -38,12 +43,14 @@ class ExtensionRegistry:
         tracer_provider: TracerProvider | None = None,
         logger_provider: LoggerProvider | None = None,
         meter_provider: MeterProvider | None = None,
+        sem_conv_opt_in_mode: _StabilityMode = _StabilityMode.DEFAULT,
     ):
         self._package_name = package_name
         self._extensions: Mapping[str, Callable[[], type[_AwsSdkExtension]]] = extensions
         self._tracer_provider: TracerProvider = tracer_provider
         self._logger_provider: LoggerProvider = logger_provider
         self._meter_provider: MeterProvider = meter_provider
+        self._sem_conv_opt_in_mode: _StabilityMode = sem_conv_opt_in_mode
         self._tracers: dict[str, Tracer] = {}
         self._loggers: dict[str, Logger] = {}
         self._meters: dict[str, Meter] = {}
@@ -114,12 +121,14 @@ class ExtensionRegistry:
         if instrumentation_name in self._tracers:
             return self._tracers[instrumentation_name]
 
-        schema_version: str = extension.tracer_schema_version()
+        schema_url: str = f"https://opentelemetry.io/schemas/{extension.tracer_schema_version()}"
+        if _report_new(self._sem_conv_opt_in_mode):
+            schema_url = _get_schema_url(self._sem_conv_opt_in_mode)
         tracer: Tracer = get_tracer(
             instrumentation_name,
             __version__,
             self._tracer_provider,
-            schema_url=f"https://opentelemetry.io/schemas/{schema_version}",
+            schema_url=schema_url,
         )
         self._tracers[instrumentation_name] = tracer
         return tracer
