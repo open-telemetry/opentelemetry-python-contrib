@@ -314,7 +314,8 @@ class BotocoreInstrumentor(BaseInstrumentor):
     def _call_request_hook(self, span: Span, call_context: _AwsSdkCallContext):
         if not callable(self.request_hook):
             return
-        self.request_hook(
+        _safe_invoke(
+            self.request_hook,
             span,
             call_context.service,
             call_context.operation,
@@ -324,7 +325,7 @@ class BotocoreInstrumentor(BaseInstrumentor):
     def _call_response_hook(self, span: Span, call_context: _AwsSdkCallContext, result):
         if not callable(self.response_hook):
             return
-        self.response_hook(span, call_context.service, call_context.operation, result)
+        _safe_invoke(self.response_hook, span, call_context.service, call_context.operation, result)
 
 
 class AiobotocoreInstrumentor(BaseInstrumentor):
@@ -473,7 +474,8 @@ class AiobotocoreInstrumentor(BaseInstrumentor):
     def _call_request_hook(self, span: Span, call_context: _AwsSdkCallContext):
         if not callable(self.request_hook):
             return
-        self.request_hook(
+        _safe_invoke(
+            self.request_hook,
             span,
             call_context.service,
             call_context.operation,
@@ -483,7 +485,7 @@ class AiobotocoreInstrumentor(BaseInstrumentor):
     def _call_response_hook(self, span: Span, call_context: _AwsSdkCallContext, result):
         if not callable(self.response_hook):
             return
-        self.response_hook(span, call_context.service, call_context.operation, result)
+        _safe_invoke(self.response_hook, span, call_context.service, call_context.operation, result)
 
 
 def _apply_response_attributes(span: Span, result):

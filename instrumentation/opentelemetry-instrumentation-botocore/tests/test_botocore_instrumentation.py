@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 
 import botocore.session
 from botocore.exceptions import ClientError, ParamValidationError
+from botocore.stub import Stubber
 from moto import mock_aws  # pylint: disable=import-error
 
 from opentelemetry import trace as trace_api
@@ -478,6 +479,37 @@ class TestBotocoreInstrumentor(TestBase):
                 request_hook_api_params_attribute_name: json.dumps(params),
             },
         )
+
+    @mock_aws
+    def test_hook_failures_do_not_break_requests(self) -> None:
+        request_hook = Mock(spec=[], side_effect=RuntimeError("request hook failed"))
+        response_hook = Mock(spec=[], side_effect=RuntimeError("response hook failed"))
+        BotocoreInstrumentor().uninstrument()
+        BotocoreInstrumentor().instrument(request_hook=request_hook, response_hook=response_hook)
+
+        with self.assertLogs("opentelemetry.instrumentation.botocore.utils", level="ERROR") as logs:
+            result = self._make_client("s3").list_buckets()
+
+        self.assertEqual(result["Buckets"], [])
+        request_hook.assert_called_once()
+        response_hook.assert_called_once()
+        self.assertEqual(len(logs.records), 2)
+        span = self.assert_only_span()
+        self.assertEqual(span.status.status_code, trace_api.StatusCode.UNSET)
+
+    def test_response_hook_failure_preserves_client_error(self) -> None:
+        response_hook = Mock(spec=[], side_effect=RuntimeError("response hook failed"))
+        BotocoreInstrumentor().uninstrument()
+        BotocoreInstrumentor().instrument(response_hook=response_hook)
+        client = self._make_client("s3")
+        with Stubber(client) as stubber:
+            stubber.add_client_error("list_buckets", service_error_code="AccessDenied", http_status_code=403)
+            with self.assertLogs("opentelemetry.instrumentation.botocore.utils", level="ERROR"):
+                with self.assertRaises(ClientError) as raised:
+                    client.list_buckets()
+
+        self.assertEqual(raised.exception.response["Error"]["Code"], "AccessDenied")
+        response_hook.assert_called_once()
 
     @mock_aws
     def test_response_hook(self):

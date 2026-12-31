@@ -400,6 +400,47 @@ class TestAiobotocoreInstrumentor(TestBase):
             },
         )
 
+    def test_hook_failures_do_not_break_requests(self) -> None:
+        request_hook = Mock(spec=[], side_effect=RuntimeError("request hook failed"))
+        response_hook = Mock(spec=[], side_effect=RuntimeError("response hook failed"))
+        AiobotocoreInstrumentor().uninstrument()
+        AiobotocoreInstrumentor().instrument(request_hook=request_hook, response_hook=response_hook)
+
+        async def request() -> dict[str, Any]:
+            async with self._make_client("s3") as client:
+                with botocore.stub.Stubber(client) as stubber:
+                    stubber.add_response(
+                        "list_buckets", {"Buckets": [], "ResponseMetadata": self._make_response_meta("hook-test")}
+                    )
+                    return await client.list_buckets()
+
+        with self.assertLogs("opentelemetry.instrumentation.botocore.utils", level="ERROR") as logs:
+            result = asyncio.run(request())
+
+        self.assertEqual(result["Buckets"], [])
+        request_hook.assert_called_once()
+        response_hook.assert_called_once()
+        self.assertEqual(len(logs.records), 2)
+        self.assertEqual(self.assert_only_span().status.status_code, trace_api.StatusCode.UNSET)
+
+    def test_response_hook_failure_preserves_client_error(self) -> None:
+        response_hook = Mock(spec=[], side_effect=RuntimeError("response hook failed"))
+        AiobotocoreInstrumentor().uninstrument()
+        AiobotocoreInstrumentor().instrument(response_hook=response_hook)
+
+        async def request() -> None:
+            async with self._make_client("s3") as client:
+                with botocore.stub.Stubber(client) as stubber:
+                    stubber.add_client_error("list_buckets", service_error_code="AccessDenied", http_status_code=403)
+                    await client.list_buckets()
+
+        with self.assertLogs("opentelemetry.instrumentation.botocore.utils", level="ERROR"):
+            with self.assertRaises(ClientError) as raised:
+                asyncio.run(request())
+
+        self.assertEqual(raised.exception.response["Error"]["Code"], "AccessDenied")
+        response_hook.assert_called_once()
+
     def test_multiple_operations(self):
         """Test tracing multiple sequential operations."""
 

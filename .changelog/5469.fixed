@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-botocore`: isolate request and response hook failures.
