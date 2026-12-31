@@ -570,7 +570,7 @@ def _get_body_size(body: object) -> int | None:
     return None
 
 
-def _get_content_length(headers: object) -> int:
+def _get_content_length(headers: typing.Mapping[str, str] | None) -> int:
     if not headers:
         return 0
     raw = headers.get("Content-Length")
