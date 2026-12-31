@@ -13,7 +13,7 @@ from opentelemetry.instrumentation.logging import (
 from opentelemetry.instrumentation.logging.handler import LoggingHandler
 from opentelemetry.logs import get_logger_provider
 from opentelemetry.test.test_base import TestBase
-from opentelemetry.trace import NoOpTracerProvider, ProxyTracer, get_tracer
+from opentelemetry.trace import INVALID_SPAN, NoOpTracerProvider, ProxyTracer, get_tracer
 
 
 class FakeTracerProvider:
@@ -203,6 +203,76 @@ class TestLoggingInstrumentor(TestBase):
                 self.assertFalse(hasattr(record, "otelTraceID"))
                 self.assertFalse(hasattr(record, "otelTraceSampled"))
                 self.assertEqual(record.custom_user_attribute_from_log_hook, "some-value")
+
+    def test_log_hook_with_active_span(self):
+        received_spans = []
+
+        def custom_log_hook(span, record):
+            received_spans.append(span)
+            if span and span.is_recording():
+                record.custom_user_attribute_from_log_hook = "from-active-span"
+
+        LoggingInstrumentor().uninstrument()
+        LoggingInstrumentor().instrument(
+            log_hook=custom_log_hook,
+        )
+        with self.tracer.start_as_current_span("s1") as active_span:
+            with self.caplog.at_level(level=logging.INFO):
+                logger = logging.getLogger("test logger")
+                logger.info("hello")
+                self.assertEqual(len(self.caplog.records), 1)
+                record = self.caplog.records[0]
+                self.assertEqual(received_spans, [active_span])
+                self.assertTrue(received_spans[0].is_recording())
+                self.assertEqual(record.custom_user_attribute_from_log_hook, "from-active-span")
+
+    def test_log_hook_without_active_span(self):
+        received_spans = []
+
+        def custom_log_hook(span, record):
+            received_spans.append(span)
+            record.custom_user_attribute_from_log_hook = "without-span"
+
+        LoggingInstrumentor().uninstrument()
+        LoggingInstrumentor().instrument(
+            log_hook=custom_log_hook,
+        )
+        with self.caplog.at_level(level=logging.INFO):
+            logger = logging.getLogger("test logger")
+            logger.info("hello")
+            self.assertEqual(len(self.caplog.records), 1)
+            record = self.caplog.records[0]
+            self.assertEqual(received_spans, [INVALID_SPAN])
+            self.assertFalse(received_spans[0].is_recording())
+            self.assertFalse(hasattr(record, "otelServiceName"))
+            self.assertFalse(hasattr(record, "otelSpanID"))
+            self.assertFalse(hasattr(record, "otelTraceID"))
+            self.assertFalse(hasattr(record, "otelTraceSampled"))
+            self.assertEqual(record.custom_user_attribute_from_log_hook, "without-span")
+
+    def test_log_hook_without_active_span_with_inject_trace_context(self):
+        seen_trace_ids = []
+
+        def custom_log_hook(span, record):
+            seen_trace_ids.append(record.otelTraceID)
+            record.custom_user_attribute_from_log_hook = "without-span"
+
+        LoggingInstrumentor().uninstrument()
+        LoggingInstrumentor().instrument(
+            inject_trace_context=True,
+            log_hook=custom_log_hook,
+        )
+        with self.caplog.at_level(level=logging.INFO):
+            logger = logging.getLogger("test logger")
+            logger.info("hello")
+            self.assertEqual(len(self.caplog.records), 1)
+            record = self.caplog.records[0]
+            self.assertEqual(seen_trace_ids, ["0"])
+            self.assertEqual(record.otelSpanID, "0")
+            self.assertEqual(record.otelTraceID, "0")
+            self.assertEqual(record.otelTraceSampled, False)
+            self.assertEqual(record.otelServiceName, self.tracer.resource.attributes["service.name"])
+            self.assertEqual(record.custom_user_attribute_from_log_hook, "without-span")
 
     @mock.patch("logging.basicConfig")
     def test_log_hook_with_set_logging_format(self, basic_config_mock):

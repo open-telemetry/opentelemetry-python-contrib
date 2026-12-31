@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-logging`: invoke `log_hook` even when there is no active span

@@ -211,21 +211,20 @@ class LoggingInstrumentor(BaseInstrumentor):  # pylint: disable=empty-docstring
                 record.otelServiceName = service_name
 
             span = get_current_span()
-            if span != INVALID_SPAN:
+            if inject_context and span != INVALID_SPAN:
                 ctx = span.get_span_context()
                 if ctx != INVALID_SPAN_CONTEXT:
-                    if inject_context:
-                        record.otelSpanID = format(ctx.span_id, "016x")
-                        record.otelTraceID = format(ctx.trace_id, "032x")
-                        record.otelTraceSampled = ctx.trace_flags.sampled
+                    record.otelSpanID = format(ctx.span_id, "016x")
+                    record.otelTraceID = format(ctx.trace_id, "032x")
+                    record.otelTraceSampled = ctx.trace_flags.sampled
 
-                    if callable(LoggingInstrumentor._log_hook):
-                        try:
-                            LoggingInstrumentor._log_hook(  # pylint: disable=E1102
-                                span, record
-                            )
-                        except Exception:  # pylint: disable=W0703
-                            pass
+            if callable(LoggingInstrumentor._log_hook):
+                try:
+                    LoggingInstrumentor._log_hook(  # pylint: disable=E1102
+                        span, record
+                    )
+                except Exception:  # pylint: disable=W0703
+                    pass
 
             return record
 
