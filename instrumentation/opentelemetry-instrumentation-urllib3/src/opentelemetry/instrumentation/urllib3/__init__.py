@@ -569,6 +569,7 @@ def _get_body_size(body: object) -> int | None:
         return body.getbuffer().nbytes
     return None
 
+
 def _get_content_length(headers: object) -> int:
     if not headers:
         return 0
