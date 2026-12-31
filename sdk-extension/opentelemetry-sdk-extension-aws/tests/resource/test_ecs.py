@@ -219,6 +219,151 @@ class AwsEcsResourceDetectorTest(unittest.TestCase):
         {"ECS_CONTAINER_METADATA_URI_V4": MetadataV4Uri},
         clear=True,
     )
+    @patch("socket.gethostname", return_value="mock-container-name")
+    @patch("builtins.open", new_callable=mock_open, read_data="0::/\n")
+    @patch("opentelemetry.sdk.extension.aws.resource.ecs._http_get")
+    def test_container_id_from_metadata_on_cgroup_v2(
+        self,
+        mock_http_get_function,
+        mock_open_function,
+        mock_socket_gethostname,
+    ):
+        mock_http_get_function.side_effect = _http_get_function_ec2
+        actual = AwsEcsResourceDetector().detect()
+        self.assertEqual(
+            actual.attributes[ResourceAttributes.CONTAINER_ID],
+            "ea32192c8553fbff06c9340478a2ff089b2bb5646fb718b4ee206641c9086d66",
+        )
+
+    @patch.dict(
+        "os.environ",
+        {"ECS_CONTAINER_METADATA_URI_V4": MetadataV4Uri},
+        clear=True,
+    )
+    @patch("socket.gethostname", return_value="mock-container-name")
+    @patch(
+        "builtins.open",
+        new_callable=mock_open,
+        read_data="""12:pids:/ecs/cd189a933e5849daa93386466019ab50/cd189a933e5849daa93386466019ab50-2495160603
+0::/ecs/cd189a933e5849daa93386466019ab50/cd189a933e5849daa93386466019ab50-2495160603
+""",
+    )
+    @patch("opentelemetry.sdk.extension.aws.resource.ecs._http_get")
+    def test_container_id_from_metadata_on_fargate_cgroup(
+        self,
+        mock_http_get_function,
+        mock_open_function,
+        mock_socket_gethostname,
+    ):
+        mock_http_get_function.side_effect = _http_get_function_fargate
+        actual = AwsEcsResourceDetector().detect()
+        self.assertEqual(
+            actual.attributes[ResourceAttributes.CONTAINER_ID],
+            "cd189a933e5849daa93386466019ab50-2495160603",
+        )
+
+    @patch.dict(
+        "os.environ",
+        {"ECS_CONTAINER_METADATA_URI": "mock-uri"},
+        clear=True,
+    )
+    @patch("socket.gethostname", return_value="mock-container-name")
+    @patch("builtins.open", new_callable=mock_open, read_data="0::/\n")
+    def test_no_container_id_attribute_when_none_found(
+        self,
+        mock_open_function,
+        mock_socket_gethostname,
+    ):
+        actual = AwsEcsResourceDetector().detect()
+        self.assertNotIn(ResourceAttributes.CONTAINER_ID, actual.attributes)
+        self.assertEqual(
+            actual.attributes[ResourceAttributes.CLOUD_PLATFORM],
+            CloudPlatformValues.AWS_ECS.value,
+        )
+
+    @patch.dict(
+        "os.environ",
+        {"ECS_CONTAINER_METADATA_URI_V4": MetadataV4Uri},
+        clear=True,
+    )
+    @patch("socket.gethostname", return_value="mock-container-name")
+    @patch("builtins.open", new_callable=mock_open, read_data="0::/\n")
+    @patch("opentelemetry.sdk.extension.aws.resource.ecs._http_get")
+    def test_no_container_id_attribute_when_v4_metadata_has_no_usable_docker_id(
+        self,
+        mock_http_get_function,
+        mock_open_function,
+        mock_socket_gethostname,
+    ):
+        for docker_id in ("<missing>", "", None):
+            with self.subTest(docker_id=docker_id):
+                container = json.loads(MetadataV4ContainerResponseEc2)
+                if docker_id == "<missing>":
+                    del container["DockerId"]
+                else:
+                    container["DockerId"] = docker_id
+
+                def http_get(url, *args, container=container, **kwargs):
+                    if url == MetadataV4Uri:
+                        return json.dumps(container)
+                    return _http_get_function_ec2(url)
+
+                mock_http_get_function.side_effect = http_get
+                actual = AwsEcsResourceDetector().detect()
+                self.assertNotIn(ResourceAttributes.CONTAINER_ID, actual.attributes)
+                self.assertEqual(actual.attributes[ResourceAttributes.AWS_ECS_LAUNCHTYPE], "ec2")
+
+    @patch.dict(
+        "os.environ",
+        {"ECS_CONTAINER_METADATA_URI_V4": MetadataV4Uri},
+        clear=True,
+    )
+    @patch("socket.gethostname", return_value="mock-container-name")
+    @patch("builtins.open", side_effect=FileNotFoundError("/proc/self/cgroup"))
+    @patch("opentelemetry.sdk.extension.aws.resource.ecs._http_get")
+    def test_container_id_from_metadata_when_cgroup_file_is_missing(
+        self,
+        mock_http_get_function,
+        mock_open_function,
+        mock_socket_gethostname,
+    ):
+        mock_http_get_function.side_effect = _http_get_function_fargate
+        actual = AwsEcsResourceDetector().detect()
+        self.assertEqual(
+            actual.attributes[ResourceAttributes.CONTAINER_ID],
+            "cd189a933e5849daa93386466019ab50-2495160603",
+        )
+
+    @patch.dict(
+        "os.environ",
+        {"ECS_CONTAINER_METADATA_URI_V4": MetadataV4Uri},
+        clear=True,
+    )
+    @patch("socket.gethostname", return_value="mock-container-name")
+    @patch(
+        "builtins.open",
+        new_callable=mock_open,
+        read_data="0::/system.slice/docker-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.scope\n",
+    )
+    @patch("opentelemetry.sdk.extension.aws.resource.ecs._http_get")
+    def test_container_id_from_metadata_on_systemd_scope_cgroup(
+        self,
+        mock_http_get_function,
+        mock_open_function,
+        mock_socket_gethostname,
+    ):
+        mock_http_get_function.side_effect = _http_get_function_ec2
+        actual = AwsEcsResourceDetector().detect()
+        self.assertEqual(
+            actual.attributes[ResourceAttributes.CONTAINER_ID],
+            "ea32192c8553fbff06c9340478a2ff089b2bb5646fb718b4ee206641c9086d66",
+        )
+
+    @patch.dict(
+        "os.environ",
+        {"ECS_CONTAINER_METADATA_URI_V4": MetadataV4Uri},
+        clear=True,
+    )
     @patch(
         "socket.gethostname",
         return_value=f"{MockEcsResourceAttributes[ResourceAttributes.CONTAINER_NAME]}",
