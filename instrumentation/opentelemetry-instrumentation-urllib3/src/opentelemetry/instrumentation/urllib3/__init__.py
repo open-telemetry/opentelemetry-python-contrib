@@ -569,20 +569,19 @@ def _get_body_size(body: object) -> int | None:
         return body.getbuffer().nbytes
     return None
 
-
-def _get_content_length(headers: typing.Mapping[str, str] | None) -> int:
+def _get_content_length(headers: object) -> int:
     if not headers:
         return 0
     raw = headers.get("Content-Length")
     if not raw:
         return 0
-    parts = [part.strip() for part in str(raw).split(",")]
-    if len(set(parts)) == 1:
-        try:
-            return int(parts[0])
-        except ValueError:
-            return 0
-    return 0
+    values = {part.strip() for part in str(raw).split(",") if part.strip()}
+    if len(values) != 1:
+        return 0
+    try:
+        return int(next(iter(values)))
+    except ValueError:
+        return 0
 
 
 def _should_append_port(scheme: str, port: int | None) -> bool:
@@ -679,7 +678,7 @@ def _record_metrics(
     response_size_histogram_new: Histogram,
     duration_s: float,
     request_size: int | None,
-    response_size: int | None,
+    response_size: int,
     sem_conv_opt_in_mode: _StabilityMode = _StabilityMode.DEFAULT,
 ):
     attrs_old, attrs_new = _filter_attributes_semconv(metric_attributes, sem_conv_opt_in_mode)
@@ -704,12 +703,11 @@ def _record_metrics(
         if request_size_histogram_new:
             request_size_histogram_new.record(request_size, attributes=attrs_new)
 
-    if response_size is not None:
-        if response_size_histogram_old:
-            response_size_histogram_old.record(response_size, attributes=attrs_old)
+    if response_size_histogram_old:
+        response_size_histogram_old.record(response_size, attributes=attrs_old)
 
-        if response_size_histogram_new:
-            response_size_histogram_new.record(response_size, attributes=attrs_new)
+    if response_size_histogram_new:
+        response_size_histogram_new.record(response_size, attributes=attrs_new)
 
 
 def _uninstrument():
