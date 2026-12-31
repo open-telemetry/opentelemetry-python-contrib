@@ -1,0 +1,14 @@
+# Keep grpcio-tools' protobuf 5 requirement out of the root workspace lockfile.
+[project]
+name = "opentelemetry-proto-codegen"
+version = "0.0.0"
+requires-python = "==3.12.*"
+dependencies = [
+  # Use the oldest grpcio-tools that supports protobuf 5 to keep generated code
+  # compatible with the supported protobuf runtimes.
+  "grpcio-tools==1.63.2",
+  "mypy-protobuf~=3.5.0",
+]
+
+[tool.uv]
+package = false

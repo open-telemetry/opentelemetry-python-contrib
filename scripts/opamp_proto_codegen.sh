@@ -16,10 +16,8 @@
 # Regenerate python code from opamp protos in
 # https://github.com/open-telemetry/opamp-spec
 #
-# To use, update OPAMP_SPEC_REPO_BRANCH_OR_COMMIT variable below to a commit hash or
-# tag in opentelemtry-proto repo that you want to build off of. Then, just run
-# this script to update the proto files. Commit the changes as well as any
-# fixes needed in the OTLP exporter.
+# Run `tox -e generate-opamp-proto` from the repository root. To update the
+# OpAMP spec, change OPAMP_SPEC_REPO_BRANCH_OR_COMMIT to the desired tag or commit.
 #
 # Optional envars:
 #   OPAMP_SPEC_REPO_DIR - the path to an existing checkout of the opamp-spec repo
@@ -30,16 +28,11 @@ OPAMP_SPEC_REPO_BRANCH_OR_COMMIT="v0.12.0"
 set -e
 
 OPAMP_SPEC_REPO_DIR=${OPAMP_SPEC_REPO_DIR:-"/tmp/opamp-spec"}
-# root of opentelemetry-python repo
 repo_root="$(git rev-parse --show-toplevel)"
 proto_output_dir="$repo_root/opamp/opentelemetry-opamp-client/src/opentelemetry/_opamp/proto"
 
 protoc() {
-    uvx -c $repo_root/opamp-gen-requirements.txt \
-        --python 3.12 \
-        --from grpcio-tools \
-        --with mypy-protobuf \
-        python -m grpc_tools.protoc "$@"
+    python -m grpc_tools.protoc "$@"
 }
 
 protoc --version
@@ -71,4 +64,5 @@ protoc \
     --mypy_out=. \
     $all_protos
 
-sed -i -e 's/import anyvalue_pb2 as anyvalue__pb2/from . import anyvalue_pb2 as anyvalue__pb2/' opamp_pb2.py
+sed 's/^import anyvalue_pb2 as anyvalue__pb2$/from . &/' opamp_pb2.py > opamp_pb2.py.tmp
+mv opamp_pb2.py.tmp opamp_pb2.py
