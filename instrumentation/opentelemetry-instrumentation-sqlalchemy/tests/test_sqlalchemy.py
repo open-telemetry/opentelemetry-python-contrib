@@ -416,11 +416,7 @@ class TestSqlalchemyInstrumentation(TestBase):
             )
 
             engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-            listeners = [
-                x
-                for x in EngineTracer._remove_event_listener_params
-                if x[0]() is engine.sync_engine
-            ]
+            listeners = [x for x in EngineTracer._remove_event_listener_params if x[0]() is engine.sync_engine]
             self.assertEqual(len(listeners), 7)
             self.assertEqual(
                 sum(1 for _, identifier, _ in listeners if identifier == "before_cursor_execute"),
