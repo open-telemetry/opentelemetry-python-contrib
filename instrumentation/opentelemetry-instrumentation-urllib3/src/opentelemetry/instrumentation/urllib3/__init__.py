@@ -222,6 +222,7 @@ from opentelemetry.semconv._incubating.metrics.http_metrics import (
     create_http_client_request_body_size,
     create_http_client_response_body_size,
 )
+from opentelemetry.semconv.attributes.network_attributes import NETWORK_PROTOCOL_VERSION
 from opentelemetry.semconv.metrics import MetricInstruments
 from opentelemetry.semconv.metrics.http_metrics import (
     HTTP_CLIENT_REQUEST_DURATION,
@@ -492,6 +493,10 @@ def _instrument(
             metric_attributes = {}
             _set_status_code_attribute(span, response.status, metric_attributes, sem_conv_opt_in_mode)
 
+            protocol_version = _get_protocol_version(response)
+            if protocol_version and _report_new(sem_conv_opt_in_mode):
+                span.set_attribute(NETWORK_PROTOCOL_VERSION, protocol_version)
+
             if callable(response_hook):
                 response_hook(span, instance, response)
 
@@ -605,6 +610,10 @@ def _set_status_code_attribute(
     )
 
 
+def _get_protocol_version(response: urllib3.response.HTTPResponse) -> str | None:
+    return {10: "1.0", 11: "1.1", 20: "2"}.get(response.version)
+
+
 def _set_metric_attributes(
     metric_attributes: dict,
     instance: urllib3.connectionpool.HTTPConnectionPool,
@@ -624,10 +633,9 @@ def _set_metric_attributes(
     _set_http_net_peer_name_client(metric_attributes, instance.host, sem_conv_opt_in_mode)
     _set_http_peer_port_client(metric_attributes, instance.port, sem_conv_opt_in_mode)
 
-    version = response.version
-    if version:
-        http_version = "1.1" if version == 11 else "1.0"
-        _set_http_network_protocol_version(metric_attributes, http_version, sem_conv_opt_in_mode)
+    protocol_version = _get_protocol_version(response)
+    if protocol_version:
+        _set_http_network_protocol_version(metric_attributes, protocol_version, sem_conv_opt_in_mode)
 
 
 def _filter_attributes_semconv(

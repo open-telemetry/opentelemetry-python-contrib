@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-aiohttp-client`, `opentelemetry-instrumentation-urllib3`: set `network.protocol.version` on client spans
