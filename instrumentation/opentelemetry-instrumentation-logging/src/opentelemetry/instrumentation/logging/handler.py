@@ -237,6 +237,12 @@ class LoggingHandler(logging.Handler):
             logger = get_logger(record.name, logger_provider=self._logger_provider)
             if not isinstance(logger, NoOpLogger):
                 logger.emit(self._translate(record))
+        # Same contract as the stdlib handlers: a failure to format or emit a
+        # record is reported through handleError(), not raised to the caller.
+        except RecursionError:
+            raise
+        except Exception:  # pylint: disable=broad-exception-caught
+            self.handleError(record)
         finally:
             self._is_emitting.reset(token)
 
