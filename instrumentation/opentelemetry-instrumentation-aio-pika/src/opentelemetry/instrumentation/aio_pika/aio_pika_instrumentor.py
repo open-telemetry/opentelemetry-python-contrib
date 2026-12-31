@@ -1,15 +1,20 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
+from __future__ import annotations
+
 from collections.abc import Callable, Collection
 from typing import Any
+from weakref import WeakSet
 
 import wrapt
-from aio_pika import Exchange, Queue
+from aio_pika import Exchange, Queue, RobustQueue
 from aio_pika.abc import AbstractIncomingMessage
+from aio_pika.queue import QueueIterator
 
 from opentelemetry import trace
 from opentelemetry.instrumentation.aio_pika.callback_decorator import (
     CallbackDecorator,
+    QueueIteratorWrapper,
 )
 from opentelemetry.instrumentation.aio_pika.package import _instruments
 from opentelemetry.instrumentation.aio_pika.publish_decorator import (
@@ -21,6 +26,16 @@ from opentelemetry.instrumentation.utils import unwrap
 from opentelemetry.trace import Tracer
 
 _INSTRUMENTATION_MODULE_NAME = "opentelemetry.instrumentation.aio_pika"
+_INSTRUMENTED_ITERATORS: WeakSet[QueueIterator] = WeakSet()
+
+
+def _is_instrumented_iterator_callback(callback: Callable[..., Any]) -> bool:
+    callback_self = getattr(callback, "__self__", None)
+    return (
+        isinstance(callback_self, QueueIterator)
+        and getattr(callback, "__func__", None) is getattr(type(callback_self), "on_message", None)
+        and callback_self in _INSTRUMENTED_ITERATORS
+    )
 
 
 class AioPikaInstrumentor(BaseInstrumentor):
@@ -32,12 +47,28 @@ class AioPikaInstrumentor(BaseInstrumentor):
                 *fargs,
                 **fkwargs,
             ):
+                if _is_instrumented_iterator_callback(callback):
+                    return await wrapped(callback, *fargs, **fkwargs)
                 decorated_callback = CallbackDecorator(tracer, instance).decorate(callback)
                 return await wrapped(decorated_callback, *fargs, **fkwargs)
 
             return await consume(*args, **kwargs)
 
+        def iterator_wrapper(
+            wrapped: Callable[..., Any],
+            instance: Queue,
+            args: tuple[Any, ...],
+            kwargs: dict[str, Any],
+        ) -> QueueIteratorWrapper:
+            queue_iterator = wrapped(*args, **kwargs)
+            if isinstance(queue_iterator, QueueIterator):
+                _INSTRUMENTED_ITERATORS.add(queue_iterator)
+            return QueueIteratorWrapper(queue_iterator, tracer, instance)
+
         wrapt.wrap_function_wrapper(Queue, "consume", wrapper)
+        wrapt.wrap_function_wrapper(Queue, "iterator", iterator_wrapper)
+        if "iterator" in RobustQueue.__dict__:
+            wrapt.wrap_function_wrapper(RobustQueue, "iterator", iterator_wrapper)
 
     @staticmethod
     def _instrument_exchange(tracer: Tracer):
@@ -59,8 +90,11 @@ class AioPikaInstrumentor(BaseInstrumentor):
         self._instrument_exchange(tracer)
 
     @staticmethod
-    def _uninstrument_queue():
+    def _uninstrument_queue() -> None:
         unwrap(Queue, "consume")
+        unwrap(Queue, "iterator")
+        if "iterator" in RobustQueue.__dict__:
+            unwrap(RobustQueue, "iterator")
 
     @staticmethod
     def _uninstrument_exchange():
