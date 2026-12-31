@@ -47,6 +47,7 @@ from opentelemetry.semconv._incubating.attributes.net_attributes import (
     NET_HOST_NAME,
     NET_HOST_PORT,
 )
+from opentelemetry.semconv.attributes.client_attributes import CLIENT_ADDRESS
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.semconv.attributes.http_attributes import (
     HTTP_REQUEST_HEADER_TEMPLATE,
@@ -486,6 +487,33 @@ async def test_remove_sensitive_params_new(test_base: TestBase, aiohttp_server, 
     assert HTTP_URL not in span.attributes
 
     # Clean up
+    AioHttpServerInstrumentor().uninstrument()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mode, expected_address",
+    [
+        (_StabilityMode.DEFAULT, None),
+        (_StabilityMode.HTTP, "127.0.0.1"),
+        (_StabilityMode.HTTP_DUP, "127.0.0.1"),
+    ],
+)
+async def test_client_address(test_base: TestBase, aiohttp_server, monkeypatch, mode, expected_address):
+    monkeypatch.setenv(OTEL_SEMCONV_STABILITY_OPT_IN, mode.value)
+    AioHttpServerInstrumentor().instrument()
+
+    app = aiohttp.web.Application()
+    app.router.add_get("/test-path", default_handler)
+    server = await aiohttp_server(app)
+
+    async with aiohttp.ClientSession() as session:
+        async with session.get(f"http://{server.host}:{server.port}/test-path") as response:
+            assert response.status == HTTPStatus.OK
+
+    [span] = test_base.get_finished_spans()
+    assert span.attributes.get(CLIENT_ADDRESS) == expected_address
+
     AioHttpServerInstrumentor().uninstrument()
 
 
