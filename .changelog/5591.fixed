@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-sqlalchemy`: look for the connection also in `cursor._connection` for recent mysql-connector-python.
