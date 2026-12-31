@@ -105,7 +105,11 @@ def _find_installed_libraries(default_instrumentations, libraries):
     yield from default_instrumentations
 
     for lib in libraries:
-        if _is_installed(lib["library"]):
+        library = lib["library"]
+        if isinstance(library, (tuple, list)):
+            if library and all(_is_installed(req) for req in library):
+                yield lib["instrumentation"]
+        elif _is_installed(library):
             yield lib["instrumentation"]
 
 
