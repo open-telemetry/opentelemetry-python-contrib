@@ -7,7 +7,7 @@ from opentelemetry import trace
 from opentelemetry.instrumentation.grpc import GrpcInstrumentorClient
 from opentelemetry.test.test_base import TestBase
 
-from ._client import simple_method
+from ._client import server_streaming_method, simple_method
 from ._server import create_test_server
 from .protobuf import test_server_pb2_grpc
 
@@ -45,6 +45,20 @@ def request_hook(span, request):
 
 def response_hook(span, response):
     span.set_attribute("response_data", response.response_data)
+
+
+def recording_hooks():
+    requests, responses = [], []
+
+    def record_request(span, request):
+        requests.append(request)
+        request_hook(span, request)
+
+    def record_response(span, response):
+        responses.append(response)
+        response_hook(span, response)
+
+    return requests, responses, record_request, record_response
 
 
 def request_hook_with_exception(_span, _request):
@@ -118,5 +132,83 @@ class TestHooks(TestBase):
 
             self.assertEqual(span.name, "/GRPCTestServer/SimpleMethod")
             self.assertIs(span.kind, trace.SpanKind.CLIENT)
+        finally:
+            instrumentor.uninstrument()
+
+    def test_hooks_on_server_streaming_call(self):
+        requests, responses, record_request, record_response = recording_hooks()
+        instrumentor = GrpcInstrumentorClient()
+
+        try:
+            instrumentor.instrument(
+                request_hook=record_request,
+                response_hook=record_response,
+            )
+
+            channel = grpc.insecure_channel("localhost:25565")
+            channel = grpc.intercept_channel(channel, *self.interceptors)
+
+            stub = test_server_pb2_grpc.GRPCTestServerStub(channel)
+
+            server_streaming_method(stub)
+            spans = self.memory_exporter.get_finished_spans()
+            self.assertEqual(len(spans), 1)
+            span = spans[0]
+
+            self.assertEqual(span.name, "/GRPCTestServer/ServerStreamingMethod")
+            self.assertEqual(len(requests), 1)
+            self.assertEqual(requests[0].request_data, "data")
+            self.assertEqual(len(responses), 5)
+            self.assertEqual(span.attributes["request_data"], "data")
+            self.assertEqual(span.attributes["response_data"], "data")
+        finally:
+            instrumentor.uninstrument()
+
+    def test_hooks_on_failed_server_streaming_call(self):
+        requests, responses, record_request, record_response = recording_hooks()
+        instrumentor = GrpcInstrumentorClient()
+
+        try:
+            instrumentor.instrument(
+                request_hook=record_request,
+                response_hook=record_response,
+            )
+
+            channel = grpc.insecure_channel("localhost:25565")
+            channel = grpc.intercept_channel(channel, *self.interceptors)
+
+            stub = test_server_pb2_grpc.GRPCTestServerStub(channel)
+
+            with self.assertRaises(grpc.RpcError):
+                server_streaming_method(stub, error=True)
+            spans = self.memory_exporter.get_finished_spans()
+            self.assertEqual(len(spans), 1)
+            span = spans[0]
+
+            self.assertEqual(len(requests), 1)
+            self.assertEqual(requests[0].request_data, "error")
+            self.assertEqual(responses, [])
+            self.assertIs(span.status.status_code, trace.StatusCode.ERROR)
+        finally:
+            instrumentor.uninstrument()
+
+    def test_hooks_with_exception_on_server_streaming_call(self):
+        instrumentor = GrpcInstrumentorClient()
+
+        try:
+            instrumentor.instrument(
+                request_hook=request_hook_with_exception,
+                response_hook=response_hook_with_exception,
+            )
+
+            channel = grpc.insecure_channel("localhost:25565")
+            channel = grpc.intercept_channel(channel, *self.interceptors)
+
+            stub = test_server_pb2_grpc.GRPCTestServerStub(channel)
+
+            server_streaming_method(stub)
+            spans = self.memory_exporter.get_finished_spans()
+            self.assertEqual(len(spans), 1)
+            self.assertEqual(spans[0].name, "/GRPCTestServer/ServerStreamingMethod")
         finally:
             instrumentor.uninstrument()

@@ -197,8 +197,14 @@ class OpenTelemetryClientInterceptor(grpcext.UnaryClientInterceptor, grpcext.Str
             if client_info.is_client_stream:
                 rpc_info.request = request_or_iterator
 
+            if self._request_hook:
+                self._call_request_hook(span, request_or_iterator)
+
             try:
-                yield from invoker(request_or_iterator, metadata)
+                for response in invoker(request_or_iterator, metadata):
+                    if self._response_hook:
+                        self._call_response_hook(span, response)
+                    yield response
             except grpc.RpcError as err:
                 span.set_status(Status(StatusCode.ERROR))
                 span.set_attribute(RPC_GRPC_STATUS_CODE, err.code().value[0])
