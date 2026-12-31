@@ -20,6 +20,9 @@ from opentelemetry.instrumentation._semconv import (
 from opentelemetry.instrumentation.urllib import (  # pylint: disable=no-name-in-module,import-error
     URLLibInstrumentor,
 )
+from opentelemetry.semconv._incubating.attributes.http_attributes import (
+    HTTP_URL,
+)
 from opentelemetry.semconv._incubating.metrics.http_metrics import (
     HTTP_CLIENT_REQUEST_BODY_SIZE,
     HTTP_CLIENT_RESPONSE_BODY_SIZE,
@@ -579,3 +582,31 @@ class TestUrllibMetricsInstrumentation(TestBase):
                 sum(client_response_size.data.data_points[0].bucket_counts),
                 2,
             )
+
+    def test_content_length_repeated_and_invalid_values(self) -> None:
+        cases = [
+            ("repeated_identical", "http://mock/repeated", "5, 5", b"Hello", 5),
+            ("repeated_whitespace", "http://mock/whitespace", " 5 , 5 ", b"Hello", 5),
+            ("conflicting", "http://mock/conflicting", "5, 10", b"Hello", 0),
+            ("invalid", "http://mock/invalid", "invalid", b"Hello", 0),
+        ]
+        for label, url, header_value, body, expected_size in cases:
+            with self.subTest(case=label):
+                Entry.single_register(
+                    Entry.GET,
+                    url,
+                    body=body,
+                    headers={"Content-Length": header_value},
+                )
+                with request.urlopen(url) as resp:
+                    self.assertEqual(resp.getcode(), 200)
+                    self.assertEqual(resp.read(), body)
+
+                metrics = self.get_sorted_metrics(SCOPE)
+                response_size_metric = next(
+                    metric for metric in metrics if metric.name == MetricInstruments.HTTP_CLIENT_RESPONSE_SIZE
+                )
+                data_point = next(
+                    dp for dp in response_size_metric.data.data_points if dp.attributes.get(HTTP_URL) == url
+                )
+                self.assertEqual(data_point.sum, expected_size)
