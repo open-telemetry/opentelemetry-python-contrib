@@ -9,7 +9,8 @@ import opentelemetry.trace
 from opentelemetry.exporter.richconsole import RichConsoleSpanExporter
 from opentelemetry.sdk import trace
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExportResult
+from opentelemetry.trace import Status, StatusCode
 
 
 @pytest.fixture(name="span_processor")
@@ -111,3 +112,34 @@ def test_suppress_resource(span_processor):
         assert "resource" not in label.lower()
 
         nodes.extend(node.children)
+
+
+def test_span_data_with_markup_brackets(capsys):
+    exporter = RichConsoleSpanExporter()
+    resource = Resource({"res[k]": "res[/v]"})
+    tracer_provider = trace.TracerProvider(resource=resource)
+    tracer = tracer_provider.get_tracer(__name__)
+
+    with tracer.start_as_current_span("GET /items[id]") as parent:
+        parent.set_attribute("closing_tag", "a[/b]c")
+        parent.set_attribute("attr[key]", "[bold]val")
+        parent.set_status(Status(StatusCode.ERROR, "failed [/red] [bold]here"))
+        parent.add_event("evt[name]", {"ev[k]": "ev[/v]"})
+        with tracer.start_as_current_span("POST /items[/b]") as child:
+            pass
+
+    result = exporter.export((parent, child))
+    assert result == SpanExportResult.SUCCESS
+
+    captured = capsys.readouterr().out
+    for expected in (
+        "GET /items[id]",
+        "POST /items[/b]",
+        "a[/b]c",
+        "attr[key] : [bold]val",
+        "failed [/red] [bold]here",
+        "evt[name]",
+        "ev[k] : ev[/v]",
+        "res[k] : res[/v]",
+    ):
+        assert expected in captured
