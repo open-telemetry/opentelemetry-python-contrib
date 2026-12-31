@@ -29,6 +29,7 @@ from opentelemetry.sdk.metrics.export import (
     NumberDataPoint,
 )
 from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace.sampling import ALWAYS_OFF
 from opentelemetry.semconv._incubating.attributes.http_attributes import (
     HTTP_FLAVOR,
     HTTP_HOST,
@@ -70,6 +71,7 @@ from opentelemetry.util.http import (
     OTEL_PYTHON_INSTRUMENTATION_HTTP_CAPTURE_ALL_METHODS,
     get_excluded_urls,
 )
+from opentelemetry.util.http._body_capture import CapturingStream
 
 # pylint: disable=import-error
 from .base_test import InstrumentationTest
@@ -1347,13 +1349,63 @@ class TestProgrammaticRequestBodyCapture(InstrumentationTest, WsgiTestBase):
             FlaskInstrumentor().instrument_app(Flask(__name__), captured_request_body_size=0)
 
     def test_request_body_not_captured_on_internal_span(self):
+        streams = []
+
+        @self.app.route("/echo_stream", methods=["POST"])
+        def _echo_stream_endpoint():
+            streams.append(request.environ["wsgi.input"])
+            return request.get_data()
+
         tracer = trace.get_tracer(__name__)
         with tracer.start_as_current_span("test", kind=trace.SpanKind.SERVER):
-            response = self.client.post("/echo", data=b'{"hello": "world"}', content_type="application/json")
+            response = self.client.post("/echo_stream", data=b'{"hello": "world"}', content_type="application/json")
         self.assertEqual(response.status_code, 200)
+        self.assertNotIsInstance(streams[0], CapturingStream)
         spans = self.memory_exporter.get_finished_spans()
         internal_span = next(span for span in spans if span.kind == trace.SpanKind.INTERNAL)
         self.assertNotIn(HTTP_REQUEST_BODY_CONTENT, internal_span.attributes)
+
+    def test_request_body_not_captured_for_excluded_urls(self):
+        app = Flask(__name__)
+        FlaskInstrumentor().instrument_app(
+            app,
+            capture_request_body=True,
+            excluded_urls="/excluded",
+        )
+        self.addCleanup(FlaskInstrumentor().uninstrument_app, app)
+        streams = []
+
+        @app.route("/excluded", methods=["POST"])
+        def _excluded_endpoint():
+            streams.append(request.environ["wsgi.input"])
+            return request.get_data()
+
+        response = app.test_client().post("/excluded", data=b"hello", content_type="text/plain")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIsInstance(streams[0], CapturingStream)
+        self.assertEqual(len(self.memory_exporter.get_finished_spans()), 0)
+
+    def test_request_body_not_captured_for_non_recording_span(self):
+        tracer_provider, exporter = self.create_tracer_provider(sampler=ALWAYS_OFF)
+        self.addCleanup(tracer_provider.shutdown)
+        app = Flask(__name__)
+        FlaskInstrumentor().instrument_app(
+            app,
+            capture_request_body=True,
+            tracer_provider=tracer_provider,
+        )
+        self.addCleanup(FlaskInstrumentor().uninstrument_app, app)
+        streams = []
+
+        @app.route("/echo", methods=["POST"])
+        def _echo_endpoint():
+            streams.append(request.environ["wsgi.input"])
+            return request.get_data()
+
+        response = app.test_client().post("/echo", data=b"hello", content_type="text/plain")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIsInstance(streams[0], CapturingStream)
+        self.assertEqual(len(exporter.get_finished_spans()), 0)
 
 
 class TestProgrammaticRequestBodyCaptureWithoutApp(InstrumentationTest, WsgiTestBase):

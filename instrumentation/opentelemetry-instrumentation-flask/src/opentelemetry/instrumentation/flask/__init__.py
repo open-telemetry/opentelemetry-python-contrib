@@ -361,8 +361,6 @@ def _rewrapped_app(
     excluded_urls=None,
     sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
     duration_histogram_new=None,
-    capture_request_body=False,
-    captured_request_body_size=1024,
 ):
     # pylint: disable=too-many-statements
     def _wrapped_app(wrapped_app_environ, start_response):
@@ -371,11 +369,6 @@ def _rewrapped_app(
         # update_name later but that API is "highly discouraged" so
         # we better avoid it.
         wrapped_app_environ[_ENVIRON_STARTTIME_KEY] = time_ns()
-        if capture_request_body:
-            wrapped_app_environ[_ENVIRON_REQUEST_BODY_KEY] = otel_wsgi._wrap_request_body(
-                wrapped_app_environ,
-                captured_request_body_size,
-            )
         start = default_timer()
         attributes = otel_wsgi.collect_request_attributes(wrapped_app_environ, sem_conv_opt_in_mode)
         active_requests_count_attrs = otel_wsgi._parse_active_request_count_attrs(
@@ -479,6 +472,8 @@ def _wrapped_before_request(
     enable_commenter=True,
     commenter_options=None,
     sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
+    capture_request_body=False,
+    captured_request_body_size=1024,
 ):
     def _before_request():
         if excluded_urls and excluded_urls.url_disabled(flask.request.url):
@@ -505,6 +500,12 @@ def _wrapped_before_request(
             context_getter=otel_wsgi.wsgi_getter,
             attributes=attributes,
         )
+
+        if capture_request_body and span.is_recording() and span.kind == trace.SpanKind.SERVER:
+            flask_request_environ[_ENVIRON_REQUEST_BODY_KEY] = otel_wsgi._wrap_request_body(
+                flask_request_environ,
+                captured_request_body_size,
+            )
 
         if request_hook:
             request_hook(span, flask_request_environ)
@@ -692,8 +693,6 @@ class _InstrumentedFlask(flask.Flask):
             excluded_urls=_InstrumentedFlask._excluded_urls,
             sem_conv_opt_in_mode=_InstrumentedFlask._sem_conv_opt_in_mode,
             duration_histogram_new=duration_histogram_new,
-            capture_request_body=_InstrumentedFlask._capture_request_body,
-            captured_request_body_size=_InstrumentedFlask._captured_request_body_size,
         )
 
         tracer = trace.get_tracer(
@@ -710,6 +709,8 @@ class _InstrumentedFlask(flask.Flask):
             enable_commenter=_InstrumentedFlask._enable_commenter,
             commenter_options=_InstrumentedFlask._commenter_options,
             sem_conv_opt_in_mode=_InstrumentedFlask._sem_conv_opt_in_mode,
+            capture_request_body=_InstrumentedFlask._capture_request_body,
+            captured_request_body_size=_InstrumentedFlask._captured_request_body_size,
         )
         self._before_request = _before_request
         self.before_request(_before_request)
@@ -835,8 +836,6 @@ class FlaskInstrumentor(BaseInstrumentor):
                 excluded_urls=excluded_urls,
                 sem_conv_opt_in_mode=sem_conv_opt_in_mode,
                 duration_histogram_new=duration_histogram_new,
-                capture_request_body=capture_request_body,
-                captured_request_body_size=captured_request_body_size,
             )
 
             tracer = trace.get_tracer(
@@ -853,6 +852,8 @@ class FlaskInstrumentor(BaseInstrumentor):
                 enable_commenter=enable_commenter,
                 commenter_options=(commenter_options if commenter_options else {}),
                 sem_conv_opt_in_mode=sem_conv_opt_in_mode,
+                capture_request_body=capture_request_body,
+                captured_request_body_size=captured_request_body_size,
             )
             app._before_request = _before_request
             app.before_request(_before_request)
