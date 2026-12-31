@@ -14,6 +14,7 @@ from typing import Any
 from opentelemetry._opamp.callbacks import MessageData, OpAMPCallbacks
 from opentelemetry._opamp.client import OpAMPClient
 from opentelemetry._opamp.proto import opamp_pb2
+from opentelemetry._opamp.transport.exceptions import OpAMPThrottledException
 
 logger = logging.getLogger(__name__)
 
@@ -246,6 +247,8 @@ class OpAMPAgent:
 
                     # exponential backoff with +/- 20% jitter, interruptible by stop event
                     delay = job.delay()
+                    retry_after = exc.retry_after if isinstance(exc, OpAMPThrottledException) else 0.0
+                    delay = min(max(delay, retry_after), threading.TIMEOUT_MAX)
                     logger.debug("Retrying in %.1fs", delay)
                     if self._stop.wait(delay):
                         # stop requested during backoff: abandon job

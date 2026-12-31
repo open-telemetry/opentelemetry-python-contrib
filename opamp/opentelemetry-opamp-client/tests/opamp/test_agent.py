@@ -16,6 +16,7 @@ from opentelemetry._opamp.callbacks import MessageData, OpAMPCallbacks
 from opentelemetry._opamp.client import OpAMPClient
 from opentelemetry._opamp.proto import opamp_pb2
 from opentelemetry._opamp.transport.base import HttpTransport
+from opentelemetry._opamp.transport.exceptions import OpAMPThrottledException
 
 
 class _NoOpCallbacks(OpAMPCallbacks):
@@ -205,6 +206,63 @@ def test_initial_job_backoff_is_bounded(initial_backoff: float) -> None:
             if attempt == 1:
                 assert delay == min(initial_backoff, 60)
         assert delay == (60 if initial_backoff else 0)
+
+
+@pytest.mark.parametrize("is_initial", [False, True])
+@pytest.mark.parametrize(
+    "retry_after,expected_delay",
+    [(120.0, 120.0), (0.0, 1.0), (float(threading.TIMEOUT_MAX) * 2, threading.TIMEOUT_MAX)],
+)
+def test_worker_honors_retry_after(is_initial: bool, retry_after: float, expected_delay: float) -> None:
+    client = mock.create_autospec(OpAMPClient, instance=True)
+    client.prepare_message.return_value = b"payload"
+    client.send.side_effect = [OpAMPThrottledException("throttled", retry_after), opamp_pb2.ServerToAgent()]
+    agent = OpAMPAgent(client=client, callbacks=_NoOpCallbacks())
+    agent._queue.put(Job(opamp_pb2.AgentToServer(), is_initial=is_initial))
+    task_done = agent._queue.task_done
+
+    def finish_job() -> None:
+        task_done()
+        agent._stop.set()
+
+    with (
+        mock.patch.object(Job, "delay", return_value=1.0),
+        mock.patch.object(agent._stop, "wait", return_value=False) as wait,
+        mock.patch.object(agent._queue, "task_done", side_effect=finish_job),
+    ):
+        agent._run_worker()
+
+    wait.assert_called_once_with(expected_delay)
+    assert client.send.call_count == 2
+    assert client.send.call_args_list[0] == client.send.call_args_list[1]
+    assert agent._queue.unfinished_tasks == 0
+
+
+@pytest.mark.parametrize("max_retries", [0, 1])
+def test_throttled_job_respects_stop_and_retry_limit(max_retries: int) -> None:
+    client = mock.create_autospec(OpAMPClient, instance=True)
+    client.send.side_effect = OpAMPThrottledException("throttled", 120.0)
+    agent = OpAMPAgent(client=client, callbacks=_NoOpCallbacks())
+    agent._queue.put(Job(opamp_pb2.AgentToServer(), max_retries=max_retries))
+    task_done = agent._queue.task_done
+
+    def finish_job() -> None:
+        task_done()
+        agent._stop.set()
+
+    with (
+        mock.patch.object(Job, "delay", return_value=1.0),
+        mock.patch.object(agent._stop, "wait", return_value=True) as wait,
+        mock.patch.object(agent._queue, "task_done", side_effect=finish_job),
+    ):
+        agent._run_worker()
+
+    assert client.send.call_count == 1
+    assert agent._queue.unfinished_tasks == 0
+    if max_retries:
+        wait.assert_called_once_with(120.0)
+    else:
+        wait.assert_not_called()
 
 
 @pytest.mark.parametrize("succeeds", [False, True])
