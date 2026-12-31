@@ -183,6 +183,25 @@ will replace the value of headers such as ``session-id`` and ``set-cookie`` with
 Note:
     The environment variable names used to capture HTTP headers are still experimental, and thus are subject to change.
 
+Capture HTTP request body
+*************************
+To capture the HTTP request body in the ``http.request.body.content`` span attribute, pass
+``capture_request_body=True``. ``captured_request_body_size`` sets the maximum number of bytes of the body to
+capture and must be positive. Default is ``1024``.
+
+.. code-block:: python
+
+    from opentelemetry.instrumentation.flask import FlaskInstrumentor
+
+    FlaskInstrumentor().instrument_app(app, capture_request_body=True, captured_request_body_size=4096)
+
+Only the bytes the application reads from ``wsgi.input`` are captured, and only on SERVER spans. The body is
+recorded as a string for textual content types, else as bytes. Bodies with a ``Content-Encoding`` are not captured.
+
+Note:
+    The request body may contain sensitive data. This feature and the attribute are experimental, and thus are
+    subject to change.
+
 .. include:: /_includes/http-semconv.rst
 
 SQLCommenter
@@ -303,6 +322,7 @@ _ENVIRON_SPAN_KEY = "opentelemetry-flask.span_key"
 _ENVIRON_ACTIVATION_KEY = "opentelemetry-flask.activation_key"
 _ENVIRON_REQCTX_REF_KEY = "opentelemetry-flask.reqctx_ref_key"
 _ENVIRON_TOKEN = "opentelemetry-flask.token"
+_ENVIRON_REQUEST_BODY_KEY = "opentelemetry-flask.request_body_key"
 
 _excluded_urls_from_env = get_excluded_urls("FLASK")
 
@@ -452,6 +472,8 @@ def _wrapped_before_request(
     enable_commenter=True,
     commenter_options=None,
     sem_conv_opt_in_mode=_StabilityMode.DEFAULT,
+    capture_request_body=False,
+    captured_request_body_size=1024,
 ):
     def _before_request():
         if excluded_urls and excluded_urls.url_disabled(flask.request.url):
@@ -478,6 +500,12 @@ def _wrapped_before_request(
             context_getter=otel_wsgi.wsgi_getter,
             attributes=attributes,
         )
+
+        if capture_request_body and span.is_recording() and span.kind == trace.SpanKind.SERVER:
+            flask_request_environ[_ENVIRON_REQUEST_BODY_KEY] = otel_wsgi._wrap_request_body(
+                flask_request_environ,
+                captured_request_body_size,
+            )
 
         if request_hook:
             request_hook(span, flask_request_environ)
@@ -537,6 +565,12 @@ def _wrapped_teardown_request(
             return
 
         try:
+            body_buffer = flask.request.environ.get(_ENVIRON_REQUEST_BODY_KEY)
+            if body_buffer is not None:
+                span = flask.request.environ.get(_ENVIRON_SPAN_KEY)
+                if span is not None and span.is_recording() and span.kind == trace.SpanKind.SERVER:
+                    otel_wsgi._set_request_body_attribute(span, body_buffer)
+
             # For Flask 3.1+, check if this is a streaming response that might
             # have already been cleaned up to prevent double cleanup
             is_streaming = False
@@ -611,6 +645,8 @@ class _InstrumentedFlask(flask.Flask):
     _commenter_options = None
     _meter_provider = None
     _sem_conv_opt_in_mode = _StabilityMode.DEFAULT
+    _capture_request_body: bool = False
+    _captured_request_body_size: int = 1024
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -673,9 +709,13 @@ class _InstrumentedFlask(flask.Flask):
             enable_commenter=_InstrumentedFlask._enable_commenter,
             commenter_options=_InstrumentedFlask._commenter_options,
             sem_conv_opt_in_mode=_InstrumentedFlask._sem_conv_opt_in_mode,
+            capture_request_body=_InstrumentedFlask._capture_request_body,
+            captured_request_body_size=_InstrumentedFlask._captured_request_body_size,
         )
         self._before_request = _before_request
-        self.before_request(_before_request)
+        # Run before user registered before_request hooks so request body
+        # capture wraps wsgi.input before they read the body.
+        self.before_request_funcs.setdefault(None, []).insert(0, _before_request)
 
         _teardown_request = _wrapped_teardown_request(
             excluded_urls=_InstrumentedFlask._excluded_urls,
@@ -715,6 +755,13 @@ class FlaskInstrumentor(BaseInstrumentor):
         meter_provider = kwargs.get("meter_provider")
         _InstrumentedFlask._meter_provider = meter_provider
 
+        capture_request_body = kwargs.get("capture_request_body", False)
+        captured_request_body_size = kwargs.get("captured_request_body_size", 1024)
+        if captured_request_body_size <= 0:
+            raise ValueError(f"captured_request_body_size must be positive, got {captured_request_body_size}")
+        _InstrumentedFlask._capture_request_body = capture_request_body
+        _InstrumentedFlask._captured_request_body_size = captured_request_body_size
+
         sem_conv_opt_in_mode = _OpenTelemetrySemanticConventionStability._get_opentelemetry_stability_opt_in_mode(
             _OpenTelemetryStabilitySignalType.HTTP,
         )
@@ -737,7 +784,11 @@ class FlaskInstrumentor(BaseInstrumentor):
         enable_commenter=True,
         commenter_options=None,
         meter_provider=None,
+        capture_request_body: bool = False,
+        captured_request_body_size: int = 1024,
     ):
+        if captured_request_body_size <= 0:
+            raise ValueError(f"captured_request_body_size must be positive, got {captured_request_body_size}")
         if not hasattr(app, "_is_instrumented_by_opentelemetry"):
             app._is_instrumented_by_opentelemetry = False
 
@@ -803,9 +854,13 @@ class FlaskInstrumentor(BaseInstrumentor):
                 enable_commenter=enable_commenter,
                 commenter_options=(commenter_options if commenter_options else {}),
                 sem_conv_opt_in_mode=sem_conv_opt_in_mode,
+                capture_request_body=capture_request_body,
+                captured_request_body_size=captured_request_body_size,
             )
             app._before_request = _before_request
-            app.before_request(_before_request)
+            # Run before user registered before_request hooks so request body
+            # capture wraps wsgi.input before they read the body.
+            app.before_request_funcs.setdefault(None, []).insert(0, _before_request)
 
             _teardown_request = _wrapped_teardown_request(
                 excluded_urls=excluded_urls,

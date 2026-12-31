@@ -696,17 +696,7 @@ class OpenTelemetryMiddleware:
     def _wrap_request_body(self, span: trace.Span, environ: WSGIEnvironment) -> BodyBuffer | None:
         if not (self._capture_request_body and span.is_recording() and span.kind == trace.SpanKind.SERVER):
             return None
-        stream = environ.get("wsgi.input")
-        if stream is None:
-            return None
-        body_buffer = create_body_buffer(
-            self._captured_request_body_size,
-            environ.get("CONTENT_TYPE"),
-            environ.get("HTTP_CONTENT_ENCODING"),
-        )
-        if body_buffer is not None:
-            environ["wsgi.input"] = CapturingStream(stream, body_buffer)
-        return body_buffer
+        return _wrap_request_body(environ, self._captured_request_body_size)
 
     @staticmethod
     def _create_start_response(
@@ -820,6 +810,23 @@ class OpenTelemetryMiddleware:
                     context=active_metric_ctx,
                 )
             self.active_requests_counter.add(-1, active_requests_count_attrs)
+
+
+def _wrap_request_body(
+    environ: WSGIEnvironment,
+    captured_request_body_size: int,
+) -> BodyBuffer | None:
+    stream = environ.get("wsgi.input")
+    if stream is None:
+        return None
+    body_buffer = create_body_buffer(
+        captured_request_body_size,
+        environ.get("CONTENT_TYPE"),
+        environ.get("HTTP_CONTENT_ENCODING"),
+    )
+    if body_buffer is not None:
+        environ["wsgi.input"] = CapturingStream(stream, body_buffer)
+    return body_buffer
 
 
 def _set_request_body_attribute(span: trace.Span, body_buffer: BodyBuffer | None) -> None:
