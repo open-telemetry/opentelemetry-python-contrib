@@ -691,6 +691,98 @@ class TestOpenTelemetryServerInterceptor(TestBase):
             },
         )
 
+    def test_abort_with_status(self):
+        """Check that abort_with_status records the gRPC status code and span status."""
+
+        class _Status(grpc.Status):
+            def __init__(self, code, details, trailing_metadata=()):
+                self.code = code
+                self.details = details
+                self.trailing_metadata = trailing_metadata
+
+        interceptor = server_interceptor()
+        failure_message = "This is a test failure"
+        trailing_metadata = (("meta", "data"),)
+
+        def error_status_handler(request, context):
+            context.abort_with_status(_Status(grpc.StatusCode.INTERNAL, failure_message, trailing_metadata))
+
+        def unset_status_handler(request, context):
+            context.abort_with_status(_Status(grpc.StatusCode.FAILED_PRECONDITION, failure_message))
+
+        def empty_details_handler(request, context):
+            context.abort_with_status(_Status(grpc.StatusCode.UNAVAILABLE, ""))
+
+        def ok_status_handler(request, context):
+            context.abort_with_status(_Status(grpc.StatusCode.OK, failure_message))
+
+        cases = (
+            (
+                "error_status_handler",
+                error_status_handler,
+                grpc.StatusCode.INTERNAL,
+                StatusCode.ERROR,
+                f"{grpc.StatusCode.INTERNAL}:{failure_message}",
+                trailing_metadata,
+            ),
+            (
+                "unset_status_handler",
+                unset_status_handler,
+                grpc.StatusCode.FAILED_PRECONDITION,
+                StatusCode.UNSET,
+                None,
+                (),
+            ),
+            (
+                "empty_details_handler",
+                empty_details_handler,
+                grpc.StatusCode.UNAVAILABLE,
+                StatusCode.ERROR,
+                f"{grpc.StatusCode.UNAVAILABLE}:",
+                (),
+            ),
+            (
+                "ok_status_handler",
+                ok_status_handler,
+                grpc.StatusCode.UNKNOWN,
+                StatusCode.ERROR,
+                f"{grpc.StatusCode.UNKNOWN}:",
+                (),
+            ),
+        )
+
+        for method_name, handler, expected_grpc_code, _, _, expected_metadata in cases:
+            rpc_call = f"TestServicer/{method_name}"
+            with self.server(max_workers=1, interceptors=[interceptor]) as (server, channel):
+                server.add_generic_rpc_handlers((UnaryUnaryRpcHandler(handler),))
+                server.start()
+                with self.assertRaises(grpc.RpcError) as exc_info:
+                    channel.unary_unary(rpc_call)(b"")
+                self.assertEqual(exc_info.exception.code(), expected_grpc_code)
+                if expected_metadata:
+                    self.assertIn(expected_metadata[0], exc_info.exception.trailing_metadata())
+                server.stop(None)
+
+        spans_list = self.memory_exporter.get_finished_spans()
+        self.assertEqual(len(spans_list), len(cases))
+
+        for span, (method_name, _, expected_grpc_code, expected_status, expected_desc, _) in zip(spans_list, cases):
+            self.assertEqual(span.name, f"TestServicer/{method_name}")
+            self.assertIs(span.kind, trace.SpanKind.SERVER)
+            self.assertEqualSpanInstrumentationScope(span, opentelemetry.instrumentation.grpc)
+            self.assertEqual(span.status.status_code, expected_status)
+            self.assertEqual(span.status.description, expected_desc)
+            self.assertSpanHasAttributes(
+                span,
+                {
+                    **self.net_peer_span_attributes,
+                    RPC_METHOD: method_name,
+                    RPC_SERVICE: "TestServicer",
+                    RPC_SYSTEM: "grpc",
+                    RPC_GRPC_STATUS_CODE: expected_grpc_code.value[0],
+                },
+            )
+
     def test_non_list_interceptors(self):
         """Check that we handle non-list interceptors correctly."""
         grpc_server_instrumentor = GrpcInstrumentorServer()
