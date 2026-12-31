@@ -60,8 +60,10 @@ libraries = [
     {"library": "structlog >= 21.1", "instrumentation": "opentelemetry-instrumentation-structlog==0.68b0.dev"},
     {"library": "psutil >= 5", "instrumentation": "opentelemetry-instrumentation-system-metrics==0.68b0.dev"},
     {"library": "tornado >= 5.1.1", "instrumentation": "opentelemetry-instrumentation-tornado==0.68b0.dev"},
-    {"library": "tortoise-orm >= 0.17.0", "instrumentation": "opentelemetry-instrumentation-tortoiseorm==0.68b0.dev"},
-    {"library": "pydantic >= 1.10.2", "instrumentation": "opentelemetry-instrumentation-tortoiseorm==0.68b0.dev"},
+    {
+        "library": ("tortoise-orm >= 0.17.0", "pydantic >= 1.10.2"),
+        "instrumentation": "opentelemetry-instrumentation-tortoiseorm==0.68b0.dev",
+    },
     {"library": "urllib3 >= 1.0.0, < 3.0.0", "instrumentation": "opentelemetry-instrumentation-urllib3==0.68b0.dev"},
 ]
 default_instrumentations = [

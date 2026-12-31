@@ -75,11 +75,26 @@ def main():
             continue
         if not pkg["instruments"] and not pkg["instruments-any"]:
             default_instrumentations.elts.append(ast.Str(pkg["requirement"]))
-        for target_pkg in pkg["instruments"]:
+        # instruments is a list of dependencies, all of which are expected by the instrumentation.
+        instruments = pkg["instruments"]
+        if len(instruments) == 1:
             libraries.elts.append(
                 ast.Dict(
-                    keys=[ast.Str("library"), ast.Str("instrumentation")],
-                    values=[ast.Str(target_pkg), ast.Str(pkg["requirement"])],
+                    keys=[ast.Constant("library"), ast.Constant("instrumentation")],
+                    values=[ast.Constant(instruments[0]), ast.Constant(pkg["requirement"])],
+                )
+            )
+        elif len(instruments) > 1:
+            libraries.elts.append(
+                ast.Dict(
+                    keys=[ast.Constant("library"), ast.Constant("instrumentation")],
+                    values=[
+                        ast.Tuple(
+                            elts=[ast.Constant(target_pkg) for target_pkg in instruments],
+                            ctx=ast.Load(),
+                        ),
+                        ast.Constant(pkg["requirement"]),
+                    ],
                 )
             )
         # instruments-any is an optional field that can be used instead of or in addition to _instruments. While _instruments is a list of dependencies, all of which are expected by the instrumentation, instruments-any is a list any of which but not all are expected.
