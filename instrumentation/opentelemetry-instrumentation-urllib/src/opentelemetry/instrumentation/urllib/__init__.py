@@ -173,6 +173,7 @@ import socket
 import types
 from collections.abc import Callable, Collection
 from http import client
+from logging import getLogger
 from timeit import default_timer
 from typing import Any
 from urllib.parse import urlparse
@@ -241,10 +242,19 @@ from opentelemetry.util.http import (
 )
 from opentelemetry.util.types import Attributes, AttributeValue
 
+_logger = getLogger(__name__)
+
 _excluded_urls_from_env = get_excluded_urls("URLLIB")
 
 _RequestHookT = Callable[[Span, Request], None] | None
 _ResponseHookT = Callable[[Span, Request, client.HTTPResponse], None] | None
+
+
+def _safe_invoke_hook(hook: Callable[..., None], hook_name: str, *args: Any) -> None:
+    try:
+        hook(*args)
+    except Exception:  # pylint: disable=broad-exception-caught
+        _logger.exception("Exception raised by %s hook", hook_name)
 
 
 class URLLibInstrumentor(BaseInstrumentor):
@@ -404,7 +414,7 @@ def _instrument(
         with tracer.start_as_current_span(span_name, kind=SpanKind.CLIENT, attributes=labels) as span:
             exception = None
             if callable(request_hook):
-                request_hook(span, request)
+                _safe_invoke_hook(request_hook, "request", span, request)
 
             inject(headers)
 
@@ -469,7 +479,7 @@ def _instrument(
             )
 
             if callable(response_hook):
-                response_hook(span, request, result)
+                _safe_invoke_hook(response_hook, "response", span, request, result)
 
             if exception is not None:
                 raise exception.with_traceback(exception.__traceback__)

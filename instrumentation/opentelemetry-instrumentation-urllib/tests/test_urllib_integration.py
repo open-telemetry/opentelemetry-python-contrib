@@ -523,6 +523,37 @@ class URLLibIntegrationTestBase(abc.ABC):
         self.assertIn("response_hook_attr", span.attributes)
         self.assertEqual(span.attributes["response_hook_attr"], "value")
 
+    def test_request_hook_exception_preserves_response(self):
+        self._assert_hook_exception_preserves_outcome("request", 200)
+
+    def test_response_hook_exception_preserves_response(self):
+        self._assert_hook_exception_preserves_outcome("response", 200)
+
+    def test_request_hook_exception_preserves_http_error(self):
+        self._assert_hook_exception_preserves_outcome("request", 500)
+
+    def test_response_hook_exception_preserves_http_error(self):
+        self._assert_hook_exception_preserves_outcome("response", 500)
+
+    def _assert_hook_exception_preserves_outcome(self, hook_name, status_code):
+        hook = mock.Mock(spec=[], side_effect=RuntimeError("hook failed"))
+        URLLibInstrumentor().uninstrument()
+        URLLibInstrumentor().instrument(**{f"{hook_name}_hook": hook})
+
+        url = f"http://mock/status/{status_code}"
+        if status_code == 200:
+            result = self.perform_request(url)
+            self.assertEqual(result.read(), b"Hello!")
+        else:
+            with self.assertRaises(HTTPError) as raised:
+                self.perform_request(url)
+            self.assertEqual(raised.exception.code, status_code)
+
+        hook.assert_called_once()
+        span = self.assert_span()
+        self.assertEqual(span.attributes[HTTP_STATUS_CODE], status_code)
+        self.assertEqual(span.status.status_code, StatusCode.UNSET if status_code == 200 else StatusCode.ERROR)
+
     def test_no_op_tracer_provider(self):
         URLLibInstrumentor().uninstrument()
         tracer_provider = trace.NoOpTracerProvider()
