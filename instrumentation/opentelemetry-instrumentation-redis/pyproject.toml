@@ -44,6 +44,14 @@ redis = "opentelemetry.instrumentation.redis:RedisInstrumentor"
 Homepage = "https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-redis"
 Repository = "https://github.com/open-telemetry/opentelemetry-python-contrib"
 
+[dependency-groups]
+lint = [
+  "pylint",
+  "pytest",
+  "opentelemetry-test-utils",
+  "fakeredis",
+]
+
 [tool.hatch.version]
 path = "src/opentelemetry/instrumentation/redis/version.py"
 

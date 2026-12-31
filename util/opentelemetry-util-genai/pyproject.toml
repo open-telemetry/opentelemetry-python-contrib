@@ -42,6 +42,14 @@ upload = ["fsspec>=2025.9.0"]
 Homepage = "https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/util/opentelemetry-util-genai"
 Repository = "https://github.com/open-telemetry/opentelemetry-python-contrib"
 
+[dependency-groups]
+lint = [
+  "pylint",
+  "pytest",
+  "opentelemetry-test-utils",
+  "fsspec",
+]
+
 [tool.hatch.version]
 path = "src/opentelemetry/util/genai/version.py"
 

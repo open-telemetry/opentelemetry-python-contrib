@@ -44,6 +44,14 @@ click = "opentelemetry.instrumentation.click:ClickInstrumentor"
 Homepage = "https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-click"
 Repository = "https://github.com/open-telemetry/opentelemetry-python-contrib"
 
+[dependency-groups]
+lint = [
+  "pylint",
+  "pytest",
+  "opentelemetry-test-utils",
+  "flask",
+]
+
 [tool.hatch.version]
 path = "src/opentelemetry/instrumentation/click/version.py"
 

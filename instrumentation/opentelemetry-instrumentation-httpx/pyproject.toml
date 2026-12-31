@@ -48,6 +48,14 @@ httpx2 = "opentelemetry.instrumentation.httpx:HTTPX2ClientInstrumentor"
 Homepage = "https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-httpx"
 Repository = "https://github.com/open-telemetry/opentelemetry-python-contrib"
 
+[dependency-groups]
+lint = [
+  "pylint",
+  "pytest",
+  "opentelemetry-test-utils",
+  "respx",
+]
+
 [tool.hatch.version]
 path = "src/opentelemetry/instrumentation/httpx/version.py"
 

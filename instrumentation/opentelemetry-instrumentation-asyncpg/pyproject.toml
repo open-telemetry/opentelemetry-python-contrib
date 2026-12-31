@@ -43,6 +43,13 @@ asyncpg = "opentelemetry.instrumentation.asyncpg:AsyncPGInstrumentor"
 Homepage = "https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-asyncpg"
 Repository = "https://github.com/open-telemetry/opentelemetry-python-contrib"
 
+[dependency-groups]
+lint = [
+  "pylint",
+  "pytest",
+  "opentelemetry-test-utils",
+]
+
 [tool.hatch.version]
 path = "src/opentelemetry/instrumentation/asyncpg/version.py"
 

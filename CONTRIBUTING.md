@@ -87,7 +87,13 @@ uvx --with tox-uv tox -e spellcheck
 
 The environments that use `uv-venv-lock-runner` in [tox.ini](./tox.ini) each sync only their dependency groups from `uv.lock`.
 Both `precommit` and `ruff` run all hooks using the `precommit` group.
-After changing a group in the root [pyproject.toml](./pyproject.toml), run `uv lock`.
+
+Define a `lint` group in each new package's `pyproject.toml` and a `benchmark` group if the package has benchmarks.
+List only the tools and dependencies needed beyond the package's runtime dependencies and selected extras.
+Map the corresponding tox environments to the package directory under `package_root` in [tox.ini](./tox.ini).
+The root [pyproject.toml](./pyproject.toml) pins shared tool versions. Run `uv lock` after changing a group.
+
+Package tests keep their own requirements files so each supported library version can be tested independently.
 
 You can run `tox` with the following arguments:
 
@@ -97,6 +103,7 @@ You can run `tox` with the following arguments:
 * `tox -f py315-test-instrumentation-aiopg` to e.g. run the aiopg instrumentation unit tests under a specific
   Python version
 * `tox -e spellcheck` to run a spellcheck on all the code
+* `tox -e coverage` to measure coverage for the packages listed in [coverage.sh](./scripts/coverage.sh) and write `coverage.xml`
 * `tox -e lint-some-package` to run lint checks on `some-package`
 * `tox -e generate` to regenerate the instrumentation bootstrap, README and metapackage
 * `tox -e generate-opamp-proto` to regenerate the OpAMP protobuf files using Python 3.12

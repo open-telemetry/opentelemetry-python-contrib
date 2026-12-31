@@ -1,6 +1,6 @@
 # Used to generate test-requirements.{oldest,latest}.txt with uv pip compile
-pytest~=9.0
-requests~=2.33.1
+pytest==9.0.3
+requests==2.33.1
 urllib3~=2.8.0
 httpx~=0.28
 -e opentelemetry-instrumentation
