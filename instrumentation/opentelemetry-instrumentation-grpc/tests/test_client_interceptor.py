@@ -371,3 +371,30 @@ class TestClientProto(TestBase):
             bidirectional_streaming_method(self._stub)
             spans = self.memory_exporter.get_finished_spans()
         self.assertEqual(len(spans), 0)
+
+
+class TestClientTracerProvider(TestBase):
+    def setUp(self):
+        super().setUp()
+        self.server = create_test_server(25565)
+        self.server.start()
+
+    def tearDown(self):
+        super().tearDown()
+        self.server.stop(None)
+
+    def test_instrument_with_tracer_provider(self):
+        tracer_provider, exporter = self.create_tracer_provider()
+        instrumentor = GrpcInstrumentorClient()
+        instrumentor.instrument(tracer_provider=tracer_provider)
+        try:
+            with grpc.insecure_channel("localhost:25565") as channel:
+                stub = test_server_pb2_grpc.GRPCTestServerStub(channel)
+                simple_method(stub)
+        finally:
+            instrumentor.uninstrument()
+
+        spans = exporter.get_finished_spans()
+        self.assertEqual(len(spans), 1)
+        self.assertEqual(spans[0].name, "/GRPCTestServer/SimpleMethod")
+        self.assertEqual(len(self.memory_exporter.get_finished_spans()), 0)

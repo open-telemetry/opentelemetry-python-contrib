@@ -413,6 +413,7 @@ class GrpcInstrumentorClient(BaseInstrumentor):
             else:
                 filter_ = any_of(filter_, excluded_service_filter)
         self._filter = filter_
+        self._tracer_provider = None
         self._request_hook = None
         self._response_hook = None
 
@@ -436,6 +437,7 @@ class GrpcInstrumentorClient(BaseInstrumentor):
         return _instruments
 
     def _instrument(self, **kwargs):
+        self._tracer_provider = kwargs.get("tracer_provider")
         self._request_hook = kwargs.get("request_hook")
         self._response_hook = kwargs.get("response_hook")
         for ctype in self._which_channel(kwargs):
@@ -451,7 +453,7 @@ class GrpcInstrumentorClient(BaseInstrumentor):
 
     def wrapper_fn(self, original_func, instance, args, kwargs):
         channel = original_func(*args, **kwargs)
-        tracer_provider = kwargs.get("tracer_provider")
+        tracer_provider = self._tracer_provider
         request_hook = self._request_hook
         response_hook = self._response_hook
         return intercept_channel(
