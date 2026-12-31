@@ -1,7 +1,7 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 import asyncio
-from unittest import IsolatedAsyncioTestCase
+from unittest import IsolatedAsyncioTestCase, mock
 
 import grpc
 import grpc.aio
@@ -17,6 +17,7 @@ from opentelemetry.sdk import trace as trace_sdk
 from opentelemetry.semconv._incubating.attributes.net_attributes import (
     NET_PEER_IP,
     NET_PEER_NAME,
+    NET_PEER_PORT,
 )
 from opentelemetry.semconv._incubating.attributes.rpc_attributes import (
     RPC_GRPC_STATUS_CODE,
@@ -84,6 +85,31 @@ async def run_with_test_server(runnable, servicer=Servicer(), interceptors=None)
 
 
 class TestOpenTelemetryAioServerInterceptor(TestBase, IsolatedAsyncioTestCase):
+    async def test_rpc_with_non_ip_peer(self) -> None:
+        async def echo(request: bytes, context: grpc.aio.ServicerContext) -> bytes:
+            return request
+
+        interceptor = aio_server_interceptor()
+        handler = grpc.unary_unary_rpc_method_handler(echo)
+        details = mock.Mock(spec=grpc.HandlerCallDetails, method="/Test/Echo", invocation_metadata=())
+        intercepted = await interceptor.intercept_service(mock.AsyncMock(return_value=handler), details)
+        assert intercepted is not None and intercepted.unary_unary is not None
+        rpc = intercepted.unary_unary
+
+        for peer in ("unix-abstract:%00grpc", "ipv4:127.0.0.1", "vsock:2:1234"):
+            with self.subTest(peer=peer):
+                self.memory_exporter.clear()
+                context = mock.Mock(spec=grpc.aio.ServicerContext)
+                context.peer.return_value = peer
+                context.invocation_metadata.return_value = ()
+
+                self.assertEqual(await rpc(b"request", context), b"request")
+
+                (span,) = self.memory_exporter.get_finished_spans()
+                self.assertSpanHasAttributes(span, {RPC_GRPC_STATUS_CODE: grpc.StatusCode.OK.value[0]})
+                for attribute in (NET_PEER_IP, NET_PEER_PORT, NET_PEER_NAME):
+                    self.assertNotIn(attribute, span.attributes)
+
     async def test_instrumentor(self):
         """Check that automatic instrumentation configures the interceptor"""
         rpc_call = "/GRPCTestServer/SimpleMethod"

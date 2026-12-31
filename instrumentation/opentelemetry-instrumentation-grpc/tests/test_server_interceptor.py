@@ -23,6 +23,7 @@ from opentelemetry.sdk import trace as trace_sdk
 from opentelemetry.semconv._incubating.attributes.net_attributes import (
     NET_PEER_IP,
     NET_PEER_NAME,
+    NET_PEER_PORT,
 )
 from opentelemetry.semconv._incubating.attributes.rpc_attributes import (
     RPC_GRPC_STATUS_CODE,
@@ -67,6 +68,61 @@ class SuppressRpcInterceptor(grpc.ServerInterceptor):
     def intercept_service(self, continuation, handler_call_details):
         with suppress_instrumentation():
             return continuation(handler_call_details)
+
+
+class TestServerPeerAttributes(TestBase):
+    def test_peer_attributes(self) -> None:
+        def echo(request: bytes, context: grpc.ServicerContext) -> bytes:
+            return request
+
+        interceptor = server_interceptor()
+        handler = grpc.unary_unary_rpc_method_handler(echo)
+        details = mock.Mock(spec=grpc.HandlerCallDetails, method="/Test/Echo", invocation_metadata=())
+        intercepted = interceptor.intercept_service(mock.Mock(return_value=handler), details)
+        assert intercepted is not None and intercepted.unary_unary is not None
+        rpc = intercepted.unary_unary
+
+        for peer, expected in (
+            ("unix:/tmp/grpc.sock", {}),
+            ("unix-abstract:%00grpc", {}),
+            ("unix-abstract:%00grpc:1234", {}),
+            ("", {}),
+            ("invalid", {}),
+            ("ipv4:127.0.0.1", {}),
+            ("ipv4::1234", {}),
+            ("ipv4:invalid:1234", {}),
+            ("ipv4:127.0.0.1:", {}),
+            ("ipv4:127.0.0.1:invalid", {}),
+            ("ipv4:127.0.0.1:65536", {}),
+            ("ipv6:[::1", {}),
+            ("vsock:2:1234", {}),
+            (
+                "ipv4:127.0.0.1:1234,192.0.2.1:5678",
+                {NET_PEER_IP: "127.0.0.1", NET_PEER_PORT: "1234", NET_PEER_NAME: "localhost"},
+            ),
+            (
+                "ipv6:%5B::1%5D:1234",
+                {NET_PEER_IP: "[::1]", NET_PEER_PORT: "1234", NET_PEER_NAME: "localhost"},
+            ),
+        ):
+            with self.subTest(peer=peer):
+                self.memory_exporter.clear()
+                context = mock.Mock(spec=grpc.ServicerContext)
+                context.peer.return_value = peer
+                context.invocation_metadata.return_value = ()
+
+                self.assertEqual(rpc(b"request", context), b"request")
+
+                (span,) = self.memory_exporter.get_finished_spans()
+                self.assertSpanHasAttributes(span, {RPC_GRPC_STATUS_CODE: grpc.StatusCode.OK.value[0]})
+                self.assertEqual(
+                    {
+                        key: span.attributes[key]
+                        for key in (NET_PEER_IP, NET_PEER_PORT, NET_PEER_NAME)
+                        if key in span.attributes
+                    },
+                    expected,
+                )
 
 
 class Servicer(GRPCTestServerServicer):
