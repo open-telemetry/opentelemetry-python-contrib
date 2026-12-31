@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # type: ignore
 
+from __future__ import annotations
+
+from contextlib import AbstractContextManager
 from io import StringIO
 from random import sample
 from unittest import TestCase
@@ -107,8 +110,8 @@ class TestBootstrap(TestCase):
 
 class TestBootstrapMultiInstruments(TestCase):
     @staticmethod
-    def _mock_installed_versions(installed):
-        def fake_version(name):
+    def _mock_installed_versions(installed: dict[str, str]) -> AbstractContextManager[object]:
+        def fake_version(name: str) -> str:
             if name in installed:
                 return installed[name]
             raise PackageNotFoundError(name)
@@ -118,7 +121,7 @@ class TestBootstrapMultiInstruments(TestCase):
             side_effect=fake_version,
         )
 
-    def test_tortoiseorm_requires_all_instruments(self):
+    def test_tortoiseorm_requires_all_instruments(self) -> None:
         tortoise_entry = next(lib["instrumentation"] for lib in libraries if "tortoiseorm" in lib["instrumentation"])
         flask_entry = next(lib["instrumentation"] for lib in libraries if "flask" in lib["instrumentation"])
 
@@ -134,7 +137,7 @@ class TestBootstrapMultiInstruments(TestCase):
                 self.assertEqual(found.count(tortoise_entry), 1 if expect_tortoise else 0)
                 self.assertEqual(flask_entry in found, expect_flask)
 
-    def test_find_installed_libraries_tuple_list_and_string(self):
+    def test_find_installed_libraries_tuple_list_and_string(self) -> None:
         test_libraries = [
             {"library": "flask >= 1.0", "instrumentation": "otel-flask"},
             {"library": ("tortoise-orm >= 0.17.0", "pydantic >= 1.10.2"), "instrumentation": "otel-tortoise-tuple"},
