@@ -229,6 +229,7 @@ _ENVIRON_REQ_ATTRS = "opentelemetry-falcon.req_attrs"
 _ENVIRON_ACTIVATION_KEY = "opentelemetry-falcon.activation_key"
 _ENVIRON_TOKEN = "opentelemetry-falcon.token"
 _ENVIRON_EXC = "opentelemetry-falcon.exc"
+_ENVIRON_IS_SERVER_SPAN = "opentelemetry-falcon.is_server_span"
 
 
 _response_propagation_setter = FuncSetter(falcon.Response.append_header)
@@ -355,12 +356,13 @@ class _InstrumentedFalconAPI(getattr(falcon, _instrument_app)):
 
         start_time = time_ns()
 
+        is_server_span = trace.get_current_span() is trace.INVALID_SPAN
         attributes = otel_wsgi.collect_request_attributes(
             env,
             self._sem_conv_opt_in_mode,
             # Custom headers are only recorded on SERVER spans, which are
             # created when there is no current span.
-            capture_custom_headers=trace.get_current_span() is trace.INVALID_SPAN,
+            capture_custom_headers=is_server_span,
         )
         span, token = _start_internal_or_server_span(
             tracer=self._otel_tracer,
@@ -380,6 +382,7 @@ class _InstrumentedFalconAPI(getattr(falcon, _instrument_app)):
         env[_ENVIRON_SPAN_KEY] = span
         env[_ENVIRON_ACTIVATION_KEY] = activation
         env[_ENVIRON_REQ_ATTRS] = attributes
+        env[_ENVIRON_IS_SERVER_SPAN] = is_server_span
         exception = None
 
         def _start_response(status, response_headers, *args, **kwargs):
@@ -496,8 +499,11 @@ class _TraceMiddleware:
 
         if _report_new(self._sem_conv_opt_in_mode) and req.uri_template and req_attrs is not None:
             req_attrs[HTTP_ROUTE] = req.uri_template
+        is_server_span = req.env.get(_ENVIRON_IS_SERVER_SPAN)
+        if is_server_span is None:
+            is_server_span = getattr(span, "kind", None) == trace.SpanKind.SERVER
         try:
-            if span.is_recording() and span.kind == trace.SpanKind.SERVER:
+            if span.is_recording() and is_server_span:
                 # Check if low-cardinality route is available as per semantic-conventions
                 if req.uri_template:
                     span.update_name(f"{req.method} {req.uri_template}")
