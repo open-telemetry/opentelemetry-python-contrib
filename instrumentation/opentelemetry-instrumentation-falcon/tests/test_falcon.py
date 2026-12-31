@@ -1,6 +1,7 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 #
+from http import HTTPStatus
 from timeit import default_timer
 from unittest.mock import Mock, patch
 
@@ -340,6 +341,53 @@ class TestFalconInstrumentation(TestFalconBase, WsgiTestBase):
         # https://github.com/falconry/falcon/blob/5233d0abed977d9dab78ebadf305f5abe2eef07c/falcon/testing/helpers.py#L1168-L1172
         if NET_PEER_IP in span.attributes:
             self.assertEqual(span.attributes[NET_PEER_IP], "127.0.0.1")
+
+    def _assert_resp_status_types(self, status_attr):
+        class StatusResource:
+            def __init__(self, status):
+                self._status = status
+
+            def on_get(self, _, resp):
+                resp.status = self._status
+                resp.text = "ok"
+
+        cases = [
+            (200, 200, StatusCode.UNSET),
+            (HTTPStatus.OK, 200, StatusCode.UNSET),
+            ("200 OK", 200, StatusCode.UNSET),
+            ("200", 200, StatusCode.UNSET),
+            (500, 500, StatusCode.ERROR),
+            (HTTPStatus.INTERNAL_SERVER_ERROR, 500, StatusCode.ERROR),
+        ]
+        for idx, (resp_status, expected_code, expected_span_status) in enumerate(cases):
+            with self.subTest(resp_status=resp_status):
+                self.memory_exporter.clear()
+
+                path = f"/status/{idx}"
+                self.app.add_route(path, StatusResource(resp_status))
+
+                response = self.client().simulate_get(path)
+                self.assertEqual(response.status_code, expected_code)
+
+                spans = self.memory_exporter.get_finished_spans()
+                self.assertEqual(len(spans), 1)
+                span = spans[0]
+                self.assertEqual(span.status.status_code, expected_span_status)
+                self.assertEqual(span.attributes[status_attr], expected_code)
+
+    @pytest.mark.skipif(
+        condition=_parsed_falcon_version < package_version.parse("3.0.0"),
+        reason="falcon<3 does not support int or HTTPStatus for resp.status",
+    )
+    def test_resp_status_types(self):
+        self._assert_resp_status_types(HTTP_STATUS_CODE)
+
+    @pytest.mark.skipif(
+        condition=_parsed_falcon_version < package_version.parse("3.0.0"),
+        reason="falcon<3 does not support int or HTTPStatus for resp.status",
+    )
+    def test_resp_status_types_new_semconv(self):
+        self._assert_resp_status_types(HTTP_RESPONSE_STATUS_CODE)
 
     def test_url_template_new_semconv(self):
         self.client().simulate_get("/user/123")
