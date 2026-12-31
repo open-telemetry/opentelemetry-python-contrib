@@ -1,1 +1,3 @@
+pytest==9.0.3
 pytest-benchmark==4.0.0
+-e sdk-extension/opentelemetry-sdk-extension-aws
