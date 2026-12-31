@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation`: batch pip installs in bootstrap into a single call to improve performance
