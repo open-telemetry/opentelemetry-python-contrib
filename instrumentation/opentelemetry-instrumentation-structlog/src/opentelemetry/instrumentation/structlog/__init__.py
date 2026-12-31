@@ -177,7 +177,11 @@ class StructlogProcessor:
         if isinstance(exc_info, tuple) and len(exc_info) == 3:
             exctype, value, tb = exc_info
             if exctype is not None:
-                attributes[exception_attributes.EXCEPTION_TYPE] = exctype.__name__
+                attributes[exception_attributes.EXCEPTION_TYPE] = (
+                    f"{exctype.__module__}.{exctype.__qualname__}"
+                    if exctype.__module__ and exctype.__module__ != "builtins"
+                    else exctype.__qualname__
+                )
             if value is not None and value.args:
                 attributes[exception_attributes.EXCEPTION_MESSAGE] = str(value.args[0])
             if tb is not None:
