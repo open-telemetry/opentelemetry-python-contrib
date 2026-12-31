@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-urllib3`: Fix crash on repeated identical `Content-Length` headers
