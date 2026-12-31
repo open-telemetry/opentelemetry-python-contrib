@@ -31,6 +31,15 @@ Then instrument Django the same way as a WSGI application.
 Configuration
 -------------
 
+Django tasks
+************
+On Django 6.0 and newer, ``django.tasks`` enqueues and executions are traced as
+producer and consumer spans. Context is propagated from the enqueue call to the
+task execution. Set ``OTEL_PYTHON_DJANGO_TASKS_ENABLED=false`` to disable task
+tracing. Pass ``use_span_links=True`` to ``DjangoInstrumentor().instrument(...)``
+to link task execution spans to their enqueue spans instead of using a
+parent-child relationship.
+
 Exclude lists
 *************
 To exclude certain URLs from tracking, set the environment variable ``OTEL_PYTHON_DJANGO_EXCLUDED_URLS``
@@ -333,6 +342,7 @@ from opentelemetry.instrumentation._semconv import (
 from opentelemetry.instrumentation.django.environment_variables import (
     OTEL_PYTHON_DJANGO_CODE_ATTRIBUTES,
     OTEL_PYTHON_DJANGO_INSTRUMENT,
+    OTEL_PYTHON_DJANGO_TASKS_ENABLED,
 )
 from opentelemetry.instrumentation.django.middleware.otel_middleware import (
     _DjangoMiddleware,
@@ -487,7 +497,26 @@ class DjangoInstrumentor(BaseInstrumentor):
 
         setattr(settings, _django_middleware_setting, settings_middleware)
 
+        self._tasks_instrumented = False
+        if environ.get(OTEL_PYTHON_DJANGO_TASKS_ENABLED, "true").strip().lower() != "false":
+            from opentelemetry.instrumentation.django.tasks import (  # pylint: disable=import-outside-toplevel
+                instrument_tasks,
+            )
+
+            self._tasks_instrumented = instrument_tasks(
+                tracer,
+                use_span_links=kwargs.pop("use_span_links", False),
+            )
+
     def _uninstrument(self, **kwargs):
+        if getattr(self, "_tasks_instrumented", False):
+            from opentelemetry.instrumentation.django.tasks import (  # pylint: disable=import-outside-toplevel
+                uninstrument_tasks,
+            )
+
+            uninstrument_tasks()
+            self._tasks_instrumented = False
+
         settings_middleware = getattr(settings, _django_middleware_setting, None)
 
         # FIXME This is starting to smell like trouble. We have 2 mechanisms
