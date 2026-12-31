@@ -290,16 +290,25 @@ showcontent = true
 [dependency-groups]
 dev = [
     { include-group = "tox" },
-    { include-group = "towncrier" },
-    "pre-commit",
+    { include-group = "precommit" },
 ]
 build = [
     "hatchling",
     "packaging",
 ]
+license-header-check = []
+precommit = [
+    "pre-commit",
+]
+shellcheck = [
+    "shellcheck-py",
+]
+spellcheck = [
+    "codespell",
+]
 tox = [
     "tox",
-    "tox-uv>=1",
+    "tox-uv>=1.30.0",
 ]
 towncrier = [
     "towncrier",
