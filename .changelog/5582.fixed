@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-urllib`: avoid `TypeError` when request data has no `len()`
