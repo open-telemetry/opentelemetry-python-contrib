@@ -69,6 +69,7 @@ class BaseInstrumentor(ABC):
         is present in the environment.
         """
 
+    @abstractmethod
     def _instrument(self, **kwargs: Any):
         """Instrument the library"""
 
