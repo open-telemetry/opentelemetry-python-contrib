@@ -1,0 +1,36 @@
+aiohttp
+django
+falcon
+fastapi
+fastapi-cli
+flask
+httpx
+httpx2>=2.0.0
+pyramid
+pytest
+pytest-xdist
+requests
+starlette
+tornado
+urllib3
+uvicorn
+waitress
+-e util/opentelemetry-util-http
+-e opentelemetry-distro
+-e opentelemetry-instrumentation
+-e instrumentation/opentelemetry-instrumentation-aiohttp-client
+-e instrumentation/opentelemetry-instrumentation-aiohttp-server
+-e instrumentation/opentelemetry-instrumentation-asgi
+-e instrumentation/opentelemetry-instrumentation-django[asgi]
+-e instrumentation/opentelemetry-instrumentation-falcon
+-e instrumentation/opentelemetry-instrumentation-fastapi
+-e instrumentation/opentelemetry-instrumentation-flask
+-e instrumentation/opentelemetry-instrumentation-httpx
+-e instrumentation/opentelemetry-instrumentation-pyramid
+-e instrumentation/opentelemetry-instrumentation-requests
+-e instrumentation/opentelemetry-instrumentation-starlette
+-e instrumentation/opentelemetry-instrumentation-system-metrics
+-e instrumentation/opentelemetry-instrumentation-tornado
+-e instrumentation/opentelemetry-instrumentation-urllib
+-e instrumentation/opentelemetry-instrumentation-urllib3
+-e instrumentation/opentelemetry-instrumentation-wsgi
