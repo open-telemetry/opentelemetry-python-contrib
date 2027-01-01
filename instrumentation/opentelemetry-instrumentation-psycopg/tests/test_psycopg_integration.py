@@ -39,6 +39,7 @@ from opentelemetry.semconv.attributes.server_attributes import (
     SERVER_PORT,
 )
 from opentelemetry.test.test_base import TestBase
+from opentelemetry.trace import NoOpTracerProvider
 
 
 @contextlib.contextmanager
@@ -367,6 +368,53 @@ class TestPostgresqlIntegration(PostgresqlIntegrationTestMixin, TestBase):
         span = spans_list[0]
 
         self.assertIs(span.resource, resource)
+
+    def test_noop_tracer_provider(self):
+        """Test instrumentation with NoOpTracerProvider does not emit spans."""
+        PsycopgInstrumentor().instrument(tracer_provider=NoOpTracerProvider())
+
+        cnx = psycopg.connect(database="test")
+        cursor = cnx.cursor()
+        execute_calls = MockCursor.execute.call_count
+        executemany_calls = MockCursor.executemany.call_count
+        callproc_calls = MockCursor.callproc.call_count
+
+        cursor.execute("SELECT * FROM test")
+        cursor.executemany("INSERT INTO test VALUES (%s)", [(1,), (2,)])
+        cursor.callproc("test_proc")
+
+        self.assertEqual(MockCursor.execute.call_count, execute_calls + 1)
+        self.assertEqual(MockCursor.executemany.call_count, executemany_calls + 1)
+        self.assertEqual(MockCursor.callproc.call_count, callproc_calls + 1)
+        self.assertFalse(self.memory_exporter.get_finished_spans())
+
+    def test_noop_tracer_provider_with_error(self):
+        """Test NoOpTracerProvider re-raises query errors without emitting spans."""
+        PsycopgInstrumentor().instrument(tracer_provider=NoOpTracerProvider())
+
+        cnx = psycopg.connect(database="test")
+        cursor = cnx.cursor()
+        error = psycopg.Error("Test Exception")
+        with (
+            mock.patch.object(MockCursor, "execute", side_effect=error),
+            self.assertRaises(psycopg.Error) as exc_info,
+        ):
+            cursor.execute("SELECT * FROM test")
+
+        self.assertIs(exc_info.exception, error)
+        self.assertFalse(self.memory_exporter.get_finished_spans())
+
+    def test_noop_tracer_provider_instrument_connection(self):
+        """Test instrument_connection with NoOpTracerProvider does not emit spans."""
+        cnx = psycopg.connect(database="test")
+        PsycopgInstrumentor().instrument_connection(cnx, tracer_provider=NoOpTracerProvider())
+
+        cursor = cnx.cursor()
+        execute_calls = MockCursor.execute.call_count
+        cursor.execute("SELECT * FROM test")
+
+        self.assertEqual(MockCursor.execute.call_count, execute_calls + 1)
+        self.assertFalse(self.memory_exporter.get_finished_spans())
 
     # pylint: disable=unused-argument
     def test_instrument_connection(self):
@@ -969,6 +1017,42 @@ class TestPostgresqlIntegrationAsync(PostgresqlIntegrationTestMixin, TestBase, I
 
         # Check version and name in span's instrumentation info
         self.assertEqualSpanInstrumentationScope(span, opentelemetry.instrumentation.psycopg)
+
+    async def test_noop_tracer_provider_async(self):
+        """Test async instrumentation with NoOpTracerProvider does not emit spans."""
+        PsycopgInstrumentor().instrument(tracer_provider=NoOpTracerProvider())
+
+        acnx = await psycopg.AsyncConnection.connect("test")
+        async with acnx as cnx:
+            async with cnx.cursor() as cursor:
+                await cursor.execute("SELECT * FROM test")
+                await cursor.executemany("INSERT INTO test VALUES (%s)", [(1,), (2,)])
+                await cursor.callproc("test_proc")
+
+        self.assertFalse(self.memory_exporter.get_finished_spans())
+
+    async def test_noop_tracer_provider_with_error_async(self):
+        """Test async NoOpTracerProvider re-raises query errors without emitting spans."""
+        PsycopgInstrumentor().instrument(tracer_provider=NoOpTracerProvider())
+
+        acnx = await psycopg.AsyncConnection.connect("test")
+        async with acnx as cnx:
+            async with cnx.cursor() as cursor:
+                with self.assertRaises(psycopg.Error):
+                    await cursor.execute("SELECT * FROM test", throw_exception=True)
+
+        self.assertFalse(self.memory_exporter.get_finished_spans())
+
+    async def test_noop_tracer_provider_instrument_connection_async(self):
+        """Test async instrument_connection with NoOpTracerProvider does not emit spans."""
+        acnx = await psycopg.AsyncConnection.connect("test")
+        PsycopgInstrumentor().instrument_connection(acnx, tracer_provider=NoOpTracerProvider())
+
+        async with acnx as cnx:
+            async with cnx.cursor() as cursor:
+                await cursor.execute("SELECT * FROM test")
+
+        self.assertFalse(self.memory_exporter.get_finished_spans())
 
     @pytest.mark.skipif(
         sys.version_info < (3, 14),
