@@ -150,3 +150,53 @@ class TestInitialize(TestCase):
         # pylint:disable=no-self-use
         auto_instrumentation.initialize()
         logger_mock.error.assert_not_called()
+
+    @patch("opentelemetry.instrumentation.auto_instrumentation._logger")
+    @patch("opentelemetry.instrumentation.auto_instrumentation._load_instrumentors")
+    @patch(
+        "opentelemetry.instrumentation.auto_instrumentation._load_configurators",
+        return_value=True,
+    )
+    @patch("opentelemetry.instrumentation.auto_instrumentation._load_distro")
+    def test_skips_load_instrumentors_when_configurator_instrumented(
+        self,
+        load_distro_mock,
+        load_configurators_mock,
+        load_instrumentors_mock,
+        logger_mock,
+    ):
+        # pylint:disable=no-self-use
+        distro = MagicMock()
+        load_distro_mock.return_value = distro
+
+        auto_instrumentation.initialize()
+
+        distro.configure.assert_called_once()
+        load_configurators_mock.assert_called_once()
+        load_instrumentors_mock.assert_not_called()
+        logger_mock.exception.assert_not_called()
+
+    @patch("opentelemetry.instrumentation.auto_instrumentation._logger")
+    @patch("opentelemetry.instrumentation.auto_instrumentation._load_instrumentors")
+    @patch(
+        "opentelemetry.instrumentation.auto_instrumentation._load_configurators",
+        return_value=False,
+    )
+    @patch("opentelemetry.instrumentation.auto_instrumentation._load_distro")
+    def test_loads_instrumentors_when_configurator_not_instrumented(
+        self,
+        load_distro_mock,
+        load_configurators_mock,
+        load_instrumentors_mock,
+        logger_mock,
+    ):
+        # pylint:disable=no-self-use
+        distro = MagicMock()
+        load_distro_mock.return_value = distro
+
+        auto_instrumentation.initialize()
+
+        distro.configure.assert_called_once()
+        load_configurators_mock.assert_called_once()
+        load_instrumentors_mock.assert_called_once_with(distro)
+        logger_mock.exception.assert_not_called()

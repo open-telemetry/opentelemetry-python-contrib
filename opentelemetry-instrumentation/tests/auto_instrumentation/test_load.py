@@ -71,6 +71,30 @@ class TestLoad(TestCase):
         # Confirm failed configuration raises exception.
         self.assertRaises(Exception, _load._load_configurators)
 
+    @patch.dict("os.environ", {OTEL_PYTHON_CONFIGURATOR: "custom_configurator"})
+    @patch("opentelemetry.instrumentation.auto_instrumentation._load.entry_points")
+    def test_load_configurators_returns_true_when_instrumented(self, iter_mock):
+        ep_mock = Mock()
+        ep_mock.name = "custom_configurator"
+        configurator_instance = Mock()
+        configurator_instance._is_instrumented = True
+        ep_mock.load.return_value = Mock(return_value=configurator_instance)
+
+        iter_mock.return_value = (ep_mock,)
+        self.assertTrue(_load._load_configurators())
+
+    @patch.dict("os.environ", {OTEL_PYTHON_CONFIGURATOR: "custom_configurator"})
+    @patch("opentelemetry.instrumentation.auto_instrumentation._load.entry_points")
+    def test_load_configurators_returns_false_by_default(self, iter_mock):
+        ep_mock = Mock()
+        ep_mock.name = "custom_configurator"
+        configurator_instance = Mock()
+        # Leave _is_instrumented as an unconfigured Mock (truthy unless checked with `is True`)
+        ep_mock.load.return_value = Mock(return_value=configurator_instance)
+
+        iter_mock.return_value = (ep_mock,)
+        self.assertFalse(_load._load_configurators())
+
     @patch.dict("os.environ", {OTEL_PYTHON_DISTRO: "custom_distro2"})
     @patch("opentelemetry.instrumentation.auto_instrumentation._load.isinstance")
     @patch("opentelemetry.instrumentation.auto_instrumentation._load.entry_points")

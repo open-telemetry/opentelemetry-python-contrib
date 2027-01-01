@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation` / `opentelemetry-distro`: skip auto-discovery instrumentor loading when declarative configuration (`OTEL_CONFIG_FILE`) handles instrumentation
