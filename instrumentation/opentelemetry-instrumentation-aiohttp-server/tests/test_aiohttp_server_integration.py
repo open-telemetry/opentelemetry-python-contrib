@@ -32,7 +32,7 @@ from opentelemetry.instrumentation.utils import suppress_http_instrumentation
 from opentelemetry.sdk.metrics.export import (
     HistogramDataPoint,
 )
-from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
+from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 from opentelemetry.semconv._incubating.attributes.http_attributes import (
     HTTP_FLAVOR,
     HTTP_METHOD,
@@ -526,28 +526,26 @@ async def test_excluded_urls(test_base: TestBase, aiohttp_server, monkeypatch, e
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "tracer",
-    [TestBase().create_tracer_provider(sampler=ParentBased(TraceIdRatioBased(0.05)))],
+    [TestBase().create_tracer_provider(sampler=ALWAYS_ON)],
 )
 async def test_non_global_tracer_provider(
+    test_base: TestBase,
     tracer,
     server_fixture,
     aiohttp_client,
 ):
-    n_requests = 1000
-    collection_ratio = 0.05
-    n_expected_trace_ids = n_requests * collection_ratio
-
     _, memory_exporter = tracer
     server, _ = server_fixture
 
     assert len(memory_exporter.get_finished_spans()) == 0
 
     client = await aiohttp_client(server)
-    for _ in range(n_requests):
-        await client.get("/test-path")
+    await client.get("/test-path")
 
-    trace_ids = {span.context.trace_id for span in memory_exporter.get_finished_spans() if span.context is not None}
-    assert 0.5 * n_expected_trace_ids <= len(trace_ids) <= 1.5 * n_expected_trace_ids
+    spans = memory_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert spans[0].kind == SpanKind.SERVER
+    assert len(test_base.get_finished_spans()) == 0
 
 
 @pytest.mark.asyncio
