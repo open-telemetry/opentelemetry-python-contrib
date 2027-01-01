@@ -142,7 +142,6 @@ For more information about the maintainer role, see the [community repository](h
 - [Dylan Russell](https://github.com/dylanrussell), Google
 - [Héctor Hernández](https://github.com/hectorhdzg), Microsoft
 - [Liudmila Molkova](https://github.com/lmolkova), Google
-- [Mike Goldsmith](https://github.com/MikeGoldsmith), Honeycomb
 - [Pablo Collins](https://github.com/pmcollins), Splunk
 - [Srikanth Chekuri](https://github.com/srikanthccv), signoz.io
 - [Tammy Baylis](https://github.com/tammy-baylis-swi), SolarWinds
@@ -155,6 +154,7 @@ For more information about the approver role, see the [community repository](htt
 - [Ashutosh Goel](https://github.com/ashu658), Approver
 - [Jeremy Voss](https://github.com/jeremydvoss), Approver
 - [Keith Decker](https://github.com/keith-decker), Approver
+- [Mike Goldsmith](https://github.com/MikeGoldsmith), Approver
 - [Nathaniel Ruiz Nowell](https://github.com/NathanielRN), Approver
 - [Nikolay Sokolik](https://github.com/nikosokolik), Approver
 - [Nikolay Sokolik](https://github.com/oxeye-nikolay), Approver
