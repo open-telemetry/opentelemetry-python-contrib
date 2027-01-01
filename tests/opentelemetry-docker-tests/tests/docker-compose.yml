@@ -2,11 +2,11 @@ services:
   otmongo:
     ports:
       - "27017:27017"
-    image: mongo:latest
+    image: mongo:9.0.8
   otmysql:
     ports:
       - "3306:3306"
-    image: mysql:latest
+    image: mysql:26.10.0.1
     restart: always
     environment:
       MYSQL_USER: testuser
@@ -14,7 +14,7 @@ services:
       MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
       MYSQL_DATABASE: opentelemetry-tests
   otpostgres:
-    image: postgres
+    image: postgres:19.0
     ports:
       - "5432:5432"
     environment:
@@ -37,7 +37,7 @@ services:
           - "127.0.0.1:7004:7004"
           - "127.0.0.1:7005:7005"
   otjaeger:
-    image: jaegertracing/all-in-one:1.8
+    image: jaegertracing/all-in-one:1.76.0
     environment:
       COLLECTOR_ZIPKIN_HTTP_PORT: "9411"
     ports:
