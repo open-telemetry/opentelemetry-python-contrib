@@ -1023,11 +1023,10 @@ class TestPostgresqlIntegrationAsync(PostgresqlIntegrationTestMixin, TestBase, I
         PsycopgInstrumentor().instrument(tracer_provider=NoOpTracerProvider())
 
         acnx = await psycopg.AsyncConnection.connect("test")
-        async with acnx as cnx:
-            async with cnx.cursor() as cursor:
-                await cursor.execute("SELECT * FROM test")
-                await cursor.executemany("INSERT INTO test VALUES (%s)", [(1,), (2,)])
-                await cursor.callproc("test_proc")
+        async with acnx.cursor() as cursor:
+            await cursor.execute("SELECT * FROM test")
+            await cursor.executemany("INSERT INTO test VALUES (%s)", [(1,), (2,)])
+            await cursor.callproc("test_proc")
 
         self.assertFalse(self.memory_exporter.get_finished_spans())
 
@@ -1036,11 +1035,15 @@ class TestPostgresqlIntegrationAsync(PostgresqlIntegrationTestMixin, TestBase, I
         PsycopgInstrumentor().instrument(tracer_provider=NoOpTracerProvider())
 
         acnx = await psycopg.AsyncConnection.connect("test")
-        async with acnx as cnx:
-            async with cnx.cursor() as cursor:
-                with self.assertRaises(psycopg.Error):
-                    await cursor.execute("SELECT * FROM test", throw_exception=True)
+        error = psycopg.Error("Test Exception")
+        async with acnx.cursor() as cursor:
+            with (
+                mock.patch.object(MockAsyncCursor, "execute", side_effect=error),
+                self.assertRaises(psycopg.Error) as exc_info,
+            ):
+                await cursor.execute("SELECT * FROM test")
 
+        self.assertIs(exc_info.exception, error)
         self.assertFalse(self.memory_exporter.get_finished_spans())
 
     async def test_noop_tracer_provider_instrument_connection_async(self):
@@ -1048,9 +1051,8 @@ class TestPostgresqlIntegrationAsync(PostgresqlIntegrationTestMixin, TestBase, I
         acnx = await psycopg.AsyncConnection.connect("test")
         PsycopgInstrumentor().instrument_connection(acnx, tracer_provider=NoOpTracerProvider())
 
-        async with acnx as cnx:
-            async with cnx.cursor() as cursor:
-                await cursor.execute("SELECT * FROM test")
+        async with acnx.cursor() as cursor:
+            await cursor.execute("SELECT * FROM test")
 
         self.assertFalse(self.memory_exporter.get_finished_spans())
 
