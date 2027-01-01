@@ -132,8 +132,10 @@ def _initialize(*, swallow_exceptions: bool = True) -> None:
     try:
         distro = _load_distro()
         distro.configure()
-        _load_configurators()
-        _load_instrumentors(distro)
+        if not _load_configurators():
+            _load_instrumentors(distro)
+        else:
+            _logger.debug("Skipping auto-discovery of instrumentors; already instrumented by configurator")
     except Exception as exc:  # pylint: disable=broad-except
         _logger.exception("Failed to auto initialize OpenTelemetry")
         if not swallow_exceptions:

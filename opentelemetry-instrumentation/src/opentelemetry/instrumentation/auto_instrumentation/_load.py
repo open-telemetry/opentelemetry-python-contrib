@@ -126,9 +126,10 @@ def _load_instrumentors(distro):
         entry_point.load()()
 
 
-def _load_configurators():
+def _load_configurators() -> bool:
     configurator_name = environ.get(OTEL_PYTHON_CONFIGURATOR, None)
     configured = None
+    is_instrumented = False
     for entry_point in entry_points(group="opentelemetry_configurator"):
         if configured is not None:
             _logger.warning(
@@ -139,8 +140,11 @@ def _load_configurators():
             continue
         try:
             if configurator_name is None or configurator_name == entry_point.name:
-                entry_point.load()().configure(auto_instrumentation_version=__version__)  # type: ignore
+                configurator = entry_point.load()()
+                configurator.configure(auto_instrumentation_version=__version__)  # type: ignore
                 configured = entry_point.name
+                if getattr(configurator, "_is_instrumented", False) is True:
+                    is_instrumented = True
             else:
                 _logger.warning(
                     "Configuration of %s not loaded because %s is set by %s",
@@ -151,3 +155,4 @@ def _load_configurators():
         except Exception as exc:  # pylint: disable=broad-except
             _logger.exception("Configuration of %s failed", entry_point.name)
             raise exc
+    return is_instrumented

@@ -12,9 +12,22 @@ from opentelemetry.instrumentation.distro import BaseDistro
 from opentelemetry.sdk._configuration import _OTelSDKConfigurator
 from opentelemetry.sdk.environment_variables import OTEL_EXPORTER_OTLP_PROTOCOL
 
+try:
+    from opentelemetry.sdk.environment_variables import (
+        OTEL_CONFIG_FILE,
+        parse_string_env_var,
+    )
+except ImportError:
+    OTEL_CONFIG_FILE = None  # type: ignore[assignment]
+    parse_string_env_var = None  # type: ignore[assignment]
+
 
 class OpenTelemetryConfigurator(_OTelSDKConfigurator):
-    pass
+    def _configure(self, **kwargs):
+        self._is_instrumented = False
+        super()._configure(**kwargs)
+        if OTEL_CONFIG_FILE is not None and parse_string_env_var is not None and parse_string_env_var(OTEL_CONFIG_FILE):
+            self._is_instrumented = True
 
 
 class OpenTelemetryDistro(BaseDistro):
