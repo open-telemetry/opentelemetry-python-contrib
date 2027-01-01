@@ -4,7 +4,7 @@ charset-normalizer==3.3.2
 click==8.1.7
 Deprecated==1.2.14
 http_server_mock==1.7
-idna==3.7
+idna==3.22
 iniconfig==2.0.0
 packaging==24.0
 pluggy==1.6.0
@@ -12,9 +12,10 @@ py-cpuinfo==9.0.0
 pytest==9.0.3
 requests==2.33.1
 tomli==2.0.1
-tornado==6.4.2
+tornado==6.5.10 ; python_version < "3.11"
+tornado==6.6.2 ; python_version >= "3.11"
 typing_extensions==4.14.0
-urllib3==2.7.0
+urllib3==2.8.0
 wrapt==1.16.0
 zipp==3.19.2
 -e opentelemetry-instrumentation

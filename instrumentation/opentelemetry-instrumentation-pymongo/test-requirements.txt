@@ -1,11 +1,12 @@
 asgiref==3.8.1
 Deprecated==1.2.14
-dnspython==2.6.1
+dnspython==2.8.0 ; python_version < "3.11"
+dnspython==2.9.2 ; python_version >= "3.11"
 iniconfig==2.0.0
 packaging==24.0
 pluggy==1.6.0
 py-cpuinfo==9.0.0
-pymongo==4.6.3
+pymongo==4.18.3
 pytest==9.0.3
 tomli==2.0.1
 typing_extensions==4.14.0

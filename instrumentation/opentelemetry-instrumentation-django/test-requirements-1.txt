@@ -7,7 +7,7 @@ pluggy==1.6.0
 py-cpuinfo==9.0.0
 pytest==9.0.3
 pytz==2024.1
-sqlparse==0.6.0
+sqlparse==0.6.1
 tomli==2.0.1
 typing_extensions==4.14.0
 wrapt==1.16.0
