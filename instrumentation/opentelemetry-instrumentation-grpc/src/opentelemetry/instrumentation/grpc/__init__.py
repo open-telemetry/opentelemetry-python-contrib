@@ -543,7 +543,7 @@ def client_interceptor(tracer_provider=None, filter_=None, request_hook=None, re
     """Create a gRPC client channel interceptor.
 
     Args:
-        tracer: The tracer to use to create client-side spans.
+        tracer_provider: A TracerProvider, defaults to global.
 
         filter_: filter function that returns True if gRPC requests
                  matches the condition. Default is None and intercept
@@ -573,7 +573,7 @@ def server_interceptor(tracer_provider=None, filter_=None):
     """Create a gRPC server interceptor.
 
     Args:
-        tracer: The tracer to use to create server-side spans.
+        tracer_provider: A TracerProvider, defaults to global.
 
         filter_: filter function that returns True if gRPC requests
                  matches the condition. Default is None and intercept
@@ -598,7 +598,11 @@ def aio_client_interceptors(tracer_provider=None, filter_=None, request_hook=Non
     """Create a gRPC client channel interceptor.
 
     Args:
-        tracer: The tracer to use to create client-side spans.
+        tracer_provider: A TracerProvider, defaults to global.
+
+        filter_: filter function that returns True if gRPC requests
+                 matches the condition. Default is None and intercept
+                 all requests.
 
     Returns:
         An invocation-side interceptor object.
@@ -644,7 +648,11 @@ def aio_server_interceptor(tracer_provider=None, filter_=None):
     """Create a gRPC aio server interceptor.
 
     Args:
-        tracer: The tracer to use to create server-side spans.
+        tracer_provider: A TracerProvider, defaults to global.
+
+        filter_: filter function that returns True if gRPC requests
+                 matches the condition. Default is None and intercept
+                 all requests.
 
     Returns:
         A service-side interceptor object.
