@@ -242,7 +242,7 @@ from __future__ import annotations
 
 import functools
 import wsgiref.util as wsgiref_util
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Generator, Iterable
 from timeit import default_timer
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
@@ -778,8 +778,12 @@ class OpenTelemetryMiddleware:
         if response_hook:
             response_hook = functools.partial(response_hook, span, environ)
 
-        start = default_timer()
+        set_error = functools.partial(self._set_error, span, req_attrs)
+        record_metrics = functools.partial(
+            self._record_metrics, span, default_timer(), req_attrs, active_requests_count_attrs
+        )
         self.active_requests_counter.add(1, active_requests_count_attrs)
+        response = None
         try:
             with trace.use_span(span):
                 start_response = self._create_start_response(
@@ -790,36 +794,53 @@ class OpenTelemetryMiddleware:
                     self._sem_conv_opt_in_mode,
                 )
                 iterable = self.wsgi(environ, start_response)
-                return _end_span_after_iterating(iterable, span, token, body_buffer)
+                response = _end_request_after_iterating(iterable, span, token, body_buffer, set_error, record_metrics)
+                # Enter the generator. Closing one that never started skips its
+                # finally block, and a caller may close the response unread.
+                next(response)
+                return response
         except Exception as ex:
-            if _report_new(self._sem_conv_opt_in_mode):
-                req_attrs[ERROR_TYPE] = type(ex).__qualname__
-                if span.is_recording():
-                    span.set_attribute(ERROR_TYPE, type(ex).__qualname__)
-                span.set_status(Status(StatusCode.ERROR, str(ex)))
+            set_error(ex)
             _set_request_body_attribute(span, body_buffer)
             span.end()
             if token is not None:
                 context.detach(token)
             raise
         finally:
-            duration_s = default_timer() - start
-            active_metric_ctx = trace.set_span_in_context(span)
-            if self.duration_histogram_old:
-                duration_attrs_old = _parse_duration_attrs(req_attrs, _StabilityMode.DEFAULT)
-                self.duration_histogram_old.record(
-                    max(round(duration_s * 1000), 0),
-                    duration_attrs_old,
-                    context=active_metric_ctx,
-                )
-            if self.duration_histogram_new:
-                duration_attrs_new = _parse_duration_attrs(req_attrs, _StabilityMode.HTTP)
-                self.duration_histogram_new.record(
-                    max(duration_s, 0),
-                    duration_attrs_new,
-                    context=active_metric_ctx,
-                )
-            self.active_requests_counter.add(-1, active_requests_count_attrs)
+            if response is None:
+                record_metrics()
+
+    def _set_error(self, span: trace.Span, req_attrs: dict[str, str | None], error: Exception) -> None:
+        if _report_new(self._sem_conv_opt_in_mode):
+            req_attrs[ERROR_TYPE] = type(error).__qualname__
+            if span.is_recording():
+                span.set_attribute(ERROR_TYPE, type(error).__qualname__)
+            span.set_status(Status(StatusCode.ERROR, str(error)))
+
+    def _record_metrics(
+        self,
+        span: trace.Span,
+        start: float,
+        req_attrs: dict[str, str | None],
+        active_requests_count_attrs: dict[str, str | None],
+    ) -> None:
+        duration_s = default_timer() - start
+        active_metric_ctx = trace.set_span_in_context(span)
+        if self.duration_histogram_old:
+            duration_attrs_old = _parse_duration_attrs(req_attrs, _StabilityMode.DEFAULT)
+            self.duration_histogram_old.record(
+                max(round(duration_s * 1000), 0),
+                duration_attrs_old,
+                context=active_metric_ctx,
+            )
+        if self.duration_histogram_new:
+            duration_attrs_new = _parse_duration_attrs(req_attrs, _StabilityMode.HTTP)
+            self.duration_histogram_new.record(
+                max(duration_s, 0),
+                duration_attrs_new,
+                context=active_metric_ctx,
+            )
+        self.active_requests_counter.add(-1, active_requests_count_attrs)
 
 
 def _set_request_body_attribute(span: trace.Span, body_buffer: BodyBuffer | None) -> None:
@@ -833,23 +854,38 @@ def _set_request_body_attribute(span: trace.Span, body_buffer: BodyBuffer | None
 # Put this in a subfunction to not delay the call to the wrapped
 # WSGI application (instrumentation should change the application
 # behavior as little as possible).
-def _end_span_after_iterating(
+def _end_request_after_iterating(
     iterable: Iterable[T],
     span: trace.Span,
     token: object,
     body_buffer: BodyBuffer | None,
-) -> Iterable[T]:
+    set_error: Callable[[Exception], None],
+    record_metrics: Callable[[], None],
+) -> Generator[T, None, None]:
+    """Yield the response, then end the span and record the metrics.
+
+    An application written as a generator calls start_response during the
+    iteration, so the status isn't known before that. The first value is a
+    placeholder for the caller and not a part of the response.
+    """
     try:
+        yield cast(T, None)
         with trace.use_span(span):
             yield from iterable
+    except Exception as ex:
+        set_error(ex)
+        raise
     finally:
-        close = getattr(iterable, "close", None)
-        if close:
-            close()
-        _set_request_body_attribute(span, body_buffer)
-        span.end()
-        if token is not None:
-            context.detach(token)
+        try:
+            close = getattr(iterable, "close", None)
+            if close:
+                close()
+        finally:
+            _set_request_body_attribute(span, body_buffer)
+            span.end()
+            if token is not None:
+                context.detach(token)
+            record_metrics()
 
 
 # TODO: inherit from opentelemetry.instrumentation.propagators.Setter

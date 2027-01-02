@@ -49,6 +49,7 @@ from opentelemetry.semconv._incubating.attributes.net_attributes import (
 from opentelemetry.semconv._incubating.attributes.user_agent_attributes import (
     USER_AGENT_SYNTHETIC_TYPE,
 )
+from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.semconv.attributes.http_attributes import (
     HTTP_REQUEST_HEADER_TEMPLATE,
     HTTP_REQUEST_METHOD,
@@ -565,6 +566,108 @@ class TestWsgiApplication(WsgiTestBase):
                         _recommended_metrics_attrs_both[metric.name],
                     )
         self.assertTrue(number_data_point_seen and histogram_data_point_seen)
+
+    def _get_metric_points(self):
+        return {metric.name: list(metric.data.data_points) for metric in self.get_sorted_metrics(SCOPE)}
+
+    def _assert_streamed_request_metrics(self, old_attributes, new_attributes):
+        points = self._get_metric_points()
+        for name, status_key, expected in (
+            ("http.server.duration", HTTP_STATUS_CODE, old_attributes),
+            ("http.server.request.duration", HTTP_RESPONSE_STATUS_CODE, new_attributes),
+        ):
+            with self.subTest(metric=name):
+                self.assertEqual(len(points[name]), 1)
+                self.assertEqual(points[name][0].count, 1)
+                attributes = points[name][0].attributes
+                self.assertEqual(
+                    {key: attributes[key] for key in (status_key, ERROR_TYPE) if key in attributes},
+                    expected,
+                )
+        self.assertEqual([point.value for point in points["http.server.active_requests"]], [0])
+
+    def _check_generator_metrics(self, status, old_attributes, new_attributes):
+        def generator_wsgi(environ, start_response):
+            start_response(status, [("Content-Type", "text/plain")])
+            yield b"*"
+
+        app = otel_wsgi.OpenTelemetryMiddleware(generator_wsgi)
+        response = app(self.environ, self.start_response)
+        # The generator has not started, so there is no status yet.
+        self.assertIsNone(self.status)
+        self.assertNotIn("http.server.request.duration", self._get_metric_points())
+
+        self.assertEqual(list(response), [b"*"])
+        self._assert_streamed_request_metrics(old_attributes, new_attributes)
+
+    def test_wsgi_generator_metrics_both_semconv(self):
+        self._check_generator_metrics(
+            "200 OK",
+            {HTTP_STATUS_CODE: 200},
+            {HTTP_RESPONSE_STATUS_CODE: 200},
+        )
+
+    def test_wsgi_generator_server_error_metrics_both_semconv(self):
+        self._check_generator_metrics(
+            "500 Internal Server Error",
+            {HTTP_STATUS_CODE: 500},
+            {HTTP_RESPONSE_STATUS_CODE: 500, ERROR_TYPE: "500"},
+        )
+
+    def test_wsgi_generator_error_metrics_both_semconv(self):
+        def failing_wsgi(environ, start_response):
+            start_response("200 OK", [("Content-Type", "text/plain")])
+            yield b"*"
+            raise ValueError("broken stream")
+
+        app = otel_wsgi.OpenTelemetryMiddleware(failing_wsgi)
+        with self.assertRaises(ValueError):
+            list(app(self.environ, self.start_response))
+
+        self._assert_streamed_request_metrics(
+            {HTTP_STATUS_CODE: 200},
+            {HTTP_RESPONSE_STATUS_CODE: 200, ERROR_TYPE: "ValueError"},
+        )
+        span = self.memory_exporter.get_finished_spans()[0]
+        self.assertEqual(span.attributes[ERROR_TYPE], "ValueError")
+        self.assertEqual(span.status.status_code, StatusCode.ERROR)
+
+    def test_wsgi_generator_duration_includes_iteration_new_semconv(self):
+        app = otel_wsgi.OpenTelemetryMiddleware(create_gen_wsgi([b"*"]))
+        with mock.patch("opentelemetry.instrumentation.wsgi.default_timer", side_effect=[10.0, 12.5]) as timer:
+            response = app(self.environ, self.start_response)
+            self.assertEqual(timer.call_count, 1)
+            list(response)
+
+        point = self._get_metric_points()["http.server.request.duration"][0]
+        self.assertEqual(point.sum, 2.5)
+
+    def test_wsgi_response_closed_before_iteration_both_semconv(self):
+        # A middleware may drop the body and only call close().
+        original_response = Response()
+        app = otel_wsgi.OpenTelemetryMiddleware(create_iter_wsgi(original_response))
+        app(self.environ, self.start_response).close()
+
+        self.assertEqual(original_response.close_calls, 1)
+        self.assertEqual(len(self.memory_exporter.get_finished_spans()), 1)
+        self._assert_streamed_request_metrics(
+            {HTTP_STATUS_CODE: 200},
+            {HTTP_RESPONSE_STATUS_CODE: 200},
+        )
+
+    def test_wsgi_response_close_error_metrics_both_semconv(self):
+        response = mock.MagicMock()
+        response.__iter__.return_value = [b"*"]
+        response.close.side_effect = ValueError("broken close")
+        app = otel_wsgi.OpenTelemetryMiddleware(create_iter_wsgi(response))
+        with self.assertRaises(ValueError):
+            list(app(self.environ, self.start_response))
+
+        self.assertEqual(len(self.memory_exporter.get_finished_spans()), 1)
+        self._assert_streamed_request_metrics(
+            {HTTP_STATUS_CODE: 200},
+            {HTTP_RESPONSE_STATUS_CODE: 200},
+        )
 
     def test_nonstandard_http_method(self):
         self.environ["REQUEST_METHOD"] = "NONSTANDARD"
