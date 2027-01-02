@@ -1,0 +1,1 @@
+`opentelemetry-instrumentation-wsgi`: record the duration and active request metrics after the response has been iterated, so that streamed responses have a status code, an `error.type` and their full duration
